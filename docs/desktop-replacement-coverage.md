@@ -13,9 +13,9 @@ Source references identify review entry points; the validator checks that they s
 | windows-x64 | 96/104 | 92.3% | 74/104 | 71.2% | 31/57 (54.4%) | 7 | 0 | 1 |
 | linux-x11-x64 | 94/103 | 91.3% | 70/103 | 68.0% | 28/57 (49.1%) | 8 | 0 | 1 |
 | linux-wayland-x64 | 91/103 | 88.3% | 67/103 | 65.0% | 25/57 (43.9%) | 9 | 0 | 3 |
-| macos-arm64 | 94/104 | 90.4% | 60/104 | 57.7% | 19/57 (33.3%) | 9 | 0 | 1 |
+| macos-arm64 | 93/104 | 89.4% | 60/104 | 57.7% | 19/57 (33.3%) | 10 | 0 | 1 |
 
-Combined platform-case replacement: **375/414 (90.6%)**. Combined execution: **271/414 (65.5%)**. Minimum platform replacement: **88.3%**; minimum platform execution: **57.7%**. These unweighted counts describe this fixed use-case inventory, not a percentage of every conceivable desktop feature.
+Combined platform-case replacement: **374/414 (90.3%)**. Combined execution: **271/414 (65.5%)**. Minimum platform replacement: **88.3%**; minimum platform execution: **57.7%**. These unweighted counts describe this fixed use-case inventory, not a percentage of every conceivable desktop feature.
 
 | Component | Windows implemented / cases (validated) | X11 implemented / cases (validated) | Wayland implemented / cases (validated) | macOS implemented / cases (validated) |
 | --- | --- | --- | --- | --- |
@@ -25,7 +25,7 @@ Combined platform-case replacement: **375/414 (90.6%)**. Combined execution: **2
 | assets | 3/3 (3) | 3/3 (3) | 3/3 (3) | 3/3 (3) |
 | window | 7/9 (3) | 6/9 (1) | 4/9 (1) | 6/9 (1) |
 | webview | 6/8 (6) | 7/8 (6) | 7/8 (6) | 6/8 (2) |
-| menu | 2/3 (1) | 2/3 (1) | 2/3 (1) | 3/3 (1) |
+| menu | 2/3 (1) | 2/3 (1) | 2/3 (1) | 2/3 (1) |
 | tray | 2/2 (0) | 1/2 (1) | 1/2 (0) | 0/2 (0) |
 | services | 13/13 (6) | 13/13 (6) | 13/13 (5) | 13/13 (2) |
 | vault | 3/3 (3) | 3/3 (3) | 3/3 (3) | 3/3 (3) |
@@ -79,7 +79,7 @@ Cells show implementation / validation: I = implemented, P = partial, M = missin
 | WEB-ENGINE-OPTIONS | Honor adopted user agent, language, proxy, browser arguments, background, printing and platform engine creation options. | native-ui; managed+aot | P / T | P / T | P / T | P / — | required-webview, linux-x11-smoke-engine-options, linux-wayland-smoke-engine-options, windows-engine-options |
 | MENU-GRAPH | Share subtrees/check state across multiple window attachments; mutation is transactional and aliases have independent lifetime. | managed-runtime; managed+aot | I / V | I / V | I / V | I / V | services, services-native, services-linux-x11-x64, services-linux-wayland-x64, bindings-macos-arm64 |
 | MENU-ACCELERATOR | Dispatch shortcuts with disabled-ancestor suppression, shared membership and native focus/menu tracking. | native-ui; managed+aot | I / — | I / T | I / T | I / — | services, services-linux-x11-x64, services-linux-wayland-x64 |
-| MENU-NATIVE-ROLES | Project standard native menu roles, icons, check items, popup selection and platform menu placement. | native-ui; managed+aot | P / — | P / T | P / T | I / T | required-menu, services-linux-x11-x64, services-linux-wayland-x64, services-macos-native |
+| MENU-NATIVE-ROLES | Project standard native menu roles, icons, check items, popup selection and platform menu placement. | native-ui; managed+aot | P / — | P / T | P / T | P / T | required-menu, services-linux-x11-x64, services-linux-wayland-x64, services-macos-native |
 | TRAY-LIFETIME | Create/update/hide/remove native tray items while the app has no window; recover shell restart and clean registrations. | native-ui; managed+aot | I / T | I / V | I / T | P / T | services, services-windows-shell, required-tray, services-linux-x11-x64, services-linux-wayland-x64, services-macos-native, linux-x11-tray-recovery |
 | TRAY-INTERACTION | Deliver tray button/pointer/menu events with requested click-menu behavior and supported position/tooltip state. | native-ui; managed+aot | I / T | P / T | P / T | P / T | required-tray, services-windows-shell, services-linux-x11-x64, services-linux-wayland-x64, services-macos-native, linux-x11-tray-recovery |
 | IMAGE-RGBA | Create immutable RGBA images with correct dimensions/stride/alpha and guest-resource lifetime. | managed-runtime; managed+aot | I / V | I / V | I / V | I / V | required-services, bindings, bindings-windows, bindings-macos-arm64, bindings-linux-x11-x64, bindings-linux-wayland-x64 |

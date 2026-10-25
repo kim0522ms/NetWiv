@@ -7803,7 +7803,7 @@
             "managed",
             "aot"
           ],
-          "validationScope": "Actual target-Linux managed/freshly executed NativeAOT services fixture: GTK close native action invokes managed veto, unsupported About rejects, and a native popup releases when its parent is destroyed. The broader adopted native role subset is still partial."
+          "validationScope": "Existing actual target-Linux managed/fresh NativeAOT services gates exercise GTK close-action veto, parent-destroyed popup cleanup, and LinuxAboutChecks owned About metadata/logo readback, disabled admission, retained icon budgets, parent closure and service teardown. About is supported. These are tested subsets; the broader case remains partial for the concrete implementation gaps listed in the common notes."
         },
         "linux-wayland-x64": {
           "implementation": "partial",
@@ -7815,10 +7815,10 @@
             "managed",
             "aot"
           ],
-          "validationScope": "Actual target-Linux managed/freshly executed NativeAOT services fixture: GTK close native action invokes managed veto, unsupported About rejects, and a native popup releases when its parent is destroyed. The broader adopted native role subset is still partial."
+          "validationScope": "Existing actual target-Linux managed/fresh NativeAOT services gates exercise GTK close-action veto, parent-destroyed popup cleanup, and LinuxAboutChecks owned About metadata/logo readback, disabled admission, retained icon budgets, parent closure and service teardown. About is supported. These are tested subsets; the broader case remains partial for the concrete implementation gaps listed in the common notes."
         },
         "macos-arm64": {
-          "implementation": "implemented",
+          "implementation": "partial",
           "validation": "native-partial",
           "verificationGates": [
             "services-macos-native"
@@ -7827,7 +7827,7 @@
             "managed",
             "aot"
           ],
-          "validationScope": "Actual managed/fresh NativeAOT AppKit window/application exclusive menu claims, native icon/check projection, graph pin/detach, process-owned Services registration and bounded owned About panel cleanup execute. Role source is complete; full foreground actions and popup selection/keyboard routing remain unverified. General file panels, clipboard, notification presentation and positive foreground are not implied; packaged public-API checks are separate from later source runs."
+          "validationScope": "Actual managed/fresh NativeAOT AppKit window/application exclusive menu claims, owned RGBA-icon/requested check-state projection, graph pin/detach, process-owned Services registration and bounded owned About panel cleanup execute. These tested subsets do not establish native named-icon selection or native check activation synchronized to logical state and other projections; the broader case remains partial. Full foreground actions and popup selection/keyboard routing remain unverified. General file panels, clipboard, notification presentation and positive foreground are not implied; packaged public-API checks retain their separate scope."
         }
       },
       "gates": [
@@ -7836,7 +7836,7 @@
         "services-linux-wayland-x64",
         "services-macos-native"
       ],
-      "notes": "Native icons, popup and check projection exist across OSes. Windows (including Hide) and GTK expose explicit supported role subsets; their broad cases remain partial. Configurable immutable About metadata, bounded/pinned icon snapshots and guest projection are implemented, and actual Windows/GTK managed/fresh AOT About subsets plus guest70 checks pass. AppKit now maps every adopted native role, including Fullscreen through the owned window state path, process-scoped Services registration without retained document graphs, BringAllToFront, application/window menu placement and owned configurable About panels with exact snapshot/icon leases. Current ABI6 Services/WK/native-object managed/fresh AOT gates and final source review pass for these bounded subsets. Complete foreground role execution, native popup selection/keyboard routing and physical interaction remain unverified, so Mac validation stays native-partial. Completed .8 public-API checks do not establish a later Core85 runtime-policy package replay.",
+      "notes": "Linux has three concrete adopted implementation gaps: native/theme-icon selection rather than PixelBuffer-only icons; an application-default menu applied to existing/future non-overridden windows; and native check activation propagated to logical state and every projection. Archived resources/menus.rs native-icon selection, runtime/menus.rs set_app_menu plus runtime/window.rs inheritance, and pinned Muda GTK CheckMenuItem activation provide the baseline. Current MenuItemOptions, LinuxMenuDriver without IApplicationMenuDriver, and DesktopMenus activation dispatch lack these paths. Mac-only enum omissions do not establish a Linux gap: the selected pinned GTK baseline has its own role support and libxdo feature boundary. Existing services-linux gates execute owned About metadata/logo and lifetime assertions, so About is supported. macOS has two confirmed adopted source gaps: archived native NSImageName icon selection has no counterpart in the current RGBA-only MacMenus/native image route; and archived native check activation toggles logical state and synchronizes aliases, while NWMenuItem.clicked and shared DesktopMenus.Activate currently only dispatch activation without that synchronization. Neither is an approved excluded redesign. Earlier AppKit role/Services/About and requested icon/check-state projection evidence remains a bounded subset, not complete source replacement. Windows retains its partial classification. No platform gains validation credit from this source audit.",
       "acceptanceClass": "native-ui",
       "requiredModes": [
         "managed",

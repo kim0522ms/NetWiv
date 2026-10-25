@@ -88,3 +88,19 @@ menu pointer/keyboard navigation, visual button text and tray appearance need
 separate acceptance. Synthetic native messages establish dispatch and lifetime
 behavior, not physical input or an actual Explorer restart. Linux and macOS
 native tests live in their separate service test projects.
+
+`--clipboard-private` is a separate opt-in Windows native ABI fixture. Run the
+published managed self-contained and freshly published NativeAOT apphosts. It
+starts the same absolute apphost as a hidden child, creates a new noninteractive
+window station and desktop, and verifies both identities before any clipboard
+call. Creation or isolation failure is a failed gate with no fallback. The
+station uses exclusive creation with a random name, or exclusive OS naming only
+when named creation is denied. It never requests elevation or opens an existing
+station, even if that prevents execution under the current token.
+child checks only synthetic UTF-16, CF_HTML and DIB payloads, real clipboard
+contention/retry/cancellation, producer disposal and explicit clear. It does not
+open, read, back up or replace the user's clipboard and does not use OLE data
+objects. Cleanup clears only the private clipboard before restoring the borrowed
+process station/thread desktop and closing its own native objects. These checks
+establish private noninteractive Win32 behavior, not clipboard exchange with an
+interactive desktop application.

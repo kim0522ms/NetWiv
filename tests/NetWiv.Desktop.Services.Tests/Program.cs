@@ -4,6 +4,11 @@ using System.Text;
 using NetWiv.Desktop;
 using NetWiv.Desktop.Services;
 
+if (args.Contains("--clipboard-private") || args.Contains("--clipboard-private-child"))
+{
+    WindowsClipboardNativeTests.Run(args.Contains("--clipboard-private-child"));
+    return;
+}
 var dispatcher = new TestDispatcher();
 if (args.Contains("--images"))
 {

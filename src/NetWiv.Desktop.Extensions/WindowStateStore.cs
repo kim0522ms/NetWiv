@@ -47,6 +47,12 @@ public sealed class WindowStateStore : IAsyncDisposable
         if (placement is null) return new(false, WindowStateFields.None, WindowStateFields.None);
         var capabilities = await window.GetCapabilitiesAsync(cancellation).ConfigureAwait(false);
         var applied = WindowStateFields.None;
+        // Native decorations affect the client area, so restore them before its size.
+        if ((fields & WindowStateFields.Decorations) != 0 && (capabilities & WindowCapabilities.Decorations) != 0)
+        {
+            await window.SetDecorationsAsync(placement.Decorated, cancellation).ConfigureAwait(false);
+            applied |= WindowStateFields.Decorations;
+        }
         if ((fields & WindowStateFields.Size) != 0)
         {
             await window.SetStateAsync(WindowState.Normal, cancellation).ConfigureAwait(false);
@@ -58,11 +64,6 @@ public sealed class WindowStateStore : IAsyncDisposable
         {
             await window.SetPositionAsync(position, cancellation).ConfigureAwait(false);
             applied |= WindowStateFields.Position;
-        }
-        if ((fields & WindowStateFields.Decorations) != 0 && (capabilities & WindowCapabilities.Decorations) != 0)
-        {
-            await window.SetDecorationsAsync(placement.Decorated, cancellation).ConfigureAwait(false);
-            applied |= WindowStateFields.Decorations;
         }
         if ((fields & WindowStateFields.State) != 0)
         {

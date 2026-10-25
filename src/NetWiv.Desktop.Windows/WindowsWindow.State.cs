@@ -209,6 +209,8 @@ internal sealed partial class WindowsWindow : IWindowFeaturesHost
             bool acquire = activate && FocusableNative;
             NativeMethods.ShowWindow(Handle, state switch { WindowState.Minimized => acquire ? 6 : 7, WindowState.Maximized => 3, _ => acquire ? 1 : 4 });
         }
+        // Replace geometry captured midway through a native state/style transition.
+        QueueWindowEvent(WindowEventKind.GeometryChanged);
         QueueWindowEvent(WindowEventKind.StateChanged);
     }
 

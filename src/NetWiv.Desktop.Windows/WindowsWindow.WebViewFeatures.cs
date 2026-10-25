@@ -5,7 +5,8 @@ namespace NetWiv.Desktop.Windows;
 internal sealed partial class WindowsWindow : IWebViewFeaturesHost
 {
     private bool _loading;
-    WebViewCapabilities IWebViewFeaturesHost.Capabilities => WebViewCapabilities.History | WebViewCapabilities.Zoom | WebViewCapabilities.DevTools
+    WebViewCapabilities IWebViewFeaturesHost.Capabilities => WebViewCapabilities.History | WebViewCapabilities.Zoom
+        | (_webOptions.DevTools ? WebViewCapabilities.DevTools : 0)
         | WebViewCapabilities.ChildViews | WebViewCapabilities.Reparent | WebViewCapabilities.PersistentProfiles | WebViewCapabilities.EphemeralProfiles;
 
     ValueTask<WebViewSnapshot> IWebViewFeaturesHost.GetSnapshotAsync() => _backend.Dispatcher.InvokeAsync(() =>
@@ -42,6 +43,7 @@ internal sealed partial class WindowsWindow : IWebViewFeaturesHost
     public ValueTask SetDevToolsAsync(bool open) => OnUi(() =>
     {
         if (!open) throw new NotSupportedException("WebView2 exposes opening DevTools, but does not expose closing its window.");
+        if (!_webOptions.DevTools) throw new NotSupportedException("Developer tools were disabled when this WebView was created.");
         NativeMethods.Check(_webView!.OpenDevToolsWindow());
     });
 }

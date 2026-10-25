@@ -11,14 +11,18 @@ if (args.SequenceEqual(new[] { "--synthetic-focus-policy" })) { FocusChecks.Run(
 if (args.SequenceEqual(new[] { "--synthetic-events-create" })) { EventChecks.Run(); CreationChecks.Run(); return; }
 if (args.SequenceEqual(new[] { "--events" })) { EventChecks.Run(); return; }
 if (args.SequenceEqual(new[] { "--creation" })) { CreationChecks.Run(); return; }
+if (args.SequenceEqual(new[] { "--app-visibility" })) { VisibilityChecks.Run(); return; }
+if (args.SequenceEqual(new[] { "--child-views" })) { ChildChecks.Run(); return; }
+if (args.SequenceEqual(new[] { "--devtools" })) { DevToolsChecks.Run(); return; }
 if (args.SequenceEqual(new[] { "--engine-options" })) { EngineOptionsChecks.Run(); return; }
 if (args.SequenceEqual(new[] { "--history-zoom" })) { HistoryChecks.Run(); return; }
+if (args.SequenceEqual(new[] { "--navigation-failures" })) { NavigationChecks.Run(); return; }
 if (args.SequenceEqual(new[] { "--file-assets" })) { FileAssetChecks.Run(); return; }
 if (args.SequenceEqual(new[] { "--guarded-utf8" })) { Utf8Checks.Run(); return; }
 if (args.SequenceEqual(new[] { "--restart-check" })) { RestartChecks.Run(); return; }
 if (args.Length > 0 && args[0] is "--restart-host" or "--restart-child") { RestartChecks.RunProcess(args); return; }
 if (ActivationChecks.TryForward(args)) return;
-if (args.Length != 0) throw new ArgumentException("Expected no arguments, --events, --creation, --engine-options, --history-zoom, --file-assets, --guarded-utf8, --restart-check, --synthetic-events-create, --synthetic-focus-policy or --synthetic-dispatcher-pressure.");
+if (args.Length != 0) throw new ArgumentException("Expected no arguments, --events, --creation, --app-visibility, --child-views, --devtools, --engine-options, --history-zoom, --navigation-failures, --file-assets, --guarded-utf8, --restart-check, --synthetic-events-create, --synthetic-focus-policy or --synthetic-dispatcher-pressure.");
 VerifyResourceOwnerReuse();
 var backend = new LinuxDesktopBackend();
 var builder = DesktopApplication.CreateBuilder(backend);
@@ -181,6 +185,7 @@ app.Run(async session =>
 if (!backend.IsNativeStateReleased || LinuxWindow.CallbackRootCount != 0) throw new InvalidOperationException("GTK session retained native state or callback roots.");
 EventChecks.Run();
 CreationChecks.Run();
+VisibilityChecks.Run();
 HistoryChecks.Run();
 FileAssetChecks.Run();
 Utf8Checks.Run();

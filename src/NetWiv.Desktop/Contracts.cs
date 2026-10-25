@@ -58,6 +58,8 @@ public sealed record WebViewOptions
 {
     public Uri? Source { get; init; }
     public string LocalPath { get; init; } = "index.html";
+    /// <summary>Permits developer tools for this view without opening them automatically.
+    /// When false, explicit host and guest requests to open developer tools are rejected.</summary>
     public bool DevTools { get; init; }
     public string? ProfileDirectory { get; init; }
     public BrowserContextOptions? Context { get; init; }

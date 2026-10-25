@@ -64,3 +64,17 @@ exact `fr`/`ja` locales in the DOM and HTTP headers, initial and runtime
 User-Agent overrides, reset to the quoted browser-argument User-Agent, child
 context isolation, and closed-view admission and cleanup. This check does not
 validate printing, background presentation or DevTools interaction.
+
+## Developer tools permission
+
+`WebViewOptions.DevTools` permits developer tools for that view; it does not
+open them automatically. The default is `false`, which rejects explicit host
+and guest requests to open developer tools. Primary and child views have
+independent creation settings.
+
+Windows supports an explicit open request for enabled views. WebView2 has no
+supported close or open-state query in this backend: close requests throw
+`NotSupportedException`, and `WebViewSnapshot.DevToolsOpen` remains `null`.
+The focused `--devtools-policy` smoke checks disabled-view rejection and these
+capability boundaries on real primary and child hosts; it does not claim
+developer-tools UI interaction or close support.

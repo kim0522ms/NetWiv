@@ -11,8 +11,9 @@ internal sealed partial class LinuxWindow
         | WindowCapabilities.SizeConstraints | WindowCapabilities.Decorations | WindowCapabilities.Resizable | WindowCapabilities.Enabled | WindowCapabilities.Visibility
         | WindowCapabilities.Focus | (_owner.SupportsWindowFocusPolicy ? WindowCapabilities.Focusable : 0)
         | (IsWayland ? 0 : WindowCapabilities.Position | WindowCapabilities.AlwaysOnTop);
-    WebViewCapabilities IWebViewFeaturesHost.Capabilities => WebViewCapabilities.History | WebViewCapabilities.Zoom | WebViewCapabilities.DevTools
-        | WebViewCapabilities.CloseDevTools | WebViewCapabilities.ChildViews | WebViewCapabilities.Reparent | WebViewCapabilities.EphemeralProfiles | WebViewCapabilities.PersistentProfiles;
+    WebViewCapabilities IWebViewFeaturesHost.Capabilities => WebViewCapabilities.History | WebViewCapabilities.Zoom
+        | (_options.DevTools ? WebViewCapabilities.DevTools | WebViewCapabilities.CloseDevTools : 0)
+        | WebViewCapabilities.ChildViews | WebViewCapabilities.Reparent | WebViewCapabilities.EphemeralProfiles | WebViewCapabilities.PersistentProfiles;
     ValueTask<WindowSnapshot> IWindowFeaturesHost.GetSnapshotAsync() => _owner.Dispatcher.InvokeAsync(() => { EnsureLive(); return Snapshot(); });
     ValueTask<WebViewSnapshot> IWebViewFeaturesHost.GetSnapshotAsync() => _owner.Dispatcher.InvokeAsync(() =>
     {
@@ -64,7 +65,7 @@ internal sealed partial class LinuxWindow
     }
     public ValueTask SetDevToolsAsync(bool open) => Mutate(() =>
     {
-        Native.webkit_settings_set_enable_developer_extras(Native.webkit_web_view_get_settings(_view), 1);
+        if (!_options.DevTools) throw new NotSupportedException("Developer tools were disabled when this WebView was created.");
         var inspector = FeatureNative.webkit_web_view_get_inspector(_view);
         if (open) FeatureNative.webkit_web_inspector_show(inspector); else FeatureNative.webkit_web_inspector_close(inspector);
     });

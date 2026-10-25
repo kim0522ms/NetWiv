@@ -13,9 +13,12 @@ internal static partial class Program
     {
         try
         {
+            if (args.Length == 1 && args[0] == "--window-state-persistence") { RunWindowStatePersistence(); Console.WriteLine("PASS: published native window-state persistence across processes"); return 0; }
+            if (args.Length == 4 && args[0] == "--window-state-phase") { RunWindowStatePhase(args[1], args[2], args[3]); return 0; }
             if (args.Length == 1 && args[0] == "--restart-check") { RunRestartCheck(); Console.WriteLine("PASS: published native application restart"); return 0; }
             if (args.Length == 1 && args[0] == "--history-zoom") { RunHistoryZoomScenario(); Console.WriteLine("PASS: native WebView history and zoom"); return 0; }
             if (args.Length == 1 && args[0] == "--engine-options") { RunEngineOptionsScenario(); Console.WriteLine("PASS: native proxy, language, browser arguments and user agent"); return 0; }
+            if (args.Length == 1 && args[0] == "--devtools-policy") { RunDevToolsPolicyScenario(); Console.WriteLine("PASS: native Windows per-view developer-tools permission and unsupported state/close boundaries"); return 0; }
             if (args.Length == 1 && args[0] == "--native-cursors") { RunCursorScenario(); Console.WriteLine("PASS: native grab cursors, raster DPI and ownership"); return 0; }
             if (args.Length == 1 && args[0] == "--cursor-interaction") { RunCursorInteractionScenario(); Console.WriteLine("PASS: actual composition cursor interaction, windowed rejection and ownership"); return 0; }
             if (args.Length == 1 && args[0] == "--hosting-policy") { RunHostingPolicyScenario(); Console.WriteLine("PASS: Windows hosting policy and composition Browser interaction"); return 0; }

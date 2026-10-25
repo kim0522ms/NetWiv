@@ -1,0 +1,65 @@
+@namespace NetWiv.Desktop.BlazorApp
+@using Microsoft.AspNetCore.Components
+@using Microsoft.AspNetCore.Components.Routing
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.JSInterop
+@implements IDisposable
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+@inject DemoState State
+@inject PageLifetime Lifetime
+
+<main>
+    <p class="eyebrow">NetWiv · Blazor Hybrid</p>
+    <h1>Razor components on the desktop</h1>
+    <p>The component runs in .NET and renders in the native WebView.</p>
+    <label for="name">Display name</label>
+    <input id="name" @bind="name" />
+    <button id="increment" @onclick="() => count++">Add one</button>
+    <p id="result">@name: @count</p>
+    <p id="interop">@interop</p>
+    <a id="route" href="nested/route">Open a local route</a>
+    <p id="location">@Navigation.Uri</p>
+    @if (State.Smoke)
+    {
+        <button id="pending" @onclick="Pending">Start pending JavaScript call</button>
+    }
+</main>
+
+@code {
+    private string name = "Desktop";
+    private int count;
+    private string interop = "Connecting to JavaScript…";
+    private DotNetObjectReference<DemoState>? callback;
+
+    protected override void OnInitialized()
+    {
+        State.Pages.Add(Lifetime);
+        Navigation.LocationChanged += LocationChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        interop = await JS.InvokeAsync<string>("netwivDemo.echo", "Hello from .NET");
+        StateHasChanged();
+        if (State.Smoke)
+        {
+            callback = DotNetObjectReference.Create(State);
+            await JS.InvokeVoidAsync("netwivDemo.runSmoke", callback);
+        }
+    }
+
+    private async Task Pending()
+    {
+        try { await JS.InvokeVoidAsync("netwivDemo.never"); }
+        catch (JSException) { Lifetime.PendingDisconnected.TrySetResult(); }
+    }
+
+    private void LocationChanged(object? sender, LocationChangedEventArgs args) => _ = InvokeAsync(StateHasChanged);
+    public void Dispose()
+    {
+        Navigation.LocationChanged -= LocationChanged;
+        callback?.Dispose();
+    }
+}

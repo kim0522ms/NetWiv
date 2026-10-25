@@ -1,5 +1,11 @@
 # NetWiv native ABI v3
 
+> Historical reference for the retired Rust-adapter implementation. These commands,
+> APIs and validation results do not describe the independent .NET runtime.
+> Use the [current toolchain guide](desktop-toolchain.md) and
+> [replacement inventory](desktop-replacement-coverage.md) for the active product.
+
+
 The authoritative declarations are `native/netwiv-native/include/netwiv.h`.
 All exports use the C calling convention. ABI version is 3. Nonzero status means
 failure; `netwiv_last_error` returns a UTF-8 error owned by the caller and released

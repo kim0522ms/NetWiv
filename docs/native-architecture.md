@@ -1,5 +1,11 @@
 # Native desktop architecture
 
+> Historical reference for the retired Rust-adapter implementation. These commands,
+> APIs and validation results do not describe the independent .NET runtime.
+> Use the [current toolchain guide](desktop-toolchain.md) and
+> [replacement inventory](desktop-replacement-coverage.md) for the active product.
+
+
 NetWiv uses wry, tao, muda and tray-icon through a versioned C ABI. The C# SDK
 owns application policy and tooling; the Rust adapter owns native desktop
 objects. Production templates, samples and the conformance host use

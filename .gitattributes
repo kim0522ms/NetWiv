@@ -1,6 +1,10 @@
 # Shell entry points must remain executable by Bash after a Windows checkout.
 *.sh text eol=lf
 
+# The generated starter SDK is compared byte-for-byte with TypeScript output.
+src/NetWiv.Toolchain/Resources/netwiv-desktop.js text eol=lf
+src/NetWiv.Toolchain/Resources/Frontend/*.js text eol=lf
+
 # These upstream license bytes are addressed and verified by SHA-256.
 native/third-party-licenses/texts/*.txt -text
 native/license-overrides/texts/*.txt -text

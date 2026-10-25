@@ -57,10 +57,12 @@ cannot be excluded under applicable law. See
 [license and support terms](README.md#license).
 
 Read the [design principles](docs/design-principles.md),
-[development guide](docs/development.md) and [working agreement](AGENTS.md).
-The [architecture](docs/native-architecture.md), [native ABI](docs/native-abi.md)
-and [API status](docs/api-status.md) explain the boundaries between the C# SDK,
-generated bindings, IPC/security policy and native desktop implementation.
+[toolchain guide](docs/desktop-toolchain.md) and [working agreement](AGENTS.md).
+The [owned runtime architecture](docs/dotnet-toolchain-design/02-runtime-architecture.md)
+and [replacement inventory](docs/desktop-replacement-coverage.md) explain the
+current implementation and validation boundaries. The old native-adapter and
+API compatibility documents describe the retired implementation, not acceptance
+of the independent .NET runtime.
 
 Before implementing a new public API, dependency, supported platform,
 distribution format or substantial redesign, record the problem and proposed
@@ -134,7 +136,8 @@ maintained release line, not for adding support for an older .NET runtime.
 
 ## Developing a change
 
-Follow the [development guide](docs/development.md) for host prerequisites,
+Follow the [toolchain guide](docs/desktop-toolchain.md) and
+[development checks](README.md#development-and-validation) for host prerequisites,
 native builds and test commands. Use the pinned toolchains and dependencies;
 consumer apps and framework development have different build requirements.
 

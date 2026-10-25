@@ -37,47 +37,56 @@ additional liability; see [license and support terms](README.md#license).
   identifying information before publishing. Real-device evidence requirements
   do not override these privacy rules.
 
-NetWiv is a .NET 8 or later WebView desktop framework with optional NativeAOT publishing with a NetWiv-owned desktop frontend API and privately reused TAURI® v2 implementations.
+NetWiv is an independent .NET 8+ desktop framework. The default product is the
+root `NetWiv.sln`, `src/NetWiv.Desktop*`, `src/NetWiv.Toolchain`,
+`src/NetWiv.Security.Vault`, `packages/desktop-api` and `native/netwiv-apple`.
+The maintainer explicitly authorizes breaking the retired API, configuration,
+profile and storage formats. This is a development preview, not a GA declaration.
 
-The product spelling is `NetWiv`. Public C# namespaces and NuGet IDs use
-`NetWiv`, while CLI, native libraries, configuration files and npm identifiers
-use lowercase `netwiv`. Upstream dependency identities remain unchanged inside the private facade.
+The product spelling and C# namespaces/NuGet IDs use `NetWiv`; CLI, configuration
+and npm identifiers use lowercase `netwiv`.
 
-## Design priorities
+## Product direction and references
 
-- Follow [the design principles](docs/design-principles.md): prioritize idiomatic .NET usability and stability while maintaining the public `@netwiv/api` desktop contract.
-- Prioritize idiomatic .NET usability and stability when design goals conflict; consider complexity and long-term maintenance cost.
-- Preserve the published NetWiv APIs where practical. C# APIs, tooling and internals may use independent designs.
-- Deliberate deviations are allowed when compatibility imposes disproportionate costs, not only when language differences make it impossible. Document the affected API, platform/version, rationale, alternatives, impact, validation and migration path. Do not silently introduce breaking changes.
-- Apply this policy to new or changed areas; it does not authorize wholesale rewrites or blanket relaxation of security, NativeAOT or validation requirements.
-- Report practical application readiness separately from Tauri compatibility coverage. Deliberate deviations, unfinished behavior and untested items are not compatibility passes.
+- C# owns policy, public SDK, dispatch, object lifetimes, source generation,
+  tooling and packaging. Bind Windows/Linux OS ABIs directly; the macOS arm64
+  Objective-C shim is limited to the documented ABI boundary.
+- Default build, dev, test, pack and release paths must not run Cargo/rustc or
+  acquire Rust adapters, Tauri guest packages or the retired Core/Platform runtime.
+  Never add an old-runtime fallback for unsupported behavior.
+- `@netwiv/desktop` in `packages/desktop-api` is the supported frontend contract.
+  `packages/api`, old templates, `src/NetWiv.Core`, `src/NetWiv.Platform.*`,
+  `src/NetWiv.Cli` and Rust sources are reference-only. Archived solution/workflow
+  text is under `compatibility/legacy`; it is not an alternative product path.
+- Preserve pinned upstream sources, licenses, generated compatibility inventories
+  and the fixed benchmark baseline. Never rewrite their denominator or replace
+  upstream imports to make incomplete new behavior appear compatible.
+- Endpoint registration does not grant permission. Grants are explicit, denial
+  wins, and document/native WebView identity must be rechecked at execution.
+  Same-origin application JavaScript remains trusted.
+- Prefer idiomatic .NET usability and stability. Report practical readiness and
+  platform-native validation separately from upstream compatibility comparisons.
 
-## Frontend contract and reference sources
+## Scope and execution boundary
 
-- `packages/api` owns the desktop-only `@netwiv/api` public contract. Initially
-  it reuses the pinned official package internally; progressively removing that
-  frontend dependency is the long-term direction. Exclude mobile-only APIs,
-  types and options from the facade. Replacing the native ecosystem/toolchain
-  is outside this frontend work scope.
-- Keep pinned upstream guests only as private implementation sources and internal
-  comparison fixtures. Do not offer direct upstream imports as an application path
-  or count facade-only behavior as an upstream compatibility pass.
-- `compatibility/upstream-lock.json` pins every upstream version, commit and npm integrity value.
-- Generated compatibility files come from `node compatibility/scripts/generate-upstream-manifests.mjs`; never edit them manually.
-- `@netwiv/api` is the only supported frontend entry point, including `@netwiv/api/plugins/*`. Direct upstream core/plugin imports and `isTauri`/`isNetWiv` detection are retired. Preserve the internal facade and pinned upstream sources. Upstream comparison fixtures are internal references, not a second supported frontend contract. Never rewrite generated inventories to hide differences. Private `window.__TAURI_INTERNALS__` is outside the supported public API surface.
-- With no app manifest, bundled local pages may call registered application commands by default and remote pages may not. Once any app manifest exists, every custom command requires a resolved capability permission; deny permissions win over allows.
-
-## Milestone boundary
-
-- Desktop baseline: Windows x64 with WebView2, Linux x64 on Ubuntu 24.04/WSLg with GTK3/WebKitGTK 4.1, and macOS 12+ arm64 with WKWebView/AppKit. Linux supports X11 and native Wayland; selected physical Wayland checks cover Ubuntu 22.04 GNOME, not physical Ubuntu 24.04 acceptance. macOS hosted NativeAOT checks passed on arm64; physical Apple Silicon has selected GUI evidence, while minimum-OS acceptance remains unverified. See [Linux](docs/linux.md) and [macOS support](docs/macos.md).
-- macOS x64 is excluded from official support, CI and release packages. Retain source-build escape hatches only; do not schedule Intel acceptance or restore distribution without an explicit scope change.
-- New frontend code, generated bindings and starters use `@netwiv/api`. Its current facade delegates to pinned official Tauri code; unchanged official guests remain the separate compatibility reference. See [frontend SDK](docs/frontend-api.md). Do not replace upstream imports in compatibility tests to make them facade tests.
-- Desktop core includes app, core, DPI, events, image, menu, path, resources, tray, window, webview and webview-window behavior.
-- The plugin host is in scope; official plugin implementations and Tauri v1 migration are separate milestones.
-- Mobile targets, the updater runtime and expansion of distribution notarization are excluded from the project work scope. Do not list them as deferred work, later milestones or release blockers, or propose them again unless the user explicitly changes this scope. Keep their unsupported status visible in compatibility inventories; existing signing and packaging functionality is separate.
-- v1 prioritizes desktop core. Use [the API status table](docs/api-status.md) for user-selected ancillary extensions rather than scheduling them automatically.
-- `netwiv dev` and `netwiv build` default to the managed runtime; `--aot` opts into NativeAOT. Consumer publishing also supports `--framework-dependent`. Keep framework and release NativeAOT validation alongside managed consumer validation.
-- The primary config is `src-netwiv/netwiv.conf.json`; `src-tauri/tauri.conf.json` is accepted as a compatibility input.
+- Targets are Windows x64/WebView2, Linux x64/GTK3/WebKitGTK 4.1 (X11 and native
+  Wayland), and macOS 12+ arm64/AppKit/WKWebView. Results from the retired runtime
+  do not establish acceptance of these new backends. Missing Apple compilation,
+  packaged assets or native execution remain explicit blockers.
+- macOS x64 is excluded from official CI and distribution. Do not restore Intel
+  acceptance without a user scope change.
+- Mobile, updater runtime and expanded distribution notarization are excluded.
+  Do not schedule them as deferred milestones or release blockers.
+- Managed publishing is the default; `--aot` selects NativeAOT and cannot combine
+  with `--framework-dependent`. Publish and execute AOT on the affected OS.
+- `NetWiv.Desktop.Blazor` uses Microsoft's managed renderer and explicitly rejects
+  NativeAOT and trimmed publishing. Do not transfer backend AOT claims to it.
+- The app config is root `netwiv.conf.json` with the owned explicit schema.
+  Old Tauri configs, profiles and Stronghold snapshots are not implicit inputs.
+- Use the [toolchain guide](docs/desktop-toolchain.md) and
+  [fixed replacement inventory](docs/desktop-replacement-coverage.md). Keep
+  unsupported and unverified behavior visible; do not substitute a build or mock
+  for a native execution gate.
 
 ## Change discipline
 
@@ -89,10 +98,9 @@ use lowercase `netwiv`. Upstream dependency identities remain unchanged inside t
 
 ## Native backend and execution discipline
 
-- The production direction is wry/tao/muda/tray-icon behind a versioned C ABI;
-  C# owns the public SDK, IPC policy, source generation and CLI.
-- Native Rust is allowed. Ordinary NuGet consumers must not need Cargo; native
-  binaries are built explicitly by framework maintainers and delivered per RID.
+- The default solution and package allowlist contain only the independent product.
+- macOS packing requires the actual arm64 shim; missing artifacts fail closed.
+- Consumers must not need Cargo or an Apple compiler. Maintainers build native assets explicitly.
 - Batch Computer Use after implementation and automated validation checkpoints.
   Do not alternate individual edits with repeated manual GUI checks.
 

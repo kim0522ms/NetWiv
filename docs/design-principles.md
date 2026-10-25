@@ -7,28 +7,27 @@ desktop frontend contract.
 ## Core principles
 
 NetWiv aims to be a WebView desktop framework that feels natural in .NET.
-Pinned Tauri implementations inform the internal facade; the public frontend
-contract belongs to NetWiv. When goals conflict, prioritize .NET usability and
+Pinned Tauri implementations are historical behavioral references; the current
+runtime, tools and frontend contract belong to NetWiv. When goals conflict, prioritize .NET usability and
 stability while considering complexity and long-term maintenance cost.
 
 ## Application by area
 
-- **Frontend SDK:** Own the desktop public contract through `@netwiv/api`,
-  maintained in `packages/api` in this repository. Its initial facade reuses
-  the pinned official `@tauri-apps/api` internally; frontend independence is
-  a long-term goal, not a claim about the initial package. Replace dependencies
-  incrementally while preserving the published NetWiv contract or documenting
-  a versioned migration.
-- **Frontend entry point:** Applications use `@netwiv/api` for core and plugins.
-  Direct upstream guest imports are retired; upstream comparison tests remain
-  internal behavioral references. Keep private implementation reuse separate from
-  the supported NetWiv contract. See [migration](frontend-api.md).
+- **Frontend SDK:** Own the desktop public contract through `@netwiv/desktop`,
+  maintained in `packages/desktop-api`. It has no Tauri guest dependency.
+  Typed endpoints and explicit resource ownership take precedence over matching
+  old method names or transport details.
+- **Frontend entry point:** Applications use `@netwiv/desktop` for the owned
+  client and extension factories. `packages/api` and upstream comparison tests
+  are historical references, not alternate application paths. See the current
+  [toolchain guide](desktop-toolchain.md).
 - **C# SDK:** Provide corresponding concepts and functionality through idiomatic
   .NET APIs. Reproducing Rust syntax or expression patterns is not a goal.
 - **Development tools:** Generators, NuGet, MSBuild, templates, solutions and IDE
   debugging may use independent designs suited to .NET development.
-- **Internals:** Implementations may differ while preserving public contracts.
-  Reproducing Tauri's internal structure is not required.
+- **Internals:** .NET owns dispatch, object lifetimes, IPC policy and tooling.
+  Platform OS ABIs and the narrow Apple shim are permitted. The default product
+  must not depend on Rust adapters or silently fall back to the retired runtime.
 
 ## When compatibility conflicts with an independent design
 
@@ -44,19 +43,24 @@ Document deliberate differences in the relevant API or design reference:
 - The impact on existing applications and validation results.
 - A migration path or replacement API for breaking changes.
 
-Do not introduce breaking changes silently. Explain the impact and migration
-steps, preserving public APIs and frontend compatibility where practical.
+The independent replacement explicitly breaks the old API, configuration,
+profile and secret-storage formats. Automatic migration and compatibility with
+those formats are not requirements. Explain the new contract and its limits;
+an unsupported behavior still receives no functional replacement credit.
 
 ## Validation and reporting
 
-Pinned upstream versions and comparison tests remain the basis for compatibility
-assessment. Distinguish deliberate differences, unimplemented behavior,
+The [fixed functional inventory](desktop-replacement-coverage.md) measures
+adopted use cases against the original implementation. Distinguish deliberate differences, unimplemented behavior,
 unverified behavior and passing comparisons. Deliberate differences and unrun
 cases do not count as Tauri compatibility passes. Do not rewrite generated
 upstream inventories to hide differences or retroactively change test evidence.
 
-Report practical application readiness separately from complete Tauri API
-coverage. These principles do not relax security, NativeAOT or testing standards.
+Report implementation coverage separately from target-OS execution and practical
+application readiness. Run [comparative performance checks](../benchmarks/README.md)
+with the same engine, workload and deployment mode. Investigate and redesign
+repeated severe regressions; a larger feature count cannot excuse them.
+These principles do not relax security, NativeAOT or testing standards.
 
 ## Scope
 
@@ -65,14 +69,15 @@ and expansion of distribution notarization are excluded from the project work
 scope, not deferred milestones or release blockers. They must not be scheduled
 unless the maintainer explicitly changes this scope. Unsupported APIs remain
 visible in compatibility inventories. Existing CLI signing and packaging
-support is separate. The [API status table](api-status.md) describes support and
-limits for ancillary extensions.
+support is separate. The [replacement inventory](desktop-replacement-coverage.md)
+describes current support and limits; old compatibility inventories describe the
+retired implementation.
 
-Mobile-only APIs are excluded from the NetWiv frontend facade, including its
+Mobile-only APIs are excluded from the NetWiv frontend SDK, including its
 public types and options. Their presence in the upstream compatibility inventory
-does not make them part of the NetWiv SDK contract. The frontend independence
-work does not include replacing Wry, Tao, Muda, Tray-icon or the native ecosystem
-toolchain. Package ownership does not require a separate repository.
+does not make them part of the NetWiv SDK contract. Replacing the adopted Wry,
+Tao, Muda, Tray-icon and remaining Rust toolchain paths is in scope. Source
+existence alone does not establish their replacement's native acceptance.
 
 These principles apply to new features and changes to existing functionality.
 Changes to public APIs, supported platforms and distribution formats require

@@ -1,5 +1,11 @@
 # NetWiv API implementation status
 
+> Historical reference for the retired Rust-adapter implementation. These commands,
+> APIs and validation results do not describe the independent .NET runtime.
+> Use the [current toolchain guide](desktop-toolchain.md) and
+> [replacement inventory](desktop-replacement-coverage.md) for the active product.
+
+
 Core classifications were reconciled with the source on **2026-10-13**.
 The classification checks dispatch paths, platform adapters, options and test
 definitions. It does not establish full desktop acceptance or every argument/error

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><IsAotCompatible>true</IsAotCompatible><AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <StartupObject>MacBenchmarkEntryPoint</StartupObject>
+    <NetWivBenchmarkAppleLibraryPath Condition="'$(NetWivBenchmarkAppleLibraryPath)' == ''">$(MSBuildThisFileDirectory)runtimes/osx-arm64/native/libnetwiv-benchmark-apple.dylib</NetWivBenchmarkAppleLibraryPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/NetWiv.Desktop.MacOS/NetWiv.Desktop.MacOS.csproj" />
+    <Compile Include="../NetWiv.Desktop.Benchmarks/Program.cs" Link="Program.cs" />
+    <Compile Include="../NetWiv.Desktop.Benchmarks/Measurements.cs" Link="Measurements.cs" />
+    <EmbeddedResource Include="../NetWiv.Desktop.Benchmarks/workload.js" LogicalName="workload.js" />
+    <EmbeddedResource Include="../NetWiv.Desktop.Benchmarks/tail-diagnostics.mjs" LogicalName="tail-diagnostics.js" />
+    <EmbeddedResource Include="../../packages/desktop-api/lib/*.js" LogicalName="sdk/%(Filename)%(Extension)" />
+    <None Include="$(NetWivBenchmarkAppleLibraryPath)" Condition="Exists('$(NetWivBenchmarkAppleLibraryPath)')" Link="libnetwiv-benchmark-apple.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="RequireFrontendSdk" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('../../packages/desktop-api/lib/index.js') Or !Exists('../../packages/desktop-api/lib/streams.js')" Text="Build packages/desktop-api before building the native benchmark." />
+  </Target>
+  <Target Name="RequireMacBenchmarkInterop" BeforeTargets="PrepareForBuild" Condition="$([MSBuild]::IsOSPlatform('OSX'))">
+    <Error Condition="!Exists('$(NetWivBenchmarkAppleLibraryPath)')" Text="Build the benchmark Apple interop with benchmarks/NetWiv.Desktop.Benchmarks.MacOS/build.sh before publishing." />
+  </Target>
+</Project>

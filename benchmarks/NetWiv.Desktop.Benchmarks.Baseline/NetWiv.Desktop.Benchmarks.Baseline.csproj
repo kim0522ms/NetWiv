@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <BaselineSource Condition="'$(BaselineSource)' == ''">../../artifacts/benchmark-baseline</BaselineSource>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(BaselineSource)/src/NetWiv.Platform.Desktop/NetWiv.Platform.Desktop.csproj" />
+    <Compile Include="../NetWiv.Desktop.Benchmarks/Measurements.cs" Link="Measurements.cs" />
+    <Compile Include="../NetWiv.Desktop.Benchmarks/Memory.Desktop.cs" Link="Memory.Desktop.cs" />
+    <Compile Include="../NetWiv.Desktop.Benchmarks/EngineVersion.Windows.cs" Link="EngineVersion.Windows.cs" />
+    <EmbeddedResource Include="../NetWiv.Desktop.Benchmarks/workload.js" LogicalName="workload.js" />
+    <EmbeddedResource Include="../NetWiv.Desktop.Benchmarks/tail-diagnostics.mjs" LogicalName="tail-diagnostics.js" />
+  </ItemGroup>
+</Project>

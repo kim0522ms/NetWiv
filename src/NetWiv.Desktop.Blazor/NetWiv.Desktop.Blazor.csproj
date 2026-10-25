@@ -15,6 +15,6 @@
     <None Include="buildTransitive/NetWiv.Desktop.Blazor.targets" Pack="true" PackagePath="buildTransitive/" />
     <None Include="README.md" Pack="true" PackagePath="/" />
     <None Include="../../licenses/dotnet-runtime-MIT.txt" Link="NetWiv.Desktop.Blazor.MIT.txt" Pack="true" PackagePath="licenses/" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Include="$(NuGetPackageRoot)microsoft.aspnetcore.components.webview/8.0.32/THIRD-PARTY-NOTICES.txt" Link="NetWiv.Desktop.Blazor.THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="licenses/" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$([MSBuild]::NormalizePath('$(NuGetPackageRoot)', 'microsoft.aspnetcore.components.webview', '8.0.32', 'THIRD-PARTY-NOTICES.txt'))" Link="NetWiv.Desktop.Blazor.THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="licenses/" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

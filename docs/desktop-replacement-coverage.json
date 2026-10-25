@@ -1171,7 +1171,7 @@
         "aot"
       ],
       "prerequisites": [
-        "Use the current matching Apple ABI6 shim for both published self-contained managed and fresh NativeAOT outputs. Final same-binary replay establishes default WK and separate --ipc-checks/--restart native paths; focus/close-policy fixtures retain their own acceptance scopes. No minimum-macOS, physical input, current package-feed or broad focus/drop acceptance is inferred."
+        "Actual final matching ABI8 managed self-contained/fresh NativeAOT default WK replay passes; separate --navigation-failures, --history-zoom and --binary-replies also pass in both modes. Earlier --ipc-checks/--close-policy/--request-policy/--file-assets/--restart retain their previously recorded source scopes; this default replay does not silently establish a final ABI8 replay of those flags, Blazor, physical input, minimum-macOS or a package feed."
       ],
       "managed": {
         "publish": "dotnet publish tests/NetWiv.Desktop.MacOS.Smoke -c Release -r osx-arm64 --self-contained true -p:UseAppHost=true -p:PublishAot=false -o artifacts/desktop-coverage/macos-arm64-managed",
@@ -3646,7 +3646,7 @@
         "aot"
       ],
       "prerequisites": [
-        "Use the current matching Apple ABI6 shim for both published self-contained managed and fresh NativeAOT outputs. Final same-binary replay establishes default WK and separate --ipc-checks/--restart native paths; focus/close-policy fixtures retain their own acceptance scopes. No minimum-macOS, physical input, current package-feed or broad focus/drop acceptance is inferred."
+        "Source-candidate Apple ABI7 managed self-contained and fresh NativeAOT replay completed default WK, --ipc-checks, --close-policy, --request-policy, --file-assets and --restart. The final ABI7 native port-helper refinement has a separate --binary-replies managed/AOT replay and native throwing-reply/port assertions; those focused checks do not establish another full replay of every earlier path. No positive foreground, minimum-macOS, physical input, package-feed or broad focus/drop acceptance is inferred."
       ],
       "managed": {
         "publish": "dotnet publish tests/NetWiv.Desktop.MacOS.Smoke -c Release -r osx-arm64 --self-contained true -p:UseAppHost=true -p:PublishAot=false -o artifacts/desktop-coverage/macos-arm64-managed",
@@ -3677,7 +3677,7 @@
         "aot"
       ],
       "prerequisites": [
-        "Use the current matching Apple ABI6 shim for both published self-contained managed and fresh NativeAOT outputs. Final same-binary replay establishes default WK and separate --ipc-checks/--restart native paths; focus/close-policy fixtures retain their own acceptance scopes. No minimum-macOS, physical input, current package-feed or broad focus/drop acceptance is inferred."
+        "Source-candidate Apple ABI7 managed self-contained and fresh NativeAOT replay completed default WK, --ipc-checks, --close-policy, --request-policy, --file-assets and --restart. The final ABI7 native port-helper refinement has a separate --binary-replies managed/AOT replay and native throwing-reply/port assertions; those focused checks do not establish another full replay of every earlier path. No positive foreground, minimum-macOS, physical input, package-feed or broad focus/drop acceptance is inferred."
       ],
       "managed": {
         "publish": "dotnet publish tests/NetWiv.Desktop.MacOS.Smoke -c Release -r osx-arm64 --self-contained true -p:UseAppHost=true -p:PublishAot=false -o artifacts/desktop-coverage/macos-arm64-managed",
@@ -3707,7 +3707,7 @@
         "execute": "artifacts/desktop-coverage/blazor-macos-arm64/NetWiv.Desktop.BlazorApp --smoke"
       },
       "prerequisites": [
-        "Actual macOS arm64 .NET8 self-contained managed Razor SDK sample with final matching ABI6 AppKit/WK shim and current shared runtime graph. Original sample JS/CSP; no instrumentation, minimum-OS or physical-input acceptance. NativeAOT and trimmed Blazor remain deliberately unsupported."
+        "Actual macOS arm64 .NET8 self-contained managed Razor SDK sample with the previously validated matching ABI6 AppKit/WK shim and current shared runtime graph. Original sample JS/CSP; no instrumentation, minimum-OS or physical-input acceptance. NativeAOT and trimmed Blazor remain deliberately unsupported. The final ABI7 port-helper revision has not been replayed through this Razor fixture."
       ]
     },
     {
@@ -3813,7 +3813,8 @@
         "aot"
       ],
       "prerequisites": [
-        "Actual macOS arm64 published self-contained managed and freshly published/executed NativeAOT --close-policy with the validated matching ABI6 shim. Final source review and both executions include live native close deferral plus a held endpoint and WK scheme request at application Stop. No physical titlebar click, positive foreground or minimum-OS acceptance is inferred. The separately pending Core84/new UTF8 source wave is not claimed by this recorded acceptance."
+        "Source-candidate Apple ABI7 managed self-contained and fresh NativeAOT replay completed default WK, --ipc-checks, --close-policy, --request-policy, --file-assets and --restart. The final ABI7 native port-helper refinement has a separate --binary-replies managed/AOT replay and native throwing-reply/port assertions; those focused checks do not establish another full replay of every earlier path. No positive foreground, minimum-macOS, physical input, package-feed or broad focus/drop acceptance is inferred.",
+        "The close-policy fixture includes live native close deferral plus a held endpoint and WK scheme request at application Stop; physical titlebar clicking remains unasserted."
       ],
       "managed": {
         "publish": "dotnet publish tests/NetWiv.Desktop.MacOS.Smoke -c Release -r osx-arm64 --self-contained true -p:UseAppHost=true -p:PublishAot=false -o artifacts/desktop-coverage/macos-arm64-managed",
@@ -3913,7 +3914,8 @@
         "aot"
       ],
       "prerequisites": [
-        "Actual Core85 matching-ABI6 managedSC/fresh NativeAOT request-policy fixture and separately executed Core85 semantic policy tests. The80ms stale-reply check is bounded observation, not an acknowledged terminal/native-drain guarantee. No later package-feed claim."
+        "Source-candidate Apple ABI7 managed self-contained and fresh NativeAOT replay completed default WK, --ipc-checks, --close-policy, --request-policy, --file-assets and --restart. The final ABI7 native port-helper refinement has a separate --binary-replies managed/AOT replay and native throwing-reply/port assertions; those focused checks do not establish another full replay of every earlier path. No positive foreground, minimum-macOS, physical input, package-feed or broad focus/drop acceptance is inferred.",
+        "The stale-reply absence check observes an 80ms bound, not acknowledged terminal/native drain. Separate deterministic semantic policy tests establish logical authority; no later package-feed claim follows."
       ],
       "managed": {
         "publish": "dotnet publish tests/NetWiv.Desktop.MacOS.Smoke -c Release -r osx-arm64 --self-contained true -p:UseAppHost=true -p:PublishAot=false -o artifacts/desktop-coverage/macos-arm64-managed",
@@ -3944,7 +3946,8 @@
         "aot"
       ],
       "prerequisites": [
-        "Actual final matching-ABI6/Core85 managedSC/fresh NativeAOT file fixture and default WK pass. HTML/SVG status200, MIME, exact body/length and CSP precede iframe sandbox checks. Navigation cancellation holds the native handler before RandomAccess; handler return is not native finish, and independent child native-root counters are not asserted."
+        "Source-candidate Apple ABI7 managed self-contained and fresh NativeAOT replay completed default WK, --ipc-checks, --close-policy, --request-policy, --file-assets and --restart. The final ABI7 native port-helper refinement has a separate --binary-replies managed/AOT replay and native throwing-reply/port assertions; those focused checks do not establish another full replay of every earlier path. No positive foreground, minimum-macOS, physical input, package-feed or broad focus/drop acceptance is inferred.",
+        "HTML/SVG status200, MIME, exact body/length and CSP precede iframe sandbox checks. Navigation cancellation holds the handler before RandomAccess; handler return is not native finish, and independent child native-root counters are not asserted."
       ],
       "managed": {
         "publish": "dotnet publish tests/NetWiv.Desktop.MacOS.Smoke -c Release -r osx-arm64 --self-contained true -p:UseAppHost=true -p:PublishAot=false -o artifacts/desktop-coverage/macos-arm64-managed",
@@ -4134,6 +4137,680 @@
       ],
       "prerequisites": [
         "Actual macOS arm64 generator unit162 under the matching .NET8 testhost verifies unsupported signatures, duplicate IDs, unsupported/directionally unsafe DTO shapes and NWD001/2/3 diagnostics. Replace the host placeholder with the matching host when needed. This compiler-unit gate supplements separate real managed/AOT generated consumers; it does not supply native GUI or automatic all-shape mapping acceptance."
+      ]
+    },
+    {
+      "id": "macos-binary-replies",
+      "availability": "executable",
+      "kind": "native",
+      "source": {
+        "path": "tests/NetWiv.Desktop.MacOS.Smoke/MacBinaryReplySmoke.cs",
+        "symbol": "MacBinaryReplySmoke"
+      },
+      "command": "artifacts/desktop-coverage/macos-arm64-managed/NetWiv.Desktop.MacOS.Smoke --binary-replies",
+      "platforms": [
+        "macos-arm64"
+      ],
+      "aot": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.MacOS.Smoke -c Release -r osx-arm64 -p:PublishAot=true -o artifacts/desktop-coverage/macos-arm64",
+        "execute": "artifacts/desktop-coverage/macos-arm64/NetWiv.Desktop.MacOS.Smoke --binary-replies"
+      },
+      "acceptanceClasses": [
+        "native-ui"
+      ],
+      "modes": [
+        "managed",
+        "aot"
+      ],
+      "prerequisites": [
+        "Actual macOS arm64 managed self-contained and fresh NativeAOT execution with the final matching ABI8 native forwarding. Native throwing-reply/port assertions and the maintained WK binary fixture cover binding/prototype and same-origin iframe attacks, paused receipts without producer advancement or deadline, two-slot queued cancellation, independent views, child/reparent, three simultaneous producers, request/close/Stop cancellation without guest ACK and owned callback/resource teardown. Native throwing-reply/port and pending-pull/fault assertions also pass. This focused replay does not imply all prior native fixtures, positive foreground or a fresh package-feed replay."
+      ],
+      "managed": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.MacOS.Smoke -c Release -r osx-arm64 --self-contained true -p:UseAppHost=true -p:PublishAot=false -o artifacts/desktop-coverage/macos-arm64-managed",
+        "execute": "artifacts/desktop-coverage/macos-arm64-managed/NetWiv.Desktop.MacOS.Smoke --binary-replies"
+      }
+    },
+    {
+      "id": "linux-x11-source-upgrade-recovery",
+      "availability": "executable",
+      "kind": "native",
+      "source": {
+        "path": "tests/NetWiv.Toolchain.Tests/LinuxPackageLifecycleTests.cs",
+        "symbol": "LinuxPackageLifecycleTests"
+      },
+      "command": "bash scripts/run-desktop-x11.sh dotnet run --project tests/NetWiv.Toolchain.Tests -c Release -p:NetWivTestFramework=net10.0 -- --consumer --desktop-packages --linux-packages --linux-upgrade-recovery --appimage-runtime artifacts/appimage-runtime",
+      "platforms": [
+        "linux-x11-x64"
+      ],
+      "acceptanceClasses": [
+        "native-ui",
+        "build-tooling"
+      ],
+      "modes": [
+        "managed",
+        "aot"
+      ],
+      "aot": {
+        "publishAndExecute": "bash scripts/run-desktop-x11.sh dotnet run --project tests/NetWiv.Toolchain.Tests -c Release -p:NetWivTestFramework=net10.0 -- --consumer --desktop-packages --linux-packages --linux-upgrade-recovery --appimage-runtime artifacts/appimage-runtime"
+      },
+      "environment": {
+        "GDK_BACKEND": "x11",
+        "GDK_SCALE": "2"
+      },
+      "prerequisites": [
+        "Source checkout with current shared runtime, .NET10 test runner and .NET8 shipped applications, verified local AppImage runtime, NativeAOT/package tools and owned X11 display. The maintained fixture publishes managed self-contained/AOT applications and executes eighteen installed native resource-IPC launches across isolated DEB/RPM install, upgrade, erased-resource reinstall recovery and removal plus user-owned AppImage copy/replace/re-extract/removal. It verifies payload hashes/runtime closure, registered versions, obsolete/new resources, owned integration/cache removal and unrelated sentinel preservation. Dependency/script bypasses do not establish clean-OS dependency resolution, global installation, native Wayland GUI, complete user-data migration or a newer immutable package feed."
+      ]
+    },
+    {
+      "id": "macos-history-zoom",
+      "availability": "executable",
+      "kind": "native",
+      "source": {
+        "path": "tests/NetWiv.Desktop.MacOS.Smoke/MacHistoryChecks.cs",
+        "symbol": "MacHistoryChecks"
+      },
+      "command": "artifacts/desktop-coverage/macos-arm64-managed/NetWiv.Desktop.MacOS.Smoke --history-zoom",
+      "platforms": [
+        "macos-arm64"
+      ],
+      "aot": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.MacOS.Smoke -c Release -r osx-arm64 -p:PublishAot=true -o artifacts/desktop-coverage/macos-arm64",
+        "execute": "artifacts/desktop-coverage/macos-arm64/NetWiv.Desktop.MacOS.Smoke --history-zoom"
+      },
+      "acceptanceClasses": [
+        "native-ui"
+      ],
+      "modes": [
+        "managed",
+        "aot"
+      ],
+      "prerequisites": [
+        "Actual macOS arm64 managed self-contained and fresh NativeAOT execution with the final matching ABI8 native forwarding. Independent main/child history, reload, held Stop, isolated zoom and cancellation/close assertions pass. The probe immediately after late handler return establishes the surviving document at that observation, not a complete terminal/native-drain fence. No physical input or newer package-feed claim."
+      ],
+      "managed": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.MacOS.Smoke -c Release -r osx-arm64 --self-contained true -p:UseAppHost=true -p:PublishAot=false -o artifacts/desktop-coverage/macos-arm64-managed",
+        "execute": "artifacts/desktop-coverage/macos-arm64-managed/NetWiv.Desktop.MacOS.Smoke --history-zoom"
+      }
+    },
+    {
+      "id": "macos-focus-entry",
+      "availability": "executable",
+      "kind": "native",
+      "source": {
+        "path": "tests/NetWiv.Desktop.MacOS.Smoke/MacFocusEntryChecks.cs",
+        "symbol": "MacFocusEntryChecks"
+      },
+      "command": "artifacts/desktop-coverage/macos-arm64-managed/NetWiv.Desktop.MacOS.Smoke --focus-entry",
+      "platforms": [
+        "macos-arm64"
+      ],
+      "aot": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.MacOS.Smoke -c Release -r osx-arm64 -p:PublishAot=true -o artifacts/desktop-coverage/macos-arm64",
+        "execute": "artifacts/desktop-coverage/macos-arm64/NetWiv.Desktop.MacOS.Smoke --focus-entry"
+      },
+      "acceptanceClasses": [
+        "native-ui"
+      ],
+      "modes": [
+        "managed",
+        "aot"
+      ],
+      "prerequisites": [
+        "Actual macOS arm64 managed self-contained and fresh NativeAOT DEFAULT focus-entry invocation with matching ABI7 BOOL-refusal fix, without manual activation preflight. Owned active-window/WK responder ancestry, sibling entry, restored DOM selection and focus-change observation pass; directional entry explicitly rejects. Physical keyboard, IME, drag/drop, global focus arbitration and minimum-macOS remain unverified."
+      ],
+      "managed": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.MacOS.Smoke -c Release -r osx-arm64 --self-contained true -p:UseAppHost=true -p:PublishAot=false -o artifacts/desktop-coverage/macos-arm64-managed",
+        "execute": "artifacts/desktop-coverage/macos-arm64-managed/NetWiv.Desktop.MacOS.Smoke --focus-entry"
+      }
+    },
+    {
+      "id": "macos-active-focus-policy",
+      "availability": "executable",
+      "kind": "native",
+      "source": {
+        "path": "tests/NetWiv.Desktop.MacOS.Smoke/MacFocusSmoke.cs",
+        "symbol": "MacFocusSmoke"
+      },
+      "command": "artifacts/desktop-coverage/macos-arm64-managed/NetWiv.Desktop.MacOS.Smoke --focus-policy --active-focus",
+      "platforms": [
+        "macos-arm64"
+      ],
+      "aot": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.MacOS.Smoke -c Release -r osx-arm64 -p:PublishAot=true -o artifacts/desktop-coverage/macos-arm64",
+        "execute": "artifacts/desktop-coverage/macos-arm64/NetWiv.Desktop.MacOS.Smoke --focus-policy --active-focus"
+      },
+      "acceptanceClasses": [
+        "native-ui"
+      ],
+      "modes": [
+        "managed",
+        "aot"
+      ],
+      "prerequisites": [
+        "Actual macOS arm64 managed self-contained and fresh NativeAOT execution with matching ABI7 BOOL-refusal fix. Active-policy eligibility/refusal/Enabled/current-parent assertions pass. This bounded owned-window policy fixture does not prove physical keyboard, IME, drag/drop or a complete platform-options case."
+      ],
+      "managed": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.MacOS.Smoke -c Release -r osx-arm64 --self-contained true -p:UseAppHost=true -p:PublishAot=false -o artifacts/desktop-coverage/macos-arm64-managed",
+        "execute": "artifacts/desktop-coverage/macos-arm64-managed/NetWiv.Desktop.MacOS.Smoke --focus-policy --active-focus"
+      }
+    },
+    {
+      "id": "linux-x11-smoke-navigation-failures",
+      "availability": "executable",
+      "kind": "native",
+      "source": {
+        "path": "tests/NetWiv.Desktop.Linux.Smoke/NavigationChecks.cs",
+        "symbol": "NavigationChecks"
+      },
+      "command": "artifacts/desktop-coverage/linux-x11-x64-managed/NetWiv.Desktop.Linux.Smoke --navigation-failures",
+      "platforms": [
+        "linux-x11-x64"
+      ],
+      "environment": {
+        "GDK_BACKEND": "x11",
+        "GDK_SCALE": "2"
+      },
+      "aot": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Linux.Smoke -c Release -r linux-x64 -p:PublishAot=true -o artifacts/desktop-coverage/linux-x11-x64",
+        "execute": "artifacts/desktop-coverage/linux-x11-x64/NetWiv.Desktop.Linux.Smoke --navigation-failures"
+      },
+      "acceptanceClasses": [
+        "native-ui"
+      ],
+      "modes": [
+        "managed",
+        "aot"
+      ],
+      "managed": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Linux.Smoke -c Release -r linux-x64 --self-contained true -p:UseAppHost=true -p:PublishAot=false -o artifacts/desktop-coverage/linux-x11-x64-managed",
+        "execute": "artifacts/desktop-coverage/linux-x11-x64-managed/NetWiv.Desktop.Linux.Smoke --navigation-failures"
+      },
+      "prerequisites": [
+        "Actual native-attested owned X11 scale2 or native Wayland GTK/WebKit display. Current published managed self-contained apphost and fresh NativeAOT fixture uses owned HTTP failure peers and real load-failed emission hooks. Main/child transport failure provenance, surviving-document authority recovery, initial failure closure and callback teardown after ordinary admission closure pass. The late handler/callback check is a bounded100ms observation and dispatcher turn, not an acknowledged full terminal/native-drain fence. No physical desktop or package-feed acceptance follows."
+      ]
+    },
+    {
+      "id": "linux-wayland-smoke-navigation-failures",
+      "availability": "executable",
+      "kind": "native",
+      "source": {
+        "path": "tests/NetWiv.Desktop.Linux.Smoke/NavigationChecks.cs",
+        "symbol": "NavigationChecks"
+      },
+      "command": "artifacts/desktop-coverage/linux-wayland-x64-managed/NetWiv.Desktop.Linux.Smoke --navigation-failures",
+      "platforms": [
+        "linux-wayland-x64"
+      ],
+      "environment": {
+        "GDK_BACKEND": "wayland"
+      },
+      "aot": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Linux.Smoke -c Release -r linux-x64 -p:PublishAot=true -o artifacts/desktop-coverage/linux-wayland-x64",
+        "execute": "artifacts/desktop-coverage/linux-wayland-x64/NetWiv.Desktop.Linux.Smoke --navigation-failures"
+      },
+      "acceptanceClasses": [
+        "native-ui"
+      ],
+      "modes": [
+        "managed",
+        "aot"
+      ],
+      "managed": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Linux.Smoke -c Release -r linux-x64 --self-contained true -p:UseAppHost=true -p:PublishAot=false -o artifacts/desktop-coverage/linux-wayland-x64-managed",
+        "execute": "artifacts/desktop-coverage/linux-wayland-x64-managed/NetWiv.Desktop.Linux.Smoke --navigation-failures"
+      },
+      "prerequisites": [
+        "Actual native-attested owned X11 scale2 or native Wayland GTK/WebKit display. Current published managed self-contained apphost and fresh NativeAOT fixture uses owned HTTP failure peers and real load-failed emission hooks. Main/child transport failure provenance, surviving-document authority recovery, initial failure closure and callback teardown after ordinary admission closure pass. The late handler/callback check is a bounded100ms observation and dispatcher turn, not an acknowledged full terminal/native-drain fence. No physical desktop or package-feed acceptance follows."
+      ]
+    },
+    {
+      "id": "linux-x11-smoke-child-views",
+      "availability": "executable",
+      "kind": "native",
+      "source": {
+        "path": "tests/NetWiv.Desktop.Linux.Smoke/ChildChecks.cs",
+        "symbol": "ChildChecks"
+      },
+      "command": "artifacts/desktop-coverage/linux-x11-x64-managed/NetWiv.Desktop.Linux.Smoke --child-views",
+      "platforms": [
+        "linux-x11-x64"
+      ],
+      "environment": {
+        "GDK_BACKEND": "x11",
+        "GDK_SCALE": "2"
+      },
+      "aot": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Linux.Smoke -c Release -r linux-x64 -p:PublishAot=true -o artifacts/desktop-coverage/linux-x11-x64",
+        "execute": "artifacts/desktop-coverage/linux-x11-x64/NetWiv.Desktop.Linux.Smoke --child-views"
+      },
+      "acceptanceClasses": [
+        "native-ui"
+      ],
+      "modes": [
+        "managed",
+        "aot"
+      ],
+      "managed": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Linux.Smoke -c Release -r linux-x64 --self-contained true -p:UseAppHost=true -p:PublishAot=false -o artifacts/desktop-coverage/linux-x11-x64-managed",
+        "execute": "artifacts/desktop-coverage/linux-x11-x64-managed/NetWiv.Desktop.Linux.Smoke --child-views"
+      },
+      "prerequisites": [
+        "Actual separately attested owned X11 scale2/native Wayland display, published managed self-contained apphost and fresh NativeAOT. The real SDK fixture compares exact child RequestContext window/view/origin/document identity and guest app/list identity; native allocated GTK coordinates/size and DOM viewport; independent hide/show through parent visibility changes; unchanged sibling/primary/foreign native state and document; denied foreign mutation/reparent; selected child closure and final native/callback cleanup. Existing full runtime creation/events/reparent gates remain necessary for their complementary assertions. No physical display/input or package-feed claim follows."
+      ]
+    },
+    {
+      "id": "linux-wayland-smoke-child-views",
+      "availability": "executable",
+      "kind": "native",
+      "source": {
+        "path": "tests/NetWiv.Desktop.Linux.Smoke/ChildChecks.cs",
+        "symbol": "ChildChecks"
+      },
+      "command": "artifacts/desktop-coverage/linux-wayland-x64-managed/NetWiv.Desktop.Linux.Smoke --child-views",
+      "platforms": [
+        "linux-wayland-x64"
+      ],
+      "environment": {
+        "GDK_BACKEND": "wayland"
+      },
+      "aot": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Linux.Smoke -c Release -r linux-x64 -p:PublishAot=true -o artifacts/desktop-coverage/linux-wayland-x64",
+        "execute": "artifacts/desktop-coverage/linux-wayland-x64/NetWiv.Desktop.Linux.Smoke --child-views"
+      },
+      "acceptanceClasses": [
+        "native-ui"
+      ],
+      "modes": [
+        "managed",
+        "aot"
+      ],
+      "managed": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Linux.Smoke -c Release -r linux-x64 --self-contained true -p:UseAppHost=true -p:PublishAot=false -o artifacts/desktop-coverage/linux-wayland-x64-managed",
+        "execute": "artifacts/desktop-coverage/linux-wayland-x64-managed/NetWiv.Desktop.Linux.Smoke --child-views"
+      },
+      "prerequisites": [
+        "Actual separately attested owned X11 scale2/native Wayland display, published managed self-contained apphost and fresh NativeAOT. The real SDK fixture compares exact child RequestContext window/view/origin/document identity and guest app/list identity; native allocated GTK coordinates/size and DOM viewport; independent hide/show through parent visibility changes; unchanged sibling/primary/foreign native state and document; denied foreign mutation/reparent; selected child closure and final native/callback cleanup. Existing full runtime creation/events/reparent gates remain necessary for their complementary assertions. No physical display/input or package-feed claim follows."
+      ]
+    },
+    {
+      "id": "windows-engine-options",
+      "availability": "executable",
+      "kind": "native",
+      "source": {
+        "path": "tests/NetWiv.Desktop.Windows.Smoke/EngineOptionsSmoke.cs",
+        "symbol": "RunEngineOptionsScenario"
+      },
+      "command": "artifacts/desktop-coverage/windows-engine-options-managed/NetWiv.Desktop.Windows.Smoke.exe --engine-options",
+      "platforms": [
+        "windows-x64"
+      ],
+      "aot": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Windows.Smoke -c Release -r win-x64 -p:PublishAot=true -o artifacts/desktop-coverage/windows-engine-options",
+        "execute": "artifacts/desktop-coverage/windows-engine-options/NetWiv.Desktop.Windows.Smoke.exe --engine-options"
+      },
+      "acceptanceClasses": [
+        "native-ui"
+      ],
+      "modes": [
+        "managed",
+        "aot"
+      ],
+      "managed": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Windows.Smoke -c Release -r win-x64 --self-contained true -p:UseAppHost=true -p:PublishAot=false -o artifacts/desktop-coverage/windows-engine-options-managed",
+        "execute": "artifacts/desktop-coverage/windows-engine-options-managed/NetWiv.Desktop.Windows.Smoke.exe --engine-options"
+      },
+      "prerequisites": [
+        "Actual Windows WebView2 managed/fresh NativeAOT exercises nonce-scoped local proxy HTTP requests and real DOM user-agent/language for primary and child contexts, neutral fr/ja language normalization, quoted browser-argument user agent, typed user-agent override/reset/isolation, closed-view rejection and native owner cleanup. Background/printing, extension loading, autofill, JavaScript-disable, zoom-hotkey and scrollbar policies are not established by this subset."
+      ]
+    },
+    {
+      "id": "windows-window-state-persistence",
+      "availability": "executable",
+      "kind": "native",
+      "source": {
+        "path": "tests/NetWiv.Desktop.Windows.Smoke/WindowStatePersistenceSmoke.cs",
+        "symbol": "RunWindowStatePersistence"
+      },
+      "command": "artifacts/desktop-coverage/windows-window-state-persistence-managed/NetWiv.Desktop.Windows.Smoke.exe --window-state-persistence",
+      "platforms": [
+        "windows-x64"
+      ],
+      "aot": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Windows.Smoke -c Release -r win-x64 -p:PublishAot=true -o artifacts/desktop-coverage/windows-window-state-persistence",
+        "execute": "artifacts/desktop-coverage/windows-window-state-persistence/NetWiv.Desktop.Windows.Smoke.exe --window-state-persistence"
+      },
+      "acceptanceClasses": [
+        "native-ui"
+      ],
+      "modes": [
+        "managed",
+        "aot"
+      ],
+      "managed": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Windows.Smoke -c Release -r win-x64 --self-contained true -p:UseAppHost=true -p:PublishAot=false -o artifacts/desktop-coverage/windows-window-state-persistence-managed",
+        "execute": "artifacts/desktop-coverage/windows-window-state-persistence-managed/NetWiv.Desktop.Windows.Smoke.exe --window-state-persistence"
+      },
+      "prerequisites": [
+        "Actual published Windows managed self-contained/fresh NativeAOT apphosts spawn distinct owned save/restore processes, not dotnet DLL execution. Five placements include normal/maximized/fullscreen, minimized-save normalized to Normal, and hidden/undecorated Restore(All). Win32 client/outer geometry, visibility, style/maximize/fullscreen monitor and owner destruction are compared with typed saved/restored state. Offscreen coordinates use the actual monitor bounds; missing monitors use explicit empty monitor input without changing display configuration. No mixed-DPI/hotplug/other-OS inference."
+      ]
+    },
+    {
+      "id": "images-linux-x11-x64",
+      "availability": "executable",
+      "kind": "native",
+      "source": {
+        "path": "tests/NetWiv.Desktop.Linux.Services.Tests/LinuxImageChecks.cs",
+        "symbol": "ImageDecodeChecks.Run"
+      },
+      "command": "dotnet run --project tests/NetWiv.Desktop.Linux.Services.Tests -c Release -- --images",
+      "platforms": [
+        "linux-x11-x64"
+      ],
+      "environment": {
+        "GDK_BACKEND": "x11",
+        "NETWIV_TEST_OWNED_X11": "1"
+      },
+      "acceptanceClasses": [
+        "native-abi"
+      ],
+      "modes": [
+        "managed",
+        "aot"
+      ],
+      "aot": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Linux.Services.Tests -c Release -r linux-x64 -p:PublishAot=true -o artifacts/desktop-coverage/services-linux-x11-x64",
+        "execute": "artifacts/desktop-coverage/services-linux-x11-x64/NetWiv.Desktop.Linux.Services.Tests --images"
+      },
+      "prerequisites": [
+        "Actual managed/fresh NativeAOT .NET8 shared runtime graph on the target Linux display. The focused --images fixture invokes production IDesktopServices.DecodeImage with actual libpng and owned shared DIB decoding; it creates no windows and touches no clipboard/tray/notification. Shared synthetic PNG/ICO checks cover exact pixels/stride/dimensions and malformed/unsupported failures, not every color profile or theoretical format combination. Full X11/native-Wayland services replays supplement teardown; Wayland clipboard exclusion supplies no clipboard credit.",
+        "Final optimized managed/fresh NativeAOT shared67 checks include single-byte and empty IDAT chunks. Native sample decoding is WIC/AppKit/libpng1.6 respectively; Linux does not use GdkPixbuf for PNG decode. Row validation and owned DIB pixel storage do not imply complete PNG CRC/color-profile conformance."
+      ]
+    },
+    {
+      "id": "images-linux-wayland-x64",
+      "availability": "executable",
+      "kind": "native",
+      "source": {
+        "path": "tests/NetWiv.Desktop.Linux.Services.Tests/LinuxImageChecks.cs",
+        "symbol": "ImageDecodeChecks.Run"
+      },
+      "command": "dotnet run --project tests/NetWiv.Desktop.Linux.Services.Tests -c Release -- --images",
+      "platforms": [
+        "linux-wayland-x64"
+      ],
+      "environment": {
+        "GDK_BACKEND": "wayland"
+      },
+      "acceptanceClasses": [
+        "native-abi"
+      ],
+      "modes": [
+        "managed",
+        "aot"
+      ],
+      "aot": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Linux.Services.Tests -c Release -r linux-x64 -p:PublishAot=true -o artifacts/desktop-coverage/services-linux-wayland-x64",
+        "execute": "artifacts/desktop-coverage/services-linux-wayland-x64/NetWiv.Desktop.Linux.Services.Tests --images"
+      },
+      "prerequisites": [
+        "Actual managed/fresh NativeAOT .NET8 shared runtime graph on the target Linux display. The focused --images fixture invokes production IDesktopServices.DecodeImage with actual libpng and owned shared DIB decoding; it creates no windows and touches no clipboard/tray/notification. Shared synthetic PNG/ICO checks cover exact pixels/stride/dimensions and malformed/unsupported failures, not every color profile or theoretical format combination. Full X11/native-Wayland services replays supplement teardown; Wayland clipboard exclusion supplies no clipboard credit.",
+        "Final optimized managed/fresh NativeAOT shared67 checks include single-byte and empty IDAT chunks. Native sample decoding is WIC/AppKit/libpng1.6 respectively; Linux does not use GdkPixbuf for PNG decode. Row validation and owned DIB pixel storage do not imply complete PNG CRC/color-profile conformance."
+      ]
+    },
+    {
+      "id": "linux-x11-smoke-devtools",
+      "availability": "executable",
+      "kind": "native",
+      "source": {
+        "path": "tests/NetWiv.Desktop.Linux.Smoke/DevToolsChecks.cs",
+        "symbol": "DevToolsChecks"
+      },
+      "command": "artifacts/desktop-coverage/linux-x11-x64-managed/NetWiv.Desktop.Linux.Smoke --devtools",
+      "platforms": [
+        "linux-x11-x64"
+      ],
+      "environment": {
+        "GDK_BACKEND": "x11",
+        "GDK_SCALE": "2"
+      },
+      "aot": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Linux.Smoke -c Release -r linux-x64 -p:PublishAot=true -o artifacts/desktop-coverage/linux-x11-x64",
+        "execute": "artifacts/desktop-coverage/linux-x11-x64/NetWiv.Desktop.Linux.Smoke --devtools"
+      },
+      "acceptanceClasses": [
+        "native-ui"
+      ],
+      "modes": [
+        "managed",
+        "aot"
+      ],
+      "managed": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Linux.Smoke -c Release -r linux-x64 --self-contained true -p:UseAppHost=true -p:PublishAot=false -o artifacts/desktop-coverage/linux-x11-x64-managed",
+        "execute": "artifacts/desktop-coverage/linux-x11-x64-managed/NetWiv.Desktop.Linux.Smoke --devtools"
+      },
+      "prerequisites": [
+        "Actual separately attested X11/native Wayland published managed self-contained and fresh NativeAOT GTK/WebKit fixture. Native detached inspector view/window mapping and inspected source are compared with snapshot state, including API close, native-window close, primary/child isolation, disabled configuration/raw-host/capability checks, cancellation and Stop cleanup. Retained observer references permit post-Stop hidden/unmapped checks; the fixture does not prove GObject destruction or physical interaction."
+      ]
+    },
+    {
+      "id": "linux-wayland-smoke-devtools",
+      "availability": "executable",
+      "kind": "native",
+      "source": {
+        "path": "tests/NetWiv.Desktop.Linux.Smoke/DevToolsChecks.cs",
+        "symbol": "DevToolsChecks"
+      },
+      "command": "artifacts/desktop-coverage/linux-wayland-x64-managed/NetWiv.Desktop.Linux.Smoke --devtools",
+      "platforms": [
+        "linux-wayland-x64"
+      ],
+      "environment": {
+        "GDK_BACKEND": "wayland"
+      },
+      "aot": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Linux.Smoke -c Release -r linux-x64 -p:PublishAot=true -o artifacts/desktop-coverage/linux-wayland-x64",
+        "execute": "artifacts/desktop-coverage/linux-wayland-x64/NetWiv.Desktop.Linux.Smoke --devtools"
+      },
+      "acceptanceClasses": [
+        "native-ui"
+      ],
+      "modes": [
+        "managed",
+        "aot"
+      ],
+      "managed": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Linux.Smoke -c Release -r linux-x64 --self-contained true -p:UseAppHost=true -p:PublishAot=false -o artifacts/desktop-coverage/linux-wayland-x64-managed",
+        "execute": "artifacts/desktop-coverage/linux-wayland-x64-managed/NetWiv.Desktop.Linux.Smoke --devtools"
+      },
+      "prerequisites": [
+        "Actual separately attested X11/native Wayland published managed self-contained and fresh NativeAOT GTK/WebKit fixture. Native detached inspector view/window mapping and inspected source are compared with snapshot state, including API close, native-window close, primary/child isolation, disabled configuration/raw-host/capability checks, cancellation and Stop cleanup. Retained observer references permit post-Stop hidden/unmapped checks; the fixture does not prove GObject destruction or physical interaction."
+      ]
+    },
+    {
+      "id": "windows-devtools-policy",
+      "availability": "executable",
+      "kind": "native",
+      "source": {
+        "path": "tests/NetWiv.Desktop.Windows.Smoke/DevToolsPolicySmoke.cs",
+        "symbol": "RunDevToolsPolicyScenario"
+      },
+      "command": "artifacts/desktop-coverage/windows-devtools-policy-managed/NetWiv.Desktop.Windows.Smoke.exe --devtools-policy",
+      "platforms": [
+        "windows-x64"
+      ],
+      "aot": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Windows.Smoke -c Release -r win-x64 -p:PublishAot=true -o artifacts/desktop-coverage/windows-devtools-policy",
+        "execute": "artifacts/desktop-coverage/windows-devtools-policy/NetWiv.Desktop.Windows.Smoke.exe --devtools-policy"
+      },
+      "acceptanceClasses": [
+        "native-ui"
+      ],
+      "modes": [
+        "managed",
+        "aot"
+      ],
+      "managed": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Windows.Smoke -c Release -r win-x64 --self-contained true -p:UseAppHost=true -p:PublishAot=false -o artifacts/desktop-coverage/windows-devtools-policy-managed",
+        "execute": "artifacts/desktop-coverage/windows-devtools-policy-managed/NetWiv.Desktop.Windows.Smoke.exe --devtools-policy"
+      },
+      "prerequisites": [
+        "Actual managed self-contained/fresh NativeAOT WebView2 per-primary/child inspector configuration denial, raw-host denial, truthful open-only capability/null state and close rejection, followed by native owner cleanup. This policy fixture never opens the enabled inspector and does not prove positive inspector UI or close/query equivalence."
+      ]
+    },
+    {
+      "id": "images-windows-x64",
+      "availability": "executable",
+      "kind": "native",
+      "source": {
+        "path": "tests/NetWiv.Desktop.Services.Tests/Program.cs",
+        "symbol": "ImageDecodeChecks.Run"
+      },
+      "command": "dotnet run --project tests/NetWiv.Desktop.Services.Tests -c Release -- --images",
+      "platforms": [
+        "windows-x64"
+      ],
+      "acceptanceClasses": [
+        "native-abi"
+      ],
+      "modes": [
+        "managed",
+        "aot"
+      ],
+      "aot": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Services.Tests -c Release -r win-x64 -p:PublishAot=true -o artifacts/desktop-coverage/images-windows-x64",
+        "execute": "artifacts/desktop-coverage/images-windows-x64/NetWiv.Desktop.Services.Tests.exe --images"
+      },
+      "prerequisites": [
+        "Actual managed/fresh NativeAOT shared67 synthetic PNG/ICO checks through production IDesktopServices.DecodeImage. Windows uses WIC PNG plus shared DIB; macOS uses actual matching validated final ABI8 AppKit image forwarding plus shared DIB. The image-mode fixture performs no clipboard/tray/notification operations. Generic PNG checks validate framing/rows, not every CRC or full PNG specification; macOS decoded storage limit is16 megapixels, Windows/Linux64 megapixels. Separate actual ABI8 navigation/default/history/binary fixtures have their own acceptance scopes; this decoder gate does not establish a new package feed or all runtime/service behavior.",
+        "Final optimized managed/fresh NativeAOT shared67 checks include single-byte and empty IDAT chunks. Native sample decoding is WIC/AppKit/libpng1.6 respectively; Linux does not use GdkPixbuf for PNG decode. Row validation and owned DIB pixel storage do not imply complete PNG CRC/color-profile conformance."
+      ]
+    },
+    {
+      "id": "images-macos-arm64",
+      "availability": "executable",
+      "kind": "native",
+      "source": {
+        "path": "tests/NetWiv.Desktop.MacOS.Services.Tests/Program.cs",
+        "symbol": "ImageDecodeChecks.Run"
+      },
+      "command": "dotnet run --project tests/NetWiv.Desktop.MacOS.Services.Tests -c Release -- --images",
+      "platforms": [
+        "macos-arm64"
+      ],
+      "acceptanceClasses": [
+        "native-abi"
+      ],
+      "modes": [
+        "managed",
+        "aot"
+      ],
+      "aot": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.MacOS.Services.Tests -c Release -r osx-arm64 -p:PublishAot=true -o artifacts/desktop-coverage/images-macos-arm64",
+        "execute": "artifacts/desktop-coverage/images-macos-arm64/NetWiv.Desktop.MacOS.Services.Tests --images"
+      },
+      "prerequisites": [
+        "Actual managed/fresh NativeAOT shared67 synthetic PNG/ICO checks through production IDesktopServices.DecodeImage. Windows uses WIC PNG plus shared DIB; macOS uses actual matching validated final ABI8 AppKit image forwarding plus shared DIB. The image-mode fixture performs no clipboard/tray/notification operations. Generic PNG checks validate framing/rows, not every CRC or full PNG specification; macOS decoded storage limit is16 megapixels, Windows/Linux64 megapixels. Separate actual ABI8 navigation/default/history/binary fixtures have their own acceptance scopes; this decoder gate does not establish a new package feed or all runtime/service behavior.",
+        "Final optimized managed/fresh NativeAOT shared67 checks include single-byte and empty IDAT chunks. Native sample decoding is WIC/AppKit/libpng1.6 respectively; Linux does not use GdkPixbuf for PNG decode. Row validation and owned DIB pixel storage do not imply complete PNG CRC/color-profile conformance."
+      ]
+    },
+    {
+      "id": "macos-navigation-failures",
+      "availability": "executable",
+      "kind": "native",
+      "source": {
+        "path": "tests/NetWiv.Desktop.MacOS.Smoke/MacNavigationChecks.cs",
+        "symbol": "MacNavigationChecks"
+      },
+      "command": "artifacts/desktop-coverage/macos-arm64-managed/NetWiv.Desktop.MacOS.Smoke --navigation-failures",
+      "platforms": [
+        "macos-arm64"
+      ],
+      "aot": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.MacOS.Smoke -c Release -r osx-arm64 -p:PublishAot=true -o artifacts/desktop-coverage/macos-arm64",
+        "execute": "artifacts/desktop-coverage/macos-arm64/NetWiv.Desktop.MacOS.Smoke --navigation-failures"
+      },
+      "acceptanceClasses": [
+        "native-ui"
+      ],
+      "modes": [
+        "managed",
+        "aot"
+      ],
+      "prerequisites": [
+        "Actual matching final ABI8 macOS arm64 managed self-contained/fresh NativeAOT --navigation-failures with reviewed native navigation-object regression and binary fault/pending-pull assertions. Main/child custom-scheme failures, preserved surviving authority and lifetime, true-commit retirement, unauthenticated initial main/child closure, held request cancellation and final primary native root/resource cleanup pass. Handler-return probes do not establish a full terminal/native-drain fence or independent child native-root counters. This supplements separately passed default WK bootstrap/evaluation/lifetime; no package-feed, physical input or unexecuted flag replay follows."
+      ],
+      "managed": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.MacOS.Smoke -c Release -r osx-arm64 --self-contained true -p:UseAppHost=true -p:PublishAot=false -o artifacts/desktop-coverage/macos-arm64-managed",
+        "execute": "artifacts/desktop-coverage/macos-arm64-managed/NetWiv.Desktop.MacOS.Smoke --navigation-failures"
+      }
+    },
+    {
+      "id": "linux-x11-smoke-app-visibility",
+      "availability": "executable",
+      "kind": "native",
+      "source": {
+        "path": "tests/NetWiv.Desktop.Linux.Smoke/VisibilityChecks.cs",
+        "symbol": "VisibilityChecks"
+      },
+      "command": "artifacts/desktop-coverage/linux-x11-x64-managed/NetWiv.Desktop.Linux.Smoke --app-visibility",
+      "platforms": [
+        "linux-x11-x64"
+      ],
+      "environment": {
+        "GDK_BACKEND": "x11",
+        "GDK_SCALE": "2"
+      },
+      "aot": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Linux.Smoke -c Release -r linux-x64 -p:PublishAot=true -o artifacts/desktop-coverage/linux-x11-x64",
+        "execute": "artifacts/desktop-coverage/linux-x11-x64/NetWiv.Desktop.Linux.Smoke --app-visibility"
+      },
+      "acceptanceClasses": [
+        "native-ui"
+      ],
+      "modes": [
+        "managed",
+        "aot"
+      ],
+      "managed": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Linux.Smoke -c Release -r linux-x64 --self-contained true -p:UseAppHost=true -p:PublishAot=false -o artifacts/desktop-coverage/linux-x11-x64-managed",
+        "execute": "artifacts/desktop-coverage/linux-x11-x64-managed/NetWiv.Desktop.Linux.Smoke --app-visibility"
+      },
+      "prerequisites": [
+        "Completed focused published managed self-contained/fresh NativeAOT behavior checks on separately attested X11/native Wayland verify owned application hide/show and mapped/visible GTK state, preservation of individually hidden windows/children, canceled operations, hidden-owner close and zero-window residency. The later exception-observation-only finally refinement has no separate four-lane replay claimed here. Logical child closure and parent native teardown do not establish independent child GObject destruction/exit-status diagnostics. Activation/Dock/global foreground policy is not exercised; the full case remains partial in validation."
+      ]
+    },
+    {
+      "id": "linux-wayland-smoke-app-visibility",
+      "availability": "executable",
+      "kind": "native",
+      "source": {
+        "path": "tests/NetWiv.Desktop.Linux.Smoke/VisibilityChecks.cs",
+        "symbol": "VisibilityChecks"
+      },
+      "command": "artifacts/desktop-coverage/linux-wayland-x64-managed/NetWiv.Desktop.Linux.Smoke --app-visibility",
+      "platforms": [
+        "linux-wayland-x64"
+      ],
+      "environment": {
+        "GDK_BACKEND": "wayland"
+      },
+      "aot": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Linux.Smoke -c Release -r linux-x64 -p:PublishAot=true -o artifacts/desktop-coverage/linux-wayland-x64",
+        "execute": "artifacts/desktop-coverage/linux-wayland-x64/NetWiv.Desktop.Linux.Smoke --app-visibility"
+      },
+      "acceptanceClasses": [
+        "native-ui"
+      ],
+      "modes": [
+        "managed",
+        "aot"
+      ],
+      "managed": {
+        "publish": "dotnet publish tests/NetWiv.Desktop.Linux.Smoke -c Release -r linux-x64 --self-contained true -p:UseAppHost=true -p:PublishAot=false -o artifacts/desktop-coverage/linux-wayland-x64-managed",
+        "execute": "artifacts/desktop-coverage/linux-wayland-x64-managed/NetWiv.Desktop.Linux.Smoke --app-visibility"
+      },
+      "prerequisites": [
+        "Completed focused published managed self-contained/fresh NativeAOT behavior checks on separately attested X11/native Wayland verify owned application hide/show and mapped/visible GTK state, preservation of individually hidden windows/children, canceled operations, hidden-owner close and zero-window residency. The later exception-observation-only finally refinement has no separate four-lane replay claimed here. Logical child closure and parent native teardown do not establish independent child GObject destruction/exit-status diagnostics. Activation/Dock/global foreground policy is not exercised; the full case remains partial in validation."
       ]
     }
   ],
@@ -4545,11 +5222,27 @@
         },
         "linux-x11-x64": {
           "implementation": "implemented",
-          "validation": "unverified"
+          "validation": "native-partial",
+          "verificationGates": [
+            "linux-x11-smoke-app-visibility"
+          ],
+          "verifiedModes": [
+            "managed",
+            "aot"
+          ],
+          "validationScope": "Actual focused managed self-contained/fresh NativeAOT X11/native-Wayland hide/show subset: native GTK visible/mapped state, repeated app hide/show, preservation of individually hidden windows/children, canceled operations, closing hidden owners without resurrection, unchanged live session and zero-window residency. Parent native windows/backend/callback roots release; child IsClosed is logical, with independent post-parent child native-object/exit-status diagnostics unresolved. The completed behavior checks precede an exception-observation-only finally refinement, which is not claimed as a fresh four-lane replay. Activation/Dock/global foreground policy remains untested, so no whole-case validation credit follows."
         },
         "linux-wayland-x64": {
           "implementation": "implemented",
-          "validation": "unverified"
+          "validation": "native-partial",
+          "verificationGates": [
+            "linux-wayland-smoke-app-visibility"
+          ],
+          "verifiedModes": [
+            "managed",
+            "aot"
+          ],
+          "validationScope": "Actual focused managed self-contained/fresh NativeAOT X11/native-Wayland hide/show subset: native GTK visible/mapped state, repeated app hide/show, preservation of individually hidden windows/children, canceled operations, closing hidden owners without resurrection, unchanged live session and zero-window residency. Parent native windows/backend/callback roots release; child IsClosed is logical, with independent post-parent child native-object/exit-status diagnostics unresolved. The completed behavior checks precede an exception-observation-only finally refinement, which is not claimed as a fresh four-lane replay. Activation/Dock/global foreground policy remains untested, so no whole-case validation credit follows."
         },
         "macos-arm64": {
           "implementation": "implemented",
@@ -4558,9 +5251,11 @@
       },
       "gates": [
         "required-runtime",
-        "windows-smoke"
+        "windows-smoke",
+        "linux-x11-smoke-app-visibility",
+        "linux-wayland-smoke-app-visibility"
       ],
-      "notes": "Windows/GTK application visibility preserves individually hidden windows; AppKit hide/show and activation policy are implemented. Windows actual managed/AOT visibility acceptance passed; other OS source availability does not establish native execution.",
+      "notes": "Windows/GTK application visibility preserves individually hidden windows; AppKit hide/show and activation policy are implemented. Windows actual managed/AOT visibility acceptance passed. Linux focused X11/native-Wayland managed/AOT hide/show/native-mapping/residency subsets now pass, while activation/global foreground policy and independent child native destruction diagnostics remain unverified. AppKit source availability alone does not establish native visibility/activation acceptance.",
       "acceptanceClass": "native-ui",
       "requiredModes": [
         "managed",
@@ -4855,7 +5550,7 @@
             "managed",
             "aot"
           ],
-          "validationScope": "Final same-binary macOS arm64 published managed/fresh NativeAOT replay with matching ABI6 shim and latest Core80 graph. Actual default WK smoke plus new SDK IPC fixture: opaque CSP-sandboxed origin/globalThis spoof receives no bridge, stale document nonce cannot reactivate old authority, denied/unregistered endpoints and forged capability cannot execute a protected otherwise-allowed handler. A genuinely stamped main-document envelope replayed by the iframe own native message handler leaves protected-call count unchanged. Navigation revokes producer side effects/replies and suppresses a deliberately late stale secret. Actual Mac Core80 supplements origin/grant/adversarial managed logic; this does not establish trusted payload-policy rewriting. No physical input or broader platform-service UI acceptance is inferred."
+          "validationScope": "Final same-binary macOS arm64 published managed/fresh NativeAOT replay with matching ABI6 shim and latest Core80 graph. Actual default WK smoke plus new SDK IPC fixture: opaque CSP-sandboxed origin/globalThis spoof receives no bridge, stale document nonce cannot reactivate old authority, denied/unregistered endpoints and forged capability cannot execute a protected otherwise-allowed handler. A genuinely stamped main-document envelope replayed by the iframe own native message handler leaves protected-call count unchanged. Navigation revokes producer side effects/replies and suppresses a deliberately late stale secret. Actual Mac Core80 supplements origin/grant/adversarial managed logic; this does not establish trusted payload-policy rewriting. No physical input or broader platform-service UI acceptance is inferred. A source-candidate ABI7 batch replays default WK/ipc/close/request-policy/file-assets/restart in both modes. The final ABI7 port-helper refinement separately passes the focused binary-replies fixture and native throwing-reply/port assertions; the earlier full-path results must not be described as a full replay of that final binary. Final matching ABI8 separately replays binary-replies and default WK in managed/fresh NativeAOT, including native fault/pending-pull regressions. These focused results do not silently rerun every earlier IPC/service flag."
         }
       },
       "gates": [
@@ -4867,7 +5562,8 @@
         "macos-smoke",
         "macos-ipc-checks",
         "core-macos-arm64",
-        "protocol-macos-arm64"
+        "protocol-macos-arm64",
+        "macos-binary-replies"
       ],
       "notes": "Actual native sender/origin/document binding is required. Windows opaque/this-origin/globalThis/toJSON regression fixes passed fresh actual managed/NativeAOT WebView2 execution. Linux X11/native-Wayland managed/NativeAOT fixtures passed actual sender/origin/document authority, opaque HTML/SVG, immutable global-object spoof and stale evaluation/reply checks within their recorded scopes. macOS native authority acceptance remains unverified; core or JavaScript-only tests do not establish it.",
       "acceptanceClass": "native-ui",
@@ -4934,7 +5630,7 @@
           "verificationGates": [
             "macos-ipc-checks"
           ],
-          "validationScope": "Final same-binary macOS arm64 published managed/fresh NativeAOT replay with matching ABI6 shim and latest Core80 graph. Actual WK invoke pre-abort and explicit abort, native producer cancellation/finally, navigation and window close, deliberately late stale-secret producer result suppression and final owner cleanup. Supplementary actual Mac Core80 RequestOwnership managed/fresh AOT proves duplicate pending request IDs execute once with one terminal owner; Protocol16 proves terminal/replay ownership. Duplicate malformed IDs are not separately injected through WK ingress. No physical input or broader platform-service UI acceptance is inferred."
+          "validationScope": "Final same-binary macOS arm64 published managed/fresh NativeAOT replay with matching ABI6 shim and latest Core80 graph. Actual WK invoke pre-abort and explicit abort, native producer cancellation/finally, navigation and window close, deliberately late stale-secret producer result suppression and final owner cleanup. Supplementary actual Mac Core80 RequestOwnership managed/fresh AOT proves duplicate pending request IDs execute once with one terminal owner; Protocol16 proves terminal/replay ownership. Duplicate malformed IDs are not separately injected through WK ingress. No physical input or broader platform-service UI acceptance is inferred. A source-candidate ABI7 batch replays default WK/ipc/close/request-policy/file-assets/restart in both modes. The final ABI7 port-helper refinement separately passes the focused binary-replies fixture and native throwing-reply/port assertions; the earlier full-path results must not be described as a full replay of that final binary. Final matching ABI8 separately replays binary-replies and default WK in managed/fresh NativeAOT, including native fault/pending-pull regressions. These focused results do not silently rerun every earlier IPC/service flag."
         }
       },
       "gates": [
@@ -4949,7 +5645,8 @@
         "core-linux-wayland-x64",
         "macos-ipc-checks",
         "core-macos-arm64",
-        "protocol-macos-arm64"
+        "protocol-macos-arm64",
+        "macos-binary-replies"
       ],
       "notes": "",
       "acceptanceClass": "native-ui",
@@ -5019,7 +5716,7 @@
             "managed",
             "aot"
           ],
-          "validationScope": "Final same-binary macOS arm64 published managed/fresh NativeAOT replay with matching ABI6 shim and latest Core80 graph. Actual WK SDK empty and196625-byte outbound binary/upload exact fidelity, cancelled binary producer reads bounded to available credits, one-unread-credit upload backpressure/abort closes its source and native token, typed results, and navigation/close cleanup. Supplementary Mac Protocol16 managed/fresh AOT executes malformed chunks/gaps/duplicates/replay and terminal ownership through production DocumentSession with a synthetic transport; malformed WK ingress itself remains untested. No physical input or broader platform-service UI acceptance is inferred."
+          "validationScope": "Final same-binary macOS arm64 published managed/fresh NativeAOT replay with matching ABI6 shim and latest Core80 graph. Actual WK SDK empty and196625-byte outbound binary/upload exact fidelity, cancelled binary producer reads bounded to available credits, one-unread-credit upload backpressure/abort closes its source and native token, typed results, and navigation/close cleanup. Supplementary Mac Protocol16 managed/fresh AOT executes malformed chunks/gaps/duplicates/replay and terminal ownership through production DocumentSession with a synthetic transport; malformed WK ingress itself remains untested. No physical input or broader platform-service UI acceptance is inferred. A source-candidate ABI7 batch replays default WK/ipc/close/request-policy/file-assets/restart in both modes. The final ABI7 port-helper refinement separately passes the focused binary-replies fixture and native throwing-reply/port assertions; the earlier full-path results must not be described as a full replay of that final binary. Final matching ABI8 separately replays binary-replies and default WK in managed/fresh NativeAOT, including native fault/pending-pull regressions. These focused results do not silently rerun every earlier IPC/service flag."
         }
       },
       "gates": [
@@ -5033,9 +5730,10 @@
         "protocol-linux-wayland-x64",
         "protocol-macos-arm64",
         "macos-ipc-checks",
-        "core-macos-arm64"
+        "core-macos-arm64",
+        "macos-binary-replies"
       ],
-      "notes": "Byte fidelity and bounded backpressure/ownership are the criterion; internal base64 chunks are an allowed wire redesign. Windows actual browser managed/NativeAOT and shared adversarial protocol gates passed. Actual GTK X11/native-Wayland managed/NativeAOT transfer fixtures now cover ordered streams, bounded credit, empty/large binary/uploads, cancellation and navigation. Linux managed/NativeAOT malformed sequence protocol execution supplements its actual native transfer fixtures; the synthetic protocol transport does not substitute for those browser checks.",
+      "notes": "Byte fidelity and bounded backpressure/ownership are the criterion; internal base64 chunks are an allowed wire redesign. Windows actual browser managed/NativeAOT and shared adversarial protocol gates passed. Actual GTK X11/native-Wayland managed/NativeAOT transfer fixtures now cover ordered streams, bounded credit, empty/large binary/uploads, cancellation and navigation. Linux managed/NativeAOT malformed sequence protocol execution supplements its actual native transfer fixtures; the synthetic protocol transport does not substitute for those browser checks. Final Apple ABI7 focused binary-reply acceptance additionally checks paused producer ownership, same-origin iframe/binding attacks and cancellation without a guest ACK; prior full native-path replays used the earlier ABI7 source candidate.",
       "acceptanceClass": "native-ui",
       "requiredModes": [
         "managed",
@@ -5103,7 +5801,7 @@
             "managed",
             "aot"
           ],
-          "validationScope": "Final same-binary macOS arm64 published managed/fresh NativeAOT replay with matching ABI6 shim and latest Core80 graph. Actual WK SDK ordered finite JSON items, two-credit paused producer, successful and error terminal ordering, consumer return/disposal and navigation cancellation. Supplementary Mac Protocol16 managed/fresh AOT proves gap/duplicate/unsent credit, budgets, malformed upload/replay and one terminal through production DocumentSession with a synthetic transport; malformed WK ingress itself remains untested. No physical input or broader platform-service UI acceptance is inferred."
+          "validationScope": "Final same-binary macOS arm64 published managed/fresh NativeAOT replay with matching ABI6 shim and latest Core80 graph. Actual WK SDK ordered finite JSON items, two-credit paused producer, successful and error terminal ordering, consumer return/disposal and navigation cancellation. Supplementary Mac Protocol16 managed/fresh AOT proves gap/duplicate/unsent credit, budgets, malformed upload/replay and one terminal through production DocumentSession with a synthetic transport; malformed WK ingress itself remains untested. No physical input or broader platform-service UI acceptance is inferred. A source-candidate ABI7 batch replays default WK/ipc/close/request-policy/file-assets/restart in both modes. The final ABI7 port-helper refinement separately passes the focused binary-replies fixture and native throwing-reply/port assertions; the earlier full-path results must not be described as a full replay of that final binary. Final matching ABI8 separately replays binary-replies and default WK in managed/fresh NativeAOT, including native fault/pending-pull regressions. These focused results do not silently rerun every earlier IPC/service flag."
         }
       },
       "gates": [
@@ -5117,7 +5815,8 @@
         "protocol-linux-wayland-x64",
         "protocol-macos-arm64",
         "macos-ipc-checks",
-        "core-macos-arm64"
+        "core-macos-arm64",
+        "macos-binary-replies"
       ],
       "notes": "Byte fidelity and bounded backpressure/ownership are the criterion; internal base64 chunks are an allowed wire redesign. Windows actual browser managed/NativeAOT and shared adversarial protocol gates passed. Actual GTK X11/native-Wayland managed/NativeAOT transfer fixtures now cover ordered streams, bounded credit, empty/large binary/uploads, cancellation and navigation. Linux managed/NativeAOT malformed sequence protocol execution supplements its actual native transfer fixtures; the synthetic protocol transport does not substitute for those browser checks.",
       "acceptanceClass": "native-ui",
@@ -6204,7 +6903,16 @@
         },
         "macos-arm64": {
           "implementation": "partial",
-          "validation": "unverified"
+          "validation": "native-partial",
+          "verificationGates": [
+            "macos-focus-entry",
+            "macos-active-focus-policy"
+          ],
+          "verifiedModes": [
+            "managed",
+            "aot"
+          ],
+          "validationScope": "Actual matching ABI7 managed self-contained/fresh NativeAOT default --focus-entry (no manual activation preflight) and --focus-policy --active-focus pass owned native-window/WK responder ancestry, sibling/programmatic re-entry, restored DOM selection, focus notifications and native BOOL refusal. Physical keyboard/IME/drag/drop and global focus arbitration remain unverified; directional entry is unsupported. This subset does not complete the broad case."
         }
       },
       "gates": [
@@ -6216,9 +6924,11 @@
         "macos-native-negative-focus-policy",
         "linux-x11-x64-focus-policy",
         "linux-wayland-x64-focus-policy",
-        "windows-focus-policy"
+        "windows-focus-policy",
+        "macos-focus-entry",
+        "macos-active-focus-policy"
       ],
-      "notes": "Windows implements native file-drop observation through composition hosting selected at creation; windowed/composition proof differs. Adopted Wry0.55.1 handled CF_HDROP/TYMED_HGLOBAL only and did not expose virtual files/internal-source discrimination or adapter IME controls. Browser-owned IME and physical/OS pointer ingress remain validation limits, not missing adopted Windows controls. GTK COPY routing passed owned X11; native Wayland injection/browser-entry traversal remain unverified. WKWebView accepts browser-managed drops only; broader GTK/AppKit input source completeness remains partial. AppKit negative-focus managed/AOT and Objective-C checks establish eligibility rejection, Enabled independence and current-parent cleanup; actual WK smoke also executes. These do not establish positive active-session focus, focus-change observation, directional entry or physical keyboard/IME acceptance. Current Linux policy/full runtime regressions pass all four managed/AOT X11/Wayland lanes after the unmap lifecycle fix; the X11 DOM logical-focus observation must not be confused with native foreground ownership. Windows focused policy and refreshed full managed/fresh AOT smoke both pass; renderer logical focus is distinct from OS foreground/keyboard ownership, with physical IME/touch/pen still separate.",
+      "notes": "Windows implements native file-drop observation through composition hosting selected at creation; windowed/composition proof differs. Adopted Wry0.55.1 handled CF_HDROP/TYMED_HGLOBAL only and did not expose virtual files/internal-source discrimination or adapter IME controls. Browser-owned IME and physical/OS pointer ingress remain validation limits, not missing adopted Windows controls. GTK COPY routing passed owned X11; native Wayland injection/browser-entry traversal remain unverified. WKWebView accepts browser-managed drops only; broader GTK/AppKit input source completeness remains partial. AppKit negative-focus managed/AOT and Objective-C checks establish eligibility rejection, Enabled independence and current-parent cleanup; actual WK smoke also executes. Separate current ABI7 default focus-entry and active-focus-policy managed/fresh AOT fixtures now establish owned active-session WK responder selection, focus notifications and native refusal semantics without manual activation preflight; directional entry remains unsupported and physical keyboard/IME/drag/drop acceptance remains unverified. Current Linux policy/full runtime regressions pass all four managed/AOT X11/Wayland lanes after the unmap lifecycle fix; the X11 DOM logical-focus observation must not be confused with native foreground ownership. Windows focused policy and refreshed full managed/fresh AOT smoke both pass; renderer logical focus is distinct from OS foreground/keyboard ownership, with physical IME/touch/pen still separate.",
       "acceptanceClass": "native-ui",
       "requiredModes": [
         "managed",
@@ -6295,7 +7005,16 @@
         },
         "macos-arm64": {
           "implementation": "partial",
-          "validation": "unverified"
+          "validation": "native-partial",
+          "verificationGates": [
+            "macos-focus-entry",
+            "macos-active-focus-policy"
+          ],
+          "verifiedModes": [
+            "managed",
+            "aot"
+          ],
+          "validationScope": "Actual matching ABI7 managed self-contained/fresh NativeAOT default --focus-entry (no manual activation preflight) and --focus-policy --active-focus pass owned native-window/WK responder ancestry, sibling/programmatic re-entry, restored DOM selection, focus notifications and native BOOL refusal. Physical keyboard/IME/drag/drop and global focus arbitration remain unverified; directional entry is unsupported. This subset does not complete the broad case."
         }
       },
       "gates": [
@@ -6304,9 +7023,11 @@
         "macos-native-negative-focus-policy",
         "linux-x11-x64-focus-policy",
         "linux-wayland-x64-focus-policy",
-        "windows-focus-policy"
+        "windows-focus-policy",
+        "macos-focus-entry",
+        "macos-active-focus-policy"
       ],
-      "notes": "Focus creation options and runtime focusability have shared/guest contracts and source adapters for Windows, AppKit and X11; Enabled remains independent. Windows focused/full managed and fresh AOT policy gates and Linux standalone/full-runtime four-lane gates pass. AppKit prior managed/AOT and Objective-C negative policy checks establish eligibility/snapshots, not active-session foreground/browser keyboard entry. Wayland nondefault focus policy is explicitly unsupported. Windows Grab/Grabbing now use owned native cursor color/mask bitmaps with source scaling and cleanup; managed/fresh AOT assertions cover native bitmap/mask and synthetic DPI/hidden-frame lifetime, but actual WebView pointer routing/appearance is not established. Remaining target-specific text badges, virtual-desktop pinning, overlay titlebar and other option mappings retain the broad partial status. The completed .8 package snapshot is separate from later Core85 source/runtime-policy work.",
+      "notes": "Focus creation options and runtime focusability have shared/guest contracts and source adapters for Windows, AppKit and X11; Enabled remains independent. Windows focused/full managed and fresh AOT policy gates and Linux standalone/full-runtime four-lane gates pass. AppKit prior negative policy checks are now supplemented by actual ABI7 default focus-entry and active-policy managed/fresh AOT owned-window/WK responder assertions; no physical keyboard/IME/drag or global focus-arbitration pass follows. Wayland nondefault focus policy is explicitly unsupported. Windows Grab/Grabbing now use owned native cursor color/mask bitmaps with source scaling and cleanup; managed/fresh AOT assertions cover native bitmap/mask and synthetic DPI/hidden-frame lifetime, but actual WebView pointer routing/appearance is not established. Remaining target-specific text badges, virtual-desktop pinning, overlay titlebar and other option mappings retain the broad partial status. The completed .8 package snapshot is separate from later Core85 source/runtime-policy work.",
       "acceptanceClass": "native-ui",
       "requiredModes": [
         "managed",
@@ -6341,48 +7062,54 @@
         },
         "linux-x11-x64": {
           "implementation": "implemented",
-          "validation": "native-partial",
+          "validation": "validated",
           "verificationGates": [
-            "linux-x11-smoke"
+            "linux-x11-smoke",
+            "linux-x11-smoke-navigation-failures"
           ],
           "verifiedModes": [
             "managed",
             "aot"
           ],
-          "validationScope": "Actual local document bootstrap/SDK/evaluation, completed navigation and replacement-document callback lifetime passed. Native navigation load-error delivery was not separately asserted; full navigation/error case remains uncredited."
+          "validationScope": "Existing actual native bootstrap/SDK/evaluation, completed navigation and document-owned callback lifetime combine with current managed self-contained/fresh NativeAOT --navigation-failures on separately attested X11/native Wayland. Real WebKit load-failed observation asserts exact main/child native view and owned URI, provisional transport error domain/code/message and non-cancellation. Failed provisional navigation revokes old authority and recovers the same surviving document with a new epoch while isolating the other view; initial unauthenticated failure closes its view. Held child-close cancellation, bounded100ms absence of late failure callbacks, then ordinary-admission closure followed by system/UI hook removal, Stop and zero native/callback roots pass. The late-handler observation is not a complete native terminal/drain fence; no physical-display claim follows."
         },
         "linux-wayland-x64": {
           "implementation": "implemented",
-          "validation": "native-partial",
+          "validation": "validated",
           "verificationGates": [
-            "linux-wayland-smoke"
+            "linux-wayland-smoke",
+            "linux-wayland-smoke-navigation-failures"
           ],
           "verifiedModes": [
             "managed",
             "aot"
           ],
-          "validationScope": "Actual local document bootstrap/SDK/evaluation, completed navigation and replacement-document callback lifetime passed. Native navigation load-error delivery was not separately asserted; full navigation/error case remains uncredited."
+          "validationScope": "Existing actual native bootstrap/SDK/evaluation, completed navigation and document-owned callback lifetime combine with current managed self-contained/fresh NativeAOT --navigation-failures on separately attested X11/native Wayland. Real WebKit load-failed observation asserts exact main/child native view and owned URI, provisional transport error domain/code/message and non-cancellation. Failed provisional navigation revokes old authority and recovers the same surviving document with a new epoch while isolating the other view; initial unauthenticated failure closes its view. Held child-close cancellation, bounded100ms absence of late failure callbacks, then ordinary-admission closure followed by system/UI hook removal, Stop and zero native/callback roots pass. The late-handler observation is not a complete native terminal/drain fence; no physical-display claim follows."
         },
         "macos-arm64": {
           "implementation": "implemented",
-          "validation": "native-partial",
+          "validation": "validated",
           "verificationGates": [
-            "macos-smoke"
+            "macos-smoke",
+            "macos-navigation-failures"
           ],
           "verifiedModes": [
             "managed",
             "aot"
           ],
-          "validationScope": "Actual WK document-start bootstrap, initial/second/opaque navigation, evaluation and document-owned scheme cancellation pass; an explicit native load-error callback matrix remains untested."
+          "validationScope": "Actual final matching ABI8 published managed self-contained/fresh NativeAOT default WK bootstrap/evaluation/document-owned lifetime combines with --navigation-failures. Main/child exact SDK native view/window/origin and observed nonce/epoch/capability are asserted. Owned custom-scheme provisional failure and explicit Stop preserve the surviving document authority and uncanceled lifetime; a real replacement commit changes nonce/epoch/capability and retires the old token. Initial unauthenticated main and child failures close actual owners and remove registry entries. Held native scheme requests cancel on close, late handler return cannot reopen the logical owner, and primary callback roots/pending resources are zero after Stop. Late-handler probes are bounded observations, not complete terminal/native-drain or independent child-root guarantees; no physical input or package-feed claim follows."
         }
       },
       "gates": [
         "windows-smoke",
         "linux-x11-smoke",
         "linux-wayland-smoke",
-        "macos-smoke"
+        "macos-smoke",
+        "linux-x11-smoke-navigation-failures",
+        "linux-wayland-smoke-navigation-failures",
+        "macos-navigation-failures"
       ],
-      "notes": "",
+      "notes": "Windows native navigation retains its accepted scope. Linux X11/native-Wayland actual managed self-contained and NativeAOT bootstrap/evaluation/lifetime and native transport-error/recovery fixtures now satisfy the full navigation case. Native emission-hook observations use only exact owned views and copy error data in-frame; ordinary-admission closure still permits system cleanup. Late-response absence is bounded observation rather than native terminal acknowledgement. macOS final ABI8 actual default WK and native custom-scheme navigation-failure managed/fresh NativeAOT fixtures now satisfy navigation/bootstrap/evaluation and authority/lifetime acceptance. Provisional failure/Stop preserve the surviving document; replacement commit retires it. Handler-return observations and primary native teardown are stated separately from a full terminal drain.",
       "acceptanceClass": "native-ui",
       "requiredModes": [
         "managed",
@@ -6442,7 +7169,15 @@
         },
         "macos-arm64": {
           "implementation": "implemented",
-          "validation": "unverified"
+          "validation": "validated",
+          "verificationGates": [
+            "macos-history-zoom"
+          ],
+          "verifiedModes": [
+            "managed",
+            "aot"
+          ],
+          "validationScope": "Actual final matching ABI8 macOS arm64 managed self-contained/fresh NativeAOT --history-zoom: exact native main/child endpoint provenance; A/B back/forward and availability; unavailable history leaves state unchanged; reload refetch/new document GUID; held provisional Stop cancellation rejection, then native handler cancellation and surviving committed-document bridge before release; readonly snapshots, isolated zoom1.25/1.5, invalid/canceled/revoked/closed rejection, and final main native root/resource cleanup. The immediate bridge probe after late handler return observes the same surviving document; it does not establish a complete terminal/native-drain fence or independent child native-root counters. No physical input or newer package acceptance follows."
         }
       },
       "gates": [
@@ -6451,9 +7186,10 @@
         "linux-wayland-smoke",
         "windows-history-zoom",
         "linux-x11-smoke-history-zoom",
-        "linux-wayland-smoke-history-zoom"
+        "linux-wayland-smoke-history-zoom",
+        "macos-history-zoom"
       ],
-      "notes": "Native history/reload/stop/zoom snapshots and mutation paths are implemented across OSes. Windows and Linux X11/native-Wayland full main/child native history and zoom assertions passed. Linux Stop now cancels document-owned resource handlers before surviving-document recovery; deliberately late responses cannot replace that recovered document. macOS full history acceptance remains unverified.",
+      "notes": "Native history/reload/stop/zoom snapshots and mutation paths are implemented across OSes. Windows and Linux X11/native-Wayland full main/child native history and zoom assertions passed. Linux Stop now cancels document-owned resource handlers before surviving-document recovery; deliberately late responses cannot replace that recovered document. macOS main/child native history/zoom now passes managed/fresh NativeAOT with the final matching ABI8 native forwarding. Its late-handler check observes the surviving document immediately after return, without claiming a terminal/native-drain fence.",
       "acceptanceClass": "native-ui",
       "requiredModes": [
         "managed",
@@ -6476,15 +7212,39 @@
       "platforms": {
         "windows-x64": {
           "implementation": "partial",
-          "validation": "unverified"
+          "validation": "native-partial",
+          "verificationGates": [
+            "windows-devtools-policy"
+          ],
+          "verifiedModes": [
+            "managed",
+            "aot"
+          ],
+          "validationScope": "Actual managed self-contained/fresh NativeAOT WebView2 per-primary/child inspector configuration denial, raw-host denial, truthful open-only capability/null state and close rejection, followed by native owner cleanup. This policy fixture never opens the enabled inspector and does not prove positive inspector UI or close/query equivalence."
         },
         "linux-x11-x64": {
           "implementation": "implemented",
-          "validation": "unverified"
+          "validation": "validated",
+          "verificationGates": [
+            "linux-x11-smoke-devtools"
+          ],
+          "verifiedModes": [
+            "managed",
+            "aot"
+          ],
+          "validationScope": "Actual published managed self-contained/fresh NativeAOT --devtools on separately attested X11/native Wayland: primary/child actual mapped inspector view/window with exact inspected source agrees with snapshot open-state; API close and native window close update state independently. Disabled configuration advertises no inspector controls, raw host/API opening rejects and native developer extras remain disabled; canceled open does not map an inspector. Stop hides/unmaps retained observed inspector windows and releases backend/callback roots. Retained observer references mean GObject destruction is not asserted; no physical-input claim follows."
         },
         "linux-wayland-x64": {
           "implementation": "implemented",
-          "validation": "unverified"
+          "validation": "validated",
+          "verificationGates": [
+            "linux-wayland-smoke-devtools"
+          ],
+          "verifiedModes": [
+            "managed",
+            "aot"
+          ],
+          "validationScope": "Actual published managed self-contained/fresh NativeAOT --devtools on separately attested X11/native Wayland: primary/child actual mapped inspector view/window with exact inspected source agrees with snapshot open-state; API close and native window close update state independently. Disabled configuration advertises no inspector controls, raw host/API opening rejects and native developer extras remain disabled; canceled open does not map an inspector. Stop hides/unmaps retained observed inspector windows and releases backend/callback roots. Retained observer references mean GObject destruction is not asserted; no physical-input claim follows."
         },
         "macos-arm64": {
           "implementation": "partial",
@@ -6492,9 +7252,12 @@
         }
       },
       "gates": [
-        "required-webview"
+        "required-webview",
+        "linux-x11-smoke-devtools",
+        "linux-wayland-smoke-devtools",
+        "windows-devtools-policy"
       ],
-      "notes": "GTK inspector show/close and open-state signals are implemented; guest access remains host-granted explicitly. Windows close/query and WKWebView public inspector controls are unsupported/incomplete, so their broad cases remain partial rather than receiving a fabricated success.",
+      "notes": "GTK inspector show/close/open-state and release restrictions now pass actual native managed self-contained/fresh NativeAOT primary/child and shutdown fixtures on X11/native Wayland. Windows actual policy/denial assertions pass, but positive inspector UI is not exercised and native close/query remain unsupported. WK public inspector controls are unavailable. These incomplete platform cases retain partial implementation and no full-case credit.",
       "acceptanceClass": "native-ui",
       "requiredModes": [
         "managed",
@@ -6530,27 +7293,29 @@
         },
         "linux-x11-x64": {
           "implementation": "implemented",
-          "validation": "native-partial",
+          "validation": "validated",
           "verificationGates": [
-            "linux-x11-smoke"
+            "linux-x11-smoke",
+            "linux-x11-smoke-child-views"
           ],
           "verifiedModes": [
             "managed",
             "aot"
           ],
-          "validationScope": "Actual native child create/bounds/hidden visibility and parent/reparent cleanup passed. No actual child-to-endpoint identity assertion was present, so the full independent-ingress case remains uncredited."
+          "validationScope": "Existing actual native full-runtime creation/events/parent-reparent and lifetime assertions combine with separately attested managed self-contained/fresh NativeAOT --child-views. Multiple native children use exact authenticated SDK RequestContext WindowId/WebViewId/origin/documentEpoch/nonce and guest app.info/webview-list identity. Native GTK allocated x/y/width/height and actual DOM viewport agree before/after bounds changes; hide persists through parent hide/show, then explicit show restores only its target. Primary/sibling/foreign native state and document nonce/epoch remain unchanged. Foreign bounds/visibility/reparent requests reject; selected child close preserves other views, and final Stop releases native/callback owners. No physical input/display or package-feed acceptance is inferred."
         },
         "linux-wayland-x64": {
           "implementation": "implemented",
-          "validation": "native-partial",
+          "validation": "validated",
           "verificationGates": [
-            "linux-wayland-smoke"
+            "linux-wayland-smoke",
+            "linux-wayland-smoke-child-views"
           ],
           "verifiedModes": [
             "managed",
             "aot"
           ],
-          "validationScope": "Actual native child create/bounds/hidden visibility and parent/reparent cleanup passed. No actual child-to-endpoint identity assertion was present, so the full independent-ingress case remains uncredited."
+          "validationScope": "Existing actual native full-runtime creation/events/parent-reparent and lifetime assertions combine with separately attested managed self-contained/fresh NativeAOT --child-views. Multiple native children use exact authenticated SDK RequestContext WindowId/WebViewId/origin/documentEpoch/nonce and guest app.info/webview-list identity. Native GTK allocated x/y/width/height and actual DOM viewport agree before/after bounds changes; hide persists through parent hide/show, then explicit show restores only its target. Primary/sibling/foreign native state and document nonce/epoch remain unchanged. Foreign bounds/visibility/reparent requests reject; selected child close preserves other views, and final Stop releases native/callback owners. No physical input/display or package-feed acceptance is inferred."
         },
         "macos-arm64": {
           "implementation": "implemented",
@@ -6573,9 +7338,11 @@
         "macos-smoke",
         "linux-x11-x64-focus-policy",
         "linux-wayland-x64-focus-policy",
-        "windows-focus-policy"
+        "windows-focus-policy",
+        "linux-x11-smoke-child-views",
+        "linux-wayland-smoke-child-views"
       ],
-      "notes": "",
+      "notes": "Windows and Linux X11/native-Wayland actual managed/fresh NativeAOT fixtures cover multiple children with independent bounds, visibility, authenticated ingress and owned cleanup. Linux combines the maintained child SDK fixture with full runtime creation/event/reparent assertions. macOS still lacks the complete independent child bounds/visibility and exact-ingress acceptance matrix.",
       "acceptanceClass": "native-ui",
       "requiredModes": [
         "managed",
@@ -6805,7 +7572,8 @@
       "component": "webview",
       "behavior": "Honor adopted user agent, language, proxy, browser arguments, background, printing and platform engine creation options.",
       "baselineSources": [
-        "options"
+        "options",
+        "webview"
       ],
       "replacementSources": [
         "contracts",
@@ -6816,8 +7584,16 @@
       ],
       "platforms": {
         "windows-x64": {
-          "implementation": "implemented",
-          "validation": "unverified"
+          "implementation": "partial",
+          "validation": "native-partial",
+          "verificationGates": [
+            "windows-engine-options"
+          ],
+          "verifiedModes": [
+            "managed",
+            "aot"
+          ],
+          "validationScope": "Actual Windows WebView2 managed/fresh NativeAOT --engine-options verifies primary/child actual DOM and local-proxy HTTP user-agent/language, quoted browser argument tokens, typed user-agent override/reset, context isolation, closed-view rejection and native cleanup. Neutral fr/ja fixtures avoid regional display-language normalization. Background/print acceptance is not covered here. The adopted baseline additionally forwards browserExtensionsEnabled, generalAutofillEnabled, javascriptDisabled, zoomHotkeysEnabled and Fluent scrollbar style; the owned typed creation contract lacks corresponding policies. Browser arguments are not accepted as equivalent typed replacements, so the broad implementation and validation remain partial."
         },
         "linux-x11-x64": {
           "implementation": "partial",
@@ -6851,9 +7627,10 @@
       "gates": [
         "required-webview",
         "linux-x11-smoke-engine-options",
-        "linux-wayland-smoke-engine-options"
+        "linux-wayland-smoke-engine-options",
+        "windows-engine-options"
       ],
-      "notes": "Windows maps all adopted owned fields: environment language/proxy/additional arguments, user agent, opaque/transparent background (alpha0 or255) and print submission. Source is complete; full proxy/language/print-output acceptance remains unverified. GTK maps proxy, appearance and printing but rejects arbitrary browser arguments. WebKitGTK language is one normalized process-lifetime choice, including null for the engine default; later conflicting contexts reject before native allocation. Closing all windows, contexts or sessions does not reset that choice: changing it requires a new process. Proxy and profile storage remain per-context. Current dedicated X11/native-Wayland managed/fresh AOT browser gates validate supported proxy/language/isolation/cancellation subsets; the broad GTK case remains partial. WKWebView language/proxy/custom data directory/arbitrary command arguments reject; unsupported adopted variants retain partial boundaries.",
+      "notes": "Windows implements environment language/proxy/additional argument tokens, user agent, alpha0/255 background and print submission. Actual managed/fresh NativeAOT primary/child proxy, language and user-agent assertions pass. However baseline webview.rs forwards browserExtensionsEnabled, generalAutofillEnabled, javascriptDisabled, zoomHotkeysEnabled and Fluent scrollbar style with real WebView2 mappings; corresponding typed owned policies are missing. These adopted gaps keep implementation partial, and no scope exclusion has been accepted. Full background/printing acceptance remains unverified. GTK maps proxy, appearance and printing but rejects arbitrary browser arguments. WebKitGTK language is one normalized process-lifetime choice, including null for the engine default; later conflicting contexts reject before native allocation. Closing all windows, contexts or sessions does not reset that choice: changing it requires a new process. Proxy and profile storage remain per-context. Current dedicated X11/native-Wayland managed/fresh AOT browser gates validate supported proxy/language/isolation/cancellation subsets; the broad GTK case remains partial. WKWebView language/proxy/custom data directory/arbitrary command arguments reject; unsupported adopted variants retain partial boundaries.",
       "acceptanceClass": "native-ui",
       "requiredModes": [
         "managed",
@@ -7319,50 +8096,64 @@
           "implementation": "implemented",
           "validation": "validated",
           "verificationGates": [
-            "services-native"
+            "images-windows-x64"
           ],
           "verifiedModes": [
             "managed",
             "aot"
           ],
-          "validationScope": "Actual WIC PNG RGBA/palette/16-bit/ICO-largest-frame and malformed-input assertions passed in managed and freshly executed NativeAOT. The user clipboard was untouched."
+          "validationScope": "Actual production managed/fresh NativeAOT --images shared67 assertions cover exact RGBA/stride/dimensions for adopted PNG/ICO families: Adam7/palette/16-bit PNG, selected PNG/BMP ICO, V2/V3/V4/V5, palette/BGR/bitfields/RLE and AND-mask/row policy, owned file bytes, malformed/unsupported/oversized/truncated inputs and valid decoding after failure. Windows WIC and matching validated final ABI8 AppKit forwarding execute their native PNG paths with shared owned DIB decoding. PNG framing/complete rows are checked without claiming every CRC/color-profile or full-spec combination. Mac16-megapixel and Windows/Linux64-megapixel storage bounds are explicit. The fixture touches no user clipboard/tray/notification and does not by itself accept navigation or package-feed changes. The added PNG fixture splits the zlib header/data/trailer across single-byte and empty IDAT chunks. Windows/macOS validate rows over borrowed compressed input without a second whole-buffer copy; shared DIB pixels are owned once, and AppKit uses the reviewed eight-bit fast path. Linux PNG decoding uses libpng1.6 plus shared ICO/DIB, not GdkPixbuf image decoding."
         },
         "linux-x11-x64": {
           "implementation": "implemented",
-          "validation": "native-partial",
+          "validation": "validated",
           "verificationGates": [
-            "services-linux-x11-x64"
+            "services-linux-x11-x64",
+            "images-linux-x11-x64"
           ],
           "verifiedModes": [
             "managed",
             "aot"
           ],
-          "validationScope": "Actual target-Linux managed/freshly executed NativeAOT services fixture: Native GdkPixbuf decodes a synthetic PNG to expected dimensions. ICO and malformed/unsupported native decode paths were not exercised by this fixture."
+          "validationScope": "Actual Linux managed/fresh NativeAOT focused --images executes the shared67 checks through production IDesktopServices.DecodeImage with actual libpng/shared DIB decoding and native backend teardown. Exact RGBA/stride/dimensions include Adam7, palette/16-bit PNG, PNG/BMP ICO largest-frame selection, 1/4/8-bit palettes, BGR555/24/BGRA32, V2/V3/V4/V5 headers, RGB565/RGB888 masks and RLE4/8 runs/deltas/padding; owned file bytes, alpha/row/AND-mask policy and malformed/unsupported/oversized/truncated inputs plus post-error reuse are asserted. Corresponding full services replay passes on the target display. Corrected RLE opaque-palette initialization and negative-height mask orientation intentionally differ from pinned-decoder quirks. This is the adopted PNG/ICO contract, not universal image/color-profile equivalence or clipboard/GUI interaction acceptance. The added PNG fixture splits the zlib header/data/trailer across single-byte and empty IDAT chunks. Windows/macOS validate rows over borrowed compressed input without a second whole-buffer copy; shared DIB pixels are owned once, and AppKit uses the reviewed eight-bit fast path. Linux PNG decoding uses libpng1.6 plus shared ICO/DIB, not GdkPixbuf image decoding."
         },
         "linux-wayland-x64": {
           "implementation": "implemented",
-          "validation": "native-partial",
+          "validation": "validated",
           "verificationGates": [
-            "services-linux-wayland-x64"
+            "services-linux-wayland-x64",
+            "images-linux-wayland-x64"
           ],
           "verifiedModes": [
             "managed",
             "aot"
           ],
-          "validationScope": "Actual target-Linux managed/freshly executed NativeAOT services fixture: Native GdkPixbuf decodes a synthetic PNG to expected dimensions. ICO and malformed/unsupported native decode paths were not exercised by this fixture."
+          "validationScope": "Actual Linux managed/fresh NativeAOT focused --images executes the shared67 checks through production IDesktopServices.DecodeImage with actual libpng/shared DIB decoding and native backend teardown. Exact RGBA/stride/dimensions include Adam7, palette/16-bit PNG, PNG/BMP ICO largest-frame selection, 1/4/8-bit palettes, BGR555/24/BGRA32, V2/V3/V4/V5 headers, RGB565/RGB888 masks and RLE4/8 runs/deltas/padding; owned file bytes, alpha/row/AND-mask policy and malformed/unsupported/oversized/truncated inputs plus post-error reuse are asserted. Corresponding full services replay passes on the target display. Corrected RLE opaque-palette initialization and negative-height mask orientation intentionally differ from pinned-decoder quirks. This is the adopted PNG/ICO contract, not universal image/color-profile equivalence or clipboard/GUI interaction acceptance. The added PNG fixture splits the zlib header/data/trailer across single-byte and empty IDAT chunks. Windows/macOS validate rows over borrowed compressed input without a second whole-buffer copy; shared DIB pixels are owned once, and AppKit uses the reviewed eight-bit fast path. Linux PNG decoding uses libpng1.6 plus shared ICO/DIB, not GdkPixbuf image decoding."
         },
         "macos-arm64": {
           "implementation": "implemented",
-          "validation": "unverified"
+          "validation": "validated",
+          "verificationGates": [
+            "images-macos-arm64"
+          ],
+          "verifiedModes": [
+            "managed",
+            "aot"
+          ],
+          "validationScope": "Actual production managed/fresh NativeAOT --images shared67 assertions cover exact RGBA/stride/dimensions for adopted PNG/ICO families: Adam7/palette/16-bit PNG, selected PNG/BMP ICO, V2/V3/V4/V5, palette/BGR/bitfields/RLE and AND-mask/row policy, owned file bytes, malformed/unsupported/oversized/truncated inputs and valid decoding after failure. Windows WIC and matching validated final ABI8 AppKit forwarding execute their native PNG paths with shared owned DIB decoding. PNG framing/complete rows are checked without claiming every CRC/color-profile or full-spec combination. Mac16-megapixel and Windows/Linux64-megapixel storage bounds are explicit. The fixture touches no user clipboard/tray/notification and does not by itself accept navigation or package-feed changes. The added PNG fixture splits the zlib header/data/trailer across single-byte and empty IDAT chunks. Windows/macOS validate rows over borrowed compressed input without a second whole-buffer copy; shared DIB pixels are owned once, and AppKit uses the reviewed eight-bit fast path. Linux PNG decoding uses libpng1.6 plus shared ICO/DIB, not GdkPixbuf image decoding."
         }
       },
       "gates": [
         "required-services",
         "services-native",
         "services-linux-x11-x64",
-        "services-linux-wayland-x64"
+        "services-linux-wayland-x64",
+        "images-linux-x11-x64",
+        "images-linux-wayland-x64",
+        "images-windows-x64",
+        "images-macos-arm64"
       ],
-      "notes": "",
+      "notes": "The adopted PNG/ICO decode case now has actual managed/fresh NativeAOT shared67 exact-pixel and malformed-input checks on Windows, Linux and macOS. Formats include the supported synthetic V4/V5, bitfields and RLE families; RLE opaque-palette initialization and consistent top-down AND-mask orientation intentionally correct pinned-codec quirks. Generic PNG framing/complete-row validation is not a full CRC/specification/color-profile conformance claim. Storage bounds are Mac16MP and Windows/Linux64MP. Unsupported formats/headers/compression fail explicitly; no clipboard/GUI interaction or blanket Apple ABI8/runtime/package acceptance follows. Single-byte/empty-IDAT framing now has a dedicated regression fixture. Windows/macOS use borrowed-input row validation and owned DIB pixels; the matching final ABI8 AppKit eight-bit path is validated. Linux PNG uses libpng1.6, with shared ICO/DIB decoding.",
       "acceptanceClass": "native-abi",
       "requiredModes": [
         "managed",
@@ -7697,7 +8488,8 @@
       "platforms": {
         "windows-x64": {
           "implementation": "implemented",
-          "validation": "unverified"
+          "validation": "unverified",
+          "validationScope": "The compiled/AOT-compatible WindowsClipboardNativeTests private-window-station fixture cannot establish isolated admission and stops before any clipboard API call. No actual native text/HTML/image roundtrip, contention, ownership or cancellation credit is earned; the user clipboard is untouched. Existing in-memory encoding assertions remain separate."
         },
         "linux-x11-x64": {
           "implementation": "implemented",
@@ -7734,7 +8526,7 @@
         "services-linux-x11-x64",
         "services-linux-wayland-x64"
       ],
-      "notes": "Native read/write/clear, contention retry or async ownership and cancellation paths are implemented on each OS. The current Windows gate leaves the user clipboard untouched, so it does not establish actual clipboard roundtrip/ownership acceptance.",
+      "notes": "Native read/write/clear, contention retry or async ownership and cancellation paths are implemented on each OS. The current Windows gate leaves the user clipboard untouched, so it does not establish actual clipboard roundtrip/ownership acceptance. The Windows private-station fixture is blocked before its first clipboard call; compilation/AOT compatibility is not functional acceptance and earns no added credit.",
       "acceptanceClass": "native-ui",
       "requiredModes": [
         "managed",
@@ -7757,7 +8549,8 @@
       "platforms": {
         "windows-x64": {
           "implementation": "implemented",
-          "validation": "unverified"
+          "validation": "unverified",
+          "validationScope": "The compiled/AOT-compatible WindowsClipboardNativeTests private-window-station fixture cannot establish isolated admission and stops before any clipboard API call. No actual native text/HTML/image roundtrip, contention, ownership or cancellation credit is earned; the user clipboard is untouched. Existing in-memory encoding assertions remain separate."
         },
         "linux-x11-x64": {
           "implementation": "implemented",
@@ -7796,7 +8589,7 @@
         "services-linux-wayland-x64",
         "linux-x11-guest-clipboard"
       ],
-      "notes": "Windows CF_HTML byte offsets and native GTK/AppKit HTML transfer paths are implemented. Pure format assertions do not establish real clipboard ownership/roundtrip; that native acceptance remains separate.",
+      "notes": "Windows CF_HTML byte offsets and native GTK/AppKit HTML transfer paths are implemented. Pure format assertions do not establish real clipboard ownership/roundtrip; that native acceptance remains separate. The Windows private-station fixture is blocked before its first clipboard call; compilation/AOT compatibility is not functional acceptance and earns no added credit.",
       "acceptanceClass": "native-ui",
       "requiredModes": [
         "managed",
@@ -7819,7 +8612,8 @@
       "platforms": {
         "windows-x64": {
           "implementation": "implemented",
-          "validation": "unverified"
+          "validation": "unverified",
+          "validationScope": "The compiled/AOT-compatible WindowsClipboardNativeTests private-window-station fixture cannot establish isolated admission and stops before any clipboard API call. No actual native text/HTML/image roundtrip, contention, ownership or cancellation credit is earned; the user clipboard is untouched. Existing in-memory encoding assertions remain separate."
         },
         "linux-x11-x64": {
           "implementation": "implemented",
@@ -7855,7 +8649,7 @@
         "services-linux-x11-x64",
         "services-linux-wayland-x64"
       ],
-      "notes": "Native Windows DIB and GTK/AppKit RGBA read/write paths are implemented. Pixel conversion assertions alone do not establish real clipboard ownership/roundtrip; that native acceptance remains separate.",
+      "notes": "Native Windows DIB and GTK/AppKit RGBA read/write paths are implemented. Pixel conversion assertions alone do not establish real clipboard ownership/roundtrip; that native acceptance remains separate. The Windows private-station fixture is blocked before its first clipboard call; compilation/AOT compatibility is not functional acceptance and earns no added credit.",
       "acceptanceClass": "native-ui",
       "requiredModes": [
         "managed",
@@ -9743,15 +10537,15 @@
       "platforms": {
         "windows-x64": {
           "implementation": "implemented",
-          "validation": "managed",
+          "validation": "validated",
           "verifiedModes": [
             "managed",
             "aot"
           ],
           "verificationGates": [
-            "utilities-windows"
+            "windows-window-state-persistence"
           ],
-          "validationScope": "Headless geometry and fake-window persistence assertions only; no native GUI restore/positioning acceptance credit."
+          "validationScope": "Actual published Windows managed self-contained/fresh NativeAOT uses distinct owned save/restore processes for five placements: normal/maximized/fullscreen, minimized-save normalized to Normal, and hidden/undecorated flags restored with WindowStateFields.All. Normal bounds persist through native close, restored state agrees with Win32 client/outer geometry/visibility/styles/maximize/fullscreen monitor, and returning to Normal restores saved geometry. Offscreen positions use actual monitor bounds; synthetic empty monitor input reports unavailable without moving/hiding the window. Final owned windows are destroyed. These actual native assertions combine with the headless store/capability suite; physical monitor changes and mixed-DPI topology are not inferred."
         },
         "linux-x11-x64": {
           "implementation": "implemented",
@@ -9768,9 +10562,10 @@
       },
       "gates": [
         "required-extensions",
-        "utilities-windows"
+        "utilities-windows",
+        "windows-window-state-persistence"
       ],
-      "notes": "Owned JSON/explicit tracker API preserves normal bounds, monitor visibility and selected flags. Default restoration normalizes a previously minimized window to Normal; the saved placement still exposes its state for explicit host policy. Native GUI multi-process restoration remains unverified.",
+      "notes": "Owned JSON/explicit tracker API preserves normal bounds, monitor visibility and selected flags. Default restoration normalizes a previously minimized window to Normal; the saved placement still exposes its state for explicit host policy. Actual Windows managed self-contained/NativeAOT two-process normal/maximized/fullscreen, minimized-save normalization, selected visibility/decorations Restore(All), and unavailable-position checks pass against Win32 state. Linux/macOS native multi-process restoration remains unverified.",
       "acceptanceClass": "native-ui",
       "requiredModes": [
         "managed",
@@ -11521,13 +12316,14 @@
           "implementation": "partial",
           "validation": "native-partial",
           "verificationGates": [
-            "linux-x11-package-consumer"
+            "linux-x11-package-consumer",
+            "linux-x11-source-upgrade-recovery"
           ],
           "verifiedModes": [
             "managed",
             "aot"
           ],
-          "validationScope": "Completed .8 owned-X11 package consumers verify managed/AOT console+GTK DEB/RPM isolated install/run/remove, status/version, unrelated-file preservation, private MIME cache cleanup and AppImage extraction/launch. Dependency-bypassed roots do not prove clean-OS dependency resolution. Upgrade/repair and complete user-data lifecycle remain unverified; the immutable feed excludes later Core85 source."
+          "validationScope": "Completed .8 owned-X11 package consumers retain their install/run/remove scope. Separately, current source with a .NET10 runner publishes .NET8 managed self-contained and NativeAOT applications and executes eighteen actual native resource-IPC launches: each mode runs DEB/RPM install, version upgrade, erased-resource reinstall recovery and removal; AppImage uses owned copy/replace/re-extract recovery/removal rather than an OS installer. Assertions include full payload hashes/runtime closure, installed versions, obsolete/new resources, owned integration/private MIME cache removal and unrelated-file preservation. Isolated force-depends/nodeps/noscripts/notriggers execution does not prove clean-OS dependencies, global registration, full user-data migration or native Wayland lifecycle; it does not update the immutable package feed."
         },
         "linux-wayland-x64": {
           "implementation": "partial",
@@ -11539,7 +12335,7 @@
             "managed",
             "aot"
           ],
-          "validationScope": "Linux package install/remove/ownership checks pass in isolated roots with owned-X11 app launches. No native Wayland package lifecycle/GUI was executed; repair/upgrade and complete user-data lifecycle remain unverified."
+          "validationScope": "Linux source package install/upgrade/reinstall recovery/removal now passes isolated roots with managed/AOT owned-X11 native resource-IPC launches. These assertions do not establish native Wayland package lifecycle/GUI. Complete user-data migration, global installation and clean-OS dependencies remain unverified."
         },
         "macos-arm64": {
           "implementation": "partial",
@@ -11561,9 +12357,10 @@
         "linux-x11-package-consumer",
         "linux-package-components",
         "macos-package-consumer",
-        "windows-installer-upgrade-recovery"
+        "windows-installer-upgrade-recovery",
+        "linux-x11-source-upgrade-recovery"
       ],
-      "notes": "Windows current-user managed self-contained and NativeAOT MSI major upgrade/repair/downgrade refusal and NSIS upgrade/reinstall recovery have a separate fourteen-launch installed native frontend/resource-IPC source-harness gate. Full published-file and declared-resource removal, retained install location and unrelated-file preservation pass. Existing Linux isolated DEB/RPM install/run/remove/AppImage and Mac managed/AOT app/read-only DMG direct/LaunchServices remain scoped subsets. Complete user-data/integration preservation, per-machine Windows lifecycle and other-OS upgrade/repair remain unverified; clean-OS Linux dependencies, physical Linux, minimum macOS and blocked file-panel proof remain separate. Source-harness results do not update the immutable .8 package feed or accept pending native ABI changes.",
+      "notes": "Windows current-user managed self-contained and NativeAOT MSI major upgrade/repair/downgrade refusal and NSIS upgrade/reinstall recovery have a separate fourteen-launch installed native frontend/resource-IPC source-harness gate. Full published-file and declared-resource removal, retained install location and unrelated-file preservation pass. Linux source managed/AOT isolated DEB/RPM upgrade/reinstall recovery/removal and owned AppImage replacement/re-extraction now pass eighteen native resource-IPC launches on owned X11; complete migration/global registration and Wayland GUI remain unverified. Mac managed/AOT app/read-only DMG direct/LaunchServices remain scoped subsets. Complete user-data/integration preservation, per-machine Windows lifecycle and Mac upgrade/repair remain unverified; clean-OS Linux dependencies, physical Linux, minimum macOS and blocked file-panel proof remain separate. Source-harness results do not update the immutable .8 package feed or accept pending native ABI changes.",
       "acceptanceClass": "native-ui",
       "requiredModes": [
         "managed",

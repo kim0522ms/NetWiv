@@ -46,6 +46,7 @@ block copy/dispose와 ABI 표현을 안전하게 고정하기 위해서다.
 8. [빌드·프런트엔드·Tauri core](08-build-frontend.md): 이미 대체한 영역과 남은 제거 작업.
 9. [전환·검증·구현 패키지](09-migration-validation.md): 의존 순서, 실패 기준, 계약별 검증.
 10. [고정 소스와 1차 자료](10-sources.md): 버전·패키지 해시·알고리즘 위치·OS 문서.
+11. [남은 기능의 지원 범위 평가](11-remaining-scope-assessment.ko.md): 유지·재설계·미지원 후보와 사용자 영향. 제외가 확정된 목록은 아니다.
 
 ## 중요한 설계 제약
 

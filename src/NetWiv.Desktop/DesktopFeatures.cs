@@ -136,6 +136,13 @@ public sealed record BrowserContextOptions
     /// including default versus explicit language, even after all sessions close.</summary>
     public string? Language { get; init; }
     public bool Ephemeral { get; init; } = true;
+    /// <summary>Windows general autofill policy shared by this browser profile, independently of
+    /// password autosave. Null never writes the setting and does not guarantee persistence
+    /// across native controller/profile recreation. Live NetWiv owners
+    /// in this process must agree, including null versus an explicit value. Callers sharing
+    /// a persistent profile across processes must coordinate the shared policy themselves.
+    /// Explicit requests reject on unsupported backends.</summary>
+    public bool? GeneralAutofillEnabled { get; init; }
     public Uri? Proxy { get; init; }
     /// <summary>Individual engine argument tokens, never shell source. The context key includes every token in order.</summary>
     public IReadOnlyList<string> AdditionalBrowserArguments { get; init; } = Array.Empty<string>();

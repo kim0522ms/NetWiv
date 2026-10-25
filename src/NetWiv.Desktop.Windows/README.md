@@ -51,6 +51,35 @@ change Windows language settings or global browser settings. See the
 
 ## Engine options check
 
+`BrowserContextOptions.GeneralAutofillEnabled` optionally controls WebView2's
+general autofill, separately from password autosave. This is a profile-shared
+setting. `null` never writes it, and does not promise persistence across native
+controller/profile recreation: the engine supplies the new view's value.
+Live NetWiv owners in this process must agree on the complete persistent-profile
+policy, including `null` versus an explicit value. Conflicting creation is
+rejected before HWND or WebView2 allocation. Matching owners share a short
+asynchronous settings commit gate; failure restores the prior native settings
+before another creation can commit. Closure releases the reservation after the
+controller and any pending creation have retired, without waiting for another
+process sharing that persistent profile to exit. Applications sharing a profile
+across processes must coordinate this policy themselves; external consumers can
+change the same native profile settings.
+
+`WebViewOptions.ZoomHotkeysEnabled` optionally controls browser zoom shortcuts
+and Ctrl+mouse-wheel zoom for that view. Siblings remain independent and
+`SetZoomAsync` remains available. `null` preserves the engine default. Both
+policies currently belong to the C# host creation API; guest creation does not
+automatically receive additional settings or authority. Explicit requests on
+unsupported backends throw rather than silently accepting a requested default.
+
+The `--browser-policy` maintained smoke checks actual native defaults/readback,
+profile sharing and isolation, conflicting and failed creation rollback,
+retirement, concurrent reservation and revoked-caller cleanup. Run it in managed
+and freshly published NativeAOT modes. Settings readback does not establish
+visible autofill suggestions, saved credential handling or actual keyboard
+interaction; these remain separate from this focused check and the wider engine
+options case.
+
 Run the maintained native fixture from the repository root:
 
 ```powershell

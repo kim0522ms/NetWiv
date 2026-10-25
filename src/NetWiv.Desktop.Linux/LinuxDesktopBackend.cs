@@ -91,6 +91,8 @@ public sealed partial class LinuxDesktopBackend : IDesktopBackend
     internal void Remove(LinuxWindow window) { _windows.Remove(window); hiddenByApplication.Remove(window); }
     internal LinuxBrowserContext AcquireContext(WebViewOptions options)
     {
+        if (options.ZoomHotkeysEnabled is not null || options.Context?.GeneralAutofillEnabled is not null)
+            throw new NotSupportedException("WebKitGTK does not expose these Windows browser autofill or zoom-hotkey policies.");
         var key = options.Context ?? (options.ProfileDirectory is { } directory
             ? new BrowserContextOptions { Ephemeral = false, Directory = directory } : new BrowserContextOptions { ProfileId = Guid.NewGuid().ToString("N") });
         if (key.AdditionalBrowserArguments.Count != 0) throw new NotSupportedException("WebKitGTK does not provide arbitrary per-context browser argument tokens.");

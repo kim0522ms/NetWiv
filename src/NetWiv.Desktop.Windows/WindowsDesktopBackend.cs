@@ -24,9 +24,11 @@ public sealed partial class WindowsDesktopBackend : IDesktopBackend
     private const uint WakeMessage = 0x8001;
     private readonly List<WindowsWindow> _windows = [];
     internal int OwnedWindowCount => _windows.Count;
+    internal int PendingBrowserPolicyCount => _windows.Count(window => window.IsWaitingForBrowserPolicy);
     private readonly List<Task> _creations = [];
     private readonly List<Task> _profileCleanup = [];
-    private readonly Dictionary<string, (string OptionsKey, int Owners)> _profiles = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly object ProfileGate = new();
+    private static readonly Dictionary<string, (string OptionsKey, int Owners, SemaphoreSlim PolicyGate)> Profiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentQueue<(SendOrPostCallback Callback, object? State)> _continuations = new();
     private readonly object _wakeGate = new();
     private QueuedUiDispatcher? _dispatcher;
@@ -179,20 +181,29 @@ public sealed partial class WindowsDesktopBackend : IDesktopBackend
         try { await creation; } catch { }
         finally { _creations.Remove(creation); }
     }
-    internal void ReserveProfile(string directory, string optionsKey)
+    internal SemaphoreSlim ReserveProfile(string directory, string optionsKey)
     {
-        if (_profiles.TryGetValue(directory, out var previous))
+        lock (ProfileGate)
         {
-            if (!string.Equals(optionsKey, previous.OptionsKey, StringComparison.Ordinal))
-                throw new InvalidOperationException("The persistent browser profile is already open with different browser options.");
-            _profiles[directory] = (optionsKey, previous.Owners + 1);
+            if (Profiles.TryGetValue(directory, out var previous))
+            {
+                if (!string.Equals(optionsKey, previous.OptionsKey, StringComparison.Ordinal))
+                    throw new InvalidOperationException("The persistent browser profile is already open with different browser options or autofill policy.");
+                Profiles[directory] = (optionsKey, checked(previous.Owners + 1), previous.PolicyGate);
+                return previous.PolicyGate;
+            }
+            var policyGate = new SemaphoreSlim(1, 1);
+            Profiles.Add(directory, (optionsKey, 1, policyGate));
+            return policyGate;
         }
-        else _profiles.Add(directory, (optionsKey, 1));
     }
     internal void ReleaseProfile(string directory)
     {
-        if (!_profiles.TryGetValue(directory, out var profile)) return;
-        if (profile.Owners == 1) _profiles.Remove(directory); else _profiles[directory] = (profile.OptionsKey, profile.Owners - 1);
+        lock (ProfileGate)
+        {
+            if (!Profiles.TryGetValue(directory, out var profile)) return;
+            if (profile.Owners == 1) Profiles.Remove(directory); else Profiles[directory] = (profile.OptionsKey, profile.Owners - 1, profile.PolicyGate);
+        }
     }
     internal void RetireProfile(string profile, Task<bool> browserExited)
     {

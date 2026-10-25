@@ -12,6 +12,8 @@ public sealed partial class MacOSDesktopBackend
 
     internal MacBrowserContext AcquireContext(WebViewOptions options)
     {
+        if (options.ZoomHotkeysEnabled is not null || options.Context?.GeneralAutofillEnabled is not null)
+            throw new NotSupportedException("WKWebView does not expose supported zoom-hotkey or general-autofill overrides.");
         if (options.ExternalDrop != ExternalDropMode.Browser)
             throw new NotSupportedException("The WKWebView backend currently supports browser-managed external drops only.");
         if (options.ProfileDirectory is not null)

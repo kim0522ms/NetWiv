@@ -55,6 +55,8 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
     private bool _controllerStarted;
     private EnvironmentOptions? _environmentOptions;
     private string? _reservedProfile;
+    private SemaphoreSlim? _profilePolicyGate;
+    internal bool IsWaitingForBrowserPolicy { get; private set; }
 
     internal WindowsWindow(WindowsDesktopBackend backend, WindowOptions options, WebViewOptions webOptions, WebViewCallbacks callbacks)
     {
@@ -74,6 +76,8 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
         try
         {
             ValidateInitialFocusPolicy();
+            // Reserve shared profile policy before creating an HWND or a WebView2 owner.
+            string profile = ResolveProfile();
             var bounds = new Rect { Right = _options.Width, Bottom = _options.Height };
             if (_parent is null) NativeMethods.Check(NativeMethods.AdjustWindowRectExForDpi(ref bounds, Style, false, 0, 96));
             Handle = NativeMethods.CreateWindow(InitialExtendedStyle, _backend.WindowClassName, _options.Title, _parent is null ? Style : 0x46000000,
@@ -84,7 +88,6 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
             if (_parent is null) InitializeWindowNative(); else LayoutChild(_childBounds);
             var environmentReady = new TaskCompletionSource<ICoreWebView2Environment>(TaskCreationOptions.RunContinuationsAsynchronously);
             _environmentHandler = new EnvironmentCompletedHandler((error, environment) => Complete(environmentReady, error, environment));
-            string profile = ResolveProfile();
             NativeMethods.Check(WebView2Loader.CreateCoreWebView2EnvironmentWithOptions(null, profile, _environmentOptions, _environmentHandler));
             _environment = await environmentReady.Task;
             execution.Validate();
@@ -147,8 +150,19 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
             execution.Validate();
             _scriptHandler = null;
             ThrowIfClosed();
-            NativeMethods.Check(_webView.Navigate((_webOptions.Source ?? new Uri(new Uri("https://netwiv.localhost/"), _webOptions.LocalPath)).AbsoluteUri));
-            PresentInitial(execution);
+            // Different backend UI threads may share this native profile. Keep the
+            // short settings/navigation commit serialized without holding registry locks.
+            if (_webOptions.Context?.GeneralAutofillEnabled is not null && _profilePolicyGate is { } policyGate)
+            {
+                using var waiting = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+                using var revoked = execution.RegisterCancellation(waiting.Cancel);
+                IsWaitingForBrowserPolicy = true;
+                try { await policyGate.WaitAsync(waiting.Token); }
+                finally { IsWaitingForBrowserPolicy = false; }
+                try { execution.Validate(); ThrowIfClosed(); NavigateInitialWithPolicies(execution); }
+                finally { policyGate.Release(); }
+            }
+            else NavigateInitialWithPolicies(execution);
             return this;
         }
         catch { Destroy(); throw; }
@@ -612,21 +626,22 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
             language = System.Globalization.CultureInfo.GetCultureInfo(language).Name;
         }
         string arguments = BrowserArguments(context);
-        string optionsKey = (language ?? "") + '\0' + arguments;
+        string optionsKey = (language ?? "") + '\0' + arguments + '\0' + (context?.GeneralAutofillEnabled switch
+        { true => "autofill:on", false => "autofill:off", null => "autofill:unchanged" });
         if (language is not null || arguments.Length != 0) _environmentOptions = new EnvironmentOptions(language, arguments.Length == 0 ? null : arguments);
         if (context is { Ephemeral: false })
         {
             if (string.IsNullOrWhiteSpace(context.Directory)) throw new ArgumentException("A persistent browser context requires a directory.");
             if (string.IsNullOrWhiteSpace(context.ProfileId) || context.ProfileId.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-' && c != '_')) throw new ArgumentException("Profile IDs contain only ASCII letters, digits, hyphens and underscores.");
-            string directory = Path.GetFullPath(Path.Combine(context.Directory, context.ProfileId));
-            _backend.ReserveProfile(directory, optionsKey);
+            string directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(context.Directory, context.ProfileId)));
+            _profilePolicyGate = _backend.ReserveProfile(directory, optionsKey);
             return _reservedProfile = directory;
         }
         if (context is { Directory: not null }) throw new ArgumentException("An ephemeral browser context cannot specify a persistent directory.");
         if (_webOptions.ProfileDirectory is { } explicitDirectory)
         {
-            string directory = Path.GetFullPath(explicitDirectory);
-            _backend.ReserveProfile(directory, optionsKey);
+            string directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(explicitDirectory));
+            _profilePolicyGate = _backend.ReserveProfile(directory, optionsKey);
             return _reservedProfile = directory;
         }
         return _ephemeralProfile = Path.Combine(Path.GetTempPath(), "netwiv-profile-" + Guid.NewGuid().ToString("N"));
@@ -635,6 +650,7 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
     private void ReleaseProfileReservation()
     {
         if (_reservedProfile is { } profile) { _reservedProfile = null; _backend.ReleaseProfile(profile); }
+        _profilePolicyGate = null;
         _environmentOptions = null;
     }
 

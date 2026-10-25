@@ -61,6 +61,9 @@ public sealed record WebViewOptions
     /// <summary>Permits developer tools for this view without opening them automatically.
     /// When false, explicit host and guest requests to open developer tools are rejected.</summary>
     public bool DevTools { get; init; }
+    /// <summary>Windows browser zoom-key and Ctrl+wheel policy. Null preserves the engine default.
+    /// Programmatic zoom remains available. Explicit requests reject on unsupported backends.</summary>
+    public bool? ZoomHotkeysEnabled { get; init; }
     public string? ProfileDirectory { get; init; }
     public BrowserContextOptions? Context { get; init; }
     public string? UserAgent { get; init; }

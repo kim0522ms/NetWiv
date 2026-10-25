@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+    <DefineConstants>$(DefineConstants);NETWIV_JSON10</DefineConstants>
+    <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+    <CompilerGeneratedFilesOutputPath>$(MSBuildProjectDirectory)/obj/netwiv-generated/$(Configuration)/$(TargetFramework)</CompilerGeneratedFilesOutputPath>
+    <CompilerGeneratedFilesOutputPath Condition="'$(RuntimeIdentifier)' != ''">$(CompilerGeneratedFilesOutputPath)/$(RuntimeIdentifier)</CompilerGeneratedFilesOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Modern ignore directions are tested explicitly; generated runtime code remains net8-compatible. -->
+    <PackageReference Include="System.Text.Json" Version="10.0.12" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseDesktopPackages)' != 'true'">
+    <ProjectReference Include="../../src/NetWiv.Desktop/NetWiv.Desktop.csproj" />
+    <ProjectReference Include="../../src/NetWiv.Desktop.Extensions/NetWiv.Desktop.Extensions.csproj" />
+    <ProjectReference Include="../../src/NetWiv.Desktop.Generators/NetWiv.Desktop.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseDesktopPackages)' == 'true'">
+    <PackageReference Include="NetWiv.Desktop" Version="$(DesktopPackageVersion)" />
+    <PackageReference Include="NetWiv.Desktop.Extensions" Version="$(DesktopPackageVersion)" />
+    <PackageReference Include="NetWiv.Desktop.Generators" Version="$(DesktopPackageVersion)" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../NetWiv.Desktop.Generators.Numeric.Consumer/ReadOnlyWireCases.cs" Link="ReadOnlyWireCases.cs" />
+    <Compile Include="../NetWiv.Desktop.Generators.Numeric.Consumer/PresetWireCases.cs" Link="PresetWireCases.cs" />
+    <Compile Include="../NetWiv.Desktop.Generators.Numeric.Consumer/TaggedNumberWireCases.cs" Link="TaggedNumberWireCases.cs" />
+    <Compile Include="../NetWiv.Desktop.Generators.Numeric.Consumer/InheritedGenericInitWireCases.cs" Link="InheritedGenericInitWireCases.cs" />
+    <Compile Include="../NetWiv.Desktop.Generators.Numeric.Consumer/ConstructorPropertyWireCases.cs" Link="ConstructorPropertyWireCases.cs" />
+  </ItemGroup>
+  <Target Name="NetWivExcludeGeneratedConsumerSources" BeforeTargets="CoreCompile">
+    <!-- Persisted generator output is inspection/build-task input, never a second C# input. -->
+    <PropertyGroup>
+      <_NetWivGeneratedConsumerRelativePath>$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)', '$(CompilerGeneratedFilesOutputPath)'))</_NetWivGeneratedConsumerRelativePath>
+    </PropertyGroup>
+    <ItemGroup>
+      <Compile Remove="$(CompilerGeneratedFilesOutputPath)/**/*.cs;$(_NetWivGeneratedConsumerRelativePath)/**/*.cs;obj/**/netwiv-generated/**/*.cs" />
+    </ItemGroup>
+  </Target>
+</Project>

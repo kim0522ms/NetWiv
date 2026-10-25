@@ -1,0 +1,431 @@
+# NetWiv Desktop generation
+
+Reference `NetWiv.Desktop.Generators` as an analyzer alongside `NetWiv.Desktop`.
+The independent generator has no legacy framework, Rust or upstream frontend
+dependency. It emits static dispatch, explicit JSON codecs and one matching
+TypeScript/schema contract. It never writes files, loads application assemblies
+or accesses the network.
+
+```csharp
+using NetWiv.Desktop;
+
+internal sealed record GreetingRequest(string Name, long Revision);
+internal sealed record Greeting(string Message, long Revision);
+
+internal static class Commands
+{
+    [DesktopEndpoint("greet")]
+    internal static ValueTask<Greeting> Greet(GreetingRequest request,
+        EndpointContext context, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(new Greeting($"Hello {request.Name}", request.Revision));
+    }
+}
+
+// After creating a DesktopApplicationBuilder:
+// NetWiv.Desktop.Generated.DesktopEndpoints.Register(builder.Endpoints);
+// builder.Permissions.AllowLocal("greet");
+```
+
+Methods must be public/internal, static, non-generic, in accessible non-generic
+types, with exactly one JSON request parameter. `EndpointContext` and
+`CancellationToken` are optional injected parameters. The supported return forms
+are a JSON value, `Task<T>`, `ValueTask<T>`, `IAsyncEnumerable<T>`, `Stream`,
+`Task<Stream>` and `ValueTask<Stream>`. Stream ownership transfers to the runtime.
+Endpoint registration does not grant permission.
+
+An additional `Stream` parameter makes a method an upload endpoint. It receives
+a framework-owned, nonseekable read-only body plus its typed JSON request, and
+returns a JSON value, `Task<T>` or `ValueTask<T>`. Read it asynchronously with the
+injected cancellation token; do not retain or dispose it. Generated frontend code
+uses `defineUploadEndpoint<TArgs, TResult>`, and the schema describes the binary
+request body separately. Upload plus outbound streaming is not supported.
+
+DTOs may use accessible concrete classes/records or structs, closed generic DTOs,
+inherited public properties, and an accessible constructor matching members.
+An accessible `[JsonConstructor]` takes precedence over inferred constructors.
+Remaining public setters/init accessors accept only present input members, so
+absent optional input preserves initializer and constructor state. Constructor
+parameters use their declared optional defaults; otherwise a nonnullable
+constructor-bound member is required. C# `required` and `[JsonRequired]` also
+require input presence. Nullable means an explicit JSON null is accepted.
+Output-only getters and input-only setters have separate directional contracts.
+Public fields opt in through `[JsonInclude]` or the selected context's
+`IncludeFields`; readonly fields can be output-only or constructor-bound input.
+Overrides select the most derived declaration; ambiguous hidden members are diagnosed.
+
+Optional init accessors use statically emitted .NET 8 `UnsafeAccessor` calls.
+.NET 8 cannot target generic init setters this way. A closed generic DTO with
+non-constructor-bound optional init members, or a non-generic DTO inheriting such
+members from a generic base, must therefore be a **source, top-level partial
+class**. The base itself need not be partial. The generator adds an internal tagged constructor
+that calls the selected original constructor exactly once, then assigns only
+present init members. It preserves the implicit default constructor's original
+accessibility and the declared generic constraints. It does not modify external
+DTOs or expand public constructor accessibility. Nonpartial, nested, external and
+struct cases requiring generic init assignment require constructor binding or manually registered static
+metadata; unsupported cases produce a diagnostic. Constructor-bound generic
+records/classes do not require `partial`.
+
+This construction path also supports non-generic record classes and explicit or
+implicit default constructors. The selected original constructor and its base
+constructor run exactly once for each accepted request. Malformed values are
+rejected before construction. Absent init members retain the original constructor
+and initializer values; explicitly present nulls still follow the declared nullable
+contract. Actual framework JSON 8 source metadata can overwrite absent init members
+with default values. The independent codec intentionally preserves its documented
+defaults instead; tests compare fully present reads to actual metadata, serialize
+the explicitly constructed expected values through that metadata, and verify the
+separate absent-value behavior. Named preset metadata retains its own STJ semantics.
+
+Without a selected context, member names lowercase their first character.
+`[JsonPropertyName]` overrides naming. An endpoint may explicitly select static
+options with `[DesktopEndpoint("id", JsonContext = typeof(MyJsonContext))]`.
+The accessible nongeneric `JsonSerializerContext` must declare
+`[JsonSourceGenerationOptions(...)]`. Supported options are `IncludeFields`,
+`DefaultIgnoreCondition = Never/WhenWritingNull/WhenWritingDefault`, and built-in
+None/CamelCase/SnakeCaseLower/SnakeCaseUpper/KebabCaseLower/KebabCaseUpper naming.
+Explicit `NumberHandling` flags 0 through 7 and `UseStringEnumConverter`
+also select the numeric/enum rules below.
+For ordinary contexts the generator reads these declared options and emits its
+independent codecs. It does not infer an arbitrary context from the assembly.
+The same DTO under different selected contexts gets separate codecs,
+TypeScript declarations and schema definitions. `WriteIndented` and
+`GenerationMode` ordinarily do not change the independent codec shape; readonly
+policies below explicitly restrict serializer generation modes. Explicitly
+case-insensitive input outside a named preset remains diagnosed. Independent
+exact member matching, duplicate rejection and requiredness rules above apply.
+
+Named `JsonSerializerDefaults.General` and `Web` presets, and `Strict` when
+declared by the referenced JSON version, select the **actual source-generated
+context metadata** instead. Require explicit `GenerationMode = Metadata` and a
+`[JsonSerializable(typeof(ExactRoot))]` declaration for each endpoint request,
+JSON result and stream item. Per-type generation-mode overrides may be absent
+or Metadata; Default, Serialization and combined overrides are diagnosed. The
+generated registration caches each root's typed metadata directly through the
+selected context's generated `IJsonTypeInfoResolver`. There is no reflection
+resolver, runtime serializer discovery or fallback to an inferred context.
+The context must be generated by System.Text.Json; runtime context/options
+mutation and custom converters remain outside the automatically inferred contract.
+
+General uses CLR member spelling, native JSON numbers and numeric enums. Web
+adds camelCase, ordinal case-insensitive member reads and numeric strings on
+input. Both permit missing non-required constructor arguments, explicit null
+reference values, unknown input members and repeated members (last value wins).
+Their reference declarations therefore include null and non-required constructor
+inputs are optional. Explicit C# required / JsonRequired presence still applies;
+a constructor marked SetsRequiredMembers disables the C# required-member check.
+Strict additionally rejects unknown/repeated input members, respects annotated
+member nullability, and requires every non-optional constructor argument,
+including nullable parameters. Root and collection-element reference nulls are
+still permitted by STJ; oblivious member annotations and unconstrained generic
+members also permit null. Generic non-null constraints retain their metadata
+null checks. Named
+presets do not select the independent decimal-string or exact named-enum defaults:
+native `long` / `ulong` / `decimal` JSON numbers are TypeScript `number`, exposing
+JavaScript precision limits. Byte arrays use base64 strings in this mode.
+
+Explicit preset options override the corresponding defaults: naming, number
+handling, string enums, PropertyNameCaseInsensitive, UnmappedMemberHandling,
+and (when provided by the target version) RespectNullableAnnotations,
+RespectRequiredConstructorParameters and AllowDuplicateProperties. Other
+unsupported options still produce a diagnostic. Preset extension-data members
+are diagnosed because the serializer can write duplicate declared names from a
+bag, making typed properties unsound after JavaScript collapses duplicate keys.
+Use independent codecs for their collision checks, or manually register static
+metadata with an explicit frontend descriptor. Member nullability override
+attributes (AllowNull/DisallowNull/MaybeNull/NotNull), including getter returns,
+setter value parameters and constructor parameters, also require that manual path.
+
+Preset schemas annotate serializer selection, duplicate handling and unknown
+member handling using `x-netwiv-serializerPreset`,
+`x-netwiv-duplicateProperties` and `x-netwiv-unmappedMembers`. Case-insensitive
+input has an open index signature, optional canonical properties and the schema
+annotations `x-netwiv-propertyNameComparison: "ordinal-ignore-case"` and
+`x-netwiv-requiredCanonicalNames`. A supplied case variation can satisfy a
+required canonical name. Ordinary JSON Schema/TypeScript cannot fully validate
+that comparison, duplicate-key behavior or numeric lexical/range constraints;
+these declarations are not a validation-equivalence claim. Output retains the
+canonical property spelling and its typed shape.
+
+Context `DefaultIgnoreCondition = WhenWriting/WhenReading` is supported only
+when the referenced framework declares the enum member, with the same explicit
+Metadata/per-type mode restriction. Actual JSON 10 metadata treats these global
+defaults as **inert**, preserving both directions and writing null/default
+values. The generator follows that behavior; it does not silently apply the
+different semantics of a member JsonIgnore attribute. Member conditions continue
+to override the default. Use member attributes for directional omission. Numeric
+casts do not enable unavailable conditions on .NET 8.
+
+Contexts may explicitly set `IgnoreReadOnlyProperties` and `IgnoreReadOnlyFields`
+with **`GenerationMode = JsonSourceGenerationMode.Metadata`**. Enabled flags
+without this exact metadata-only mode produce an actionable diagnostic; generated
+STJ serialization fast paths can select different members. Per-type
+`[JsonSerializable]` may omit a generation-mode override or explicitly use
+Metadata. Explicit Default, Serialization or combined modes are diagnosed at the
+context: current .NET 8/10 source generators can emit a divergent fast path even
+for an explicit per-type Default under a Metadata context.
+Explicit `false` flags
+do not impose the metadata-only restriction. These options affect output, not
+constructor-bound input. A public getter without a public setter is read-only;
+public init accessors remain writable. Scalar read-only properties/fields are
+excluded according to their respective flag. Collection/dictionary members stay
+serializable, including included read-only collection fields. Strings and byte
+arrays count as scalar converters for this policy. An explicit member
+`[JsonIgnore(Condition=...)]` overrides the read-only flag, then its own condition
+applies. Suppressed getters are not evaluated. Output TypeScript/schema omit the
+same members while input contracts retain constructor binding and ignored slots.
+
+Use public fields with `IncludeFields = true` for this policy. A readonly scalar
+`[JsonInclude]` field under `IgnoreReadOnlyFields` without an explicit member
+ignore condition is diagnosed: STJ source-generated metadata installs a throwing
+setter for that shape and does not apply the field policy normally. The diagnostic
+suggests `IncludeFields = true` without `JsonInclude`, or an explicit member
+condition. This narrow metadata-mode contract follows verified .NET 8/10 behavior;
+it does not reproduce inconsistent fast-path results or claim general serializer
+parity.
+
+Member `[JsonIgnore]` supports Always/Never, conditional writing null/default,
+and WhenWriting/WhenReading **when the consumer's referenced framework declares
+those enum members**. A numeric cast cannot enable unavailable conditions on
+.NET 8. Explicit `WhenWritingNull` on a nonnullable value member is diagnosed.
+Conditional output properties are optional in TypeScript/schema. Input and
+output have separate `Dto...Input` / `Dto...Output` declarations. A known
+ignored-read/getter-only input slot accepts an arbitrary JSON value and is
+represented as optional `unknown`; its unused CLR type needs no fabricated
+codec. Unknown and duplicate properties are rejected unless extension data is
+enabled. These are explicit independent codec rules, including preservation of
+absent init defaults; they do not reproduce version-specific serializer bugs.
+
+`[JsonExtensionData]` supports one non-required, non-constructor-bound
+`Dictionary<string, JsonElement>` or `IDictionary<string, JsonElement>` member.
+Its entries flatten into the object, represented by an `unknown` index signature
+and `additionalProperties: {}`. Input clones JSON subtrees before the input
+document is disposed, and populates an initialized bag (including an included
+readonly field), or initializes a writable null bag. Getter-only properties
+are output-only. Existing-key, known-member and tagged-discriminator collisions,
+duplicate input keys and undefined `JsonElement` output fail. The enclosing
+transport's byte/depth bounds still apply to arbitrary JSON subtrees. This does
+not map arbitrary CLR `object` or converters to `any`.
+
+Unmapped polymorphic/custom serialization, arbitrary `object`, non-string
+dictionary keys, runtime service injection and instance handlers are diagnosed
+rather than inferred. Static plugin hooks can construct scoped service owners
+explicitly.
+
+Supported values are strings, booleans, finite numeric primitives, nullable
+values, named enums, one-dimensional arrays, `List<T>`, `IList<T>`,
+`IReadOnlyList<T>`, `IEnumerable<T>`, `ICollection<T>`, `IReadOnlyCollection<T>`,
+`HashSet<T>`, and `Dictionary<string,T>`/`IDictionary<string,T>`/
+`IReadOnlyDictionary<string,T>`. Standard scalar mappings also include `char`,
+`Guid`, `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan` and `Uri`. `long`, `ulong` and `decimal` use invariant decimal **strings**
+in JSON and the generated TypeScript `DecimalString` alias. Integer JSON numbers
+are rejected for 64-bit types. Enums use exact declared names, including aliases
+on input; output uses the first name for an aliased value. Unknown enum values
+are rejected. Dates/UUIDs use JSON strings and are represented as TypeScript
+strings. `DateOnly` uses invariant `yyyy-MM-dd`; `TimeOnly` uses
+`HH:mm:ss` with up to seven fractional digits, writing only significant fraction
+digits. `TimeSpan` uses the invariant constant (`c`) form, including signed day
+and tick ranges. Readers use the corresponding `TryParseExact` APIs and reject
+wrong JSON kinds or invalid/out-of-range strings. `Uri` accepts relative or
+absolute strings and writes `OriginalString`, preserving source spelling and
+escaping. `char` accepts exactly one non-surrogate UTF-16 code unit, including
+NUL; astral pairs, standalone surrogates and empty/multiple characters fail.
+The schema records the character length/range and uses `date` for `DateOnly`;
+`dotnet-timeonly`, `dotnet-timespan` and `dotnet-uri` are format annotations for
+these .NET formats, not claims of RFC time/ISO duration validation.
+Binary transfer uses a binary endpoint rather than an implicit DTO codec.
+
+Standard sequence interfaces deserialize to a `List<T>`; `HashSet<T>` uses its
+CLR default equality and accepts duplicate JSON input values, collapsing values
+that compare equal. Output enumerates the declared sequence and disposes its
+enumerator. Sequence types use `ReadonlyArray<T>` and an array schema in both
+directions; output order follows the collection's enumeration. The schema does
+not claim `uniqueItems`: distinct CLR objects can serialize to equal JSON even
+inside a set. Arbitrary collection subclasses, other collection families and
+nongeneric interfaces are not inferred.
+
+Unconfigured endpoints retain the independent exact named-enum and decimal-string
+rules above. A **declared** context `NumberHandling` (including explicit Strict
+zero), or a numeric member/type `[JsonNumberHandling]`, opts into the corresponding
+STJ numeric wire behavior. Member attributes override the owning DTO's attribute,
+then the selected context. A nested DTO starts its own type/context policy;
+a base DTO's attribute does not implicitly become a derived DTO's policy. Numeric
+member overrides apply to a numeric scalar/nullable or an adopted collection of
+numeric elements/string-key numeric dictionary values. Other member types and
+nested collection overrides and byte-array member number overrides are diagnosed. Policies qualify the generated wire
+nodes, including collection elements, and count toward the 128-node bound.
+
+Configured numbers use cached, statically closed built-in converter metadata,
+not runtime serializer discovery or a second generator pass. `AllowReadingFromString`
+adds string input; `WriteAsString` produces string output; named floating-point
+literal handling describes `NaN`, `Infinity` and `-Infinity` strings where
+applicable. The actual built-in converter enforces lexical rules, ranges and
+flag interactions. TypeScript/schema describe input and output separately.
+Configured `long`, `ulong` and `decimal` can use JSON numbers: this explicitly
+trades away the default JS precision protection, and their TypeScript type is
+`number` in numeric mode. The schema's `integer64: "per-node"` and
+`defaultInteger64: "decimal-string"` distinguish configured and default encodings.
+
+Explicit `UseStringEnumConverter=false` selects numeric enum input/output;
+`true` or a type/member `[JsonConverter(typeof(JsonStringEnumConverter<MyEnum>))]`
+uses that statically closed built-in converter. Context enum choices remain a
+fallback at each enum leaf: an enum type converter takes precedence inside arrays,
+lists, sets, dictionaries and nullable elements just as it does directly.
+Integer fallback, aliases,
+case-insensitive ordinary names, composed flags and unknown numeric values follow
+the referenced STJ version. A target-provided `[JsonStringEnumMemberName]` is
+supported; in the absence of an explicit context enum choice, that attribute
+opts the enum into the built-in string mode. Configured string-enum input is
+`string | number`, because its accepted spelling is wider than literal names.
+Non-flags output lists declared wire names plus `number`; flags output is
+`string | number`. Validation still occurs in the converter. Other converters,
+runtime option mutations and non-generic enum factories are diagnosed or require
+manual static metadata plus a frontend descriptor. This is not general serializer
+or retired-emitter parity.
+
+Dictionary keys use ordinal identity, remain unchanged on the wire and may include
+names such as `__proto__`. Duplicate JSON keys are rejected. Their TypeScript
+contract is `Readonly<Record<string,T>>`, and the schema describes the value under
+`additionalProperties`. These contracts describe the statically declared DTO
+shape: runtime-derived properties are not discovered. For a custom converter or
+a polymorphic hierarchy outside the strict tagged mapping below, register the endpoint manually
+with its source-generated `JsonTypeInfo<T>` and maintain an explicit frontend
+descriptor/schema. This alternative is static/AOT-safe but is not an automatic
+frontend-generation or legacy-compatibility pass. Input/output contracts remain directional even when an endpoint uses the same
+CLR DTO for both.
+
+An abstract class or interface with `[JsonPolymorphic]` and explicit
+`[JsonDerivedType(typeof(Variant), tag)]` mappings generates a tagged TypeScript
+union and matching closed `oneOf` schema. Tags are exact strings or signed
+32-bit integers; `"1"` and `1` select distinct variants. The discriminator is
+`$type` unless `TypeDiscriminatorPropertyName` names it. Each variant must be
+an accessible sealed concrete object class assignable to the root. Its members
+use the same directional requiredness, constructor, omission and naming rules
+as ordinary DTOs.
+Closed generic variants, inherited members, nullable roots, collection elements
+and recursive root references are supported. Input may place the discriminator
+anywhere; output writes it first. Missing, repeated or unknown tags, extra members
+and unregistered runtime subtypes fail rather than selecting a fallback.
+
+Tagged roots may declare valid `JsonNumberHandling` flags 0–7. As in verified
+framework JSON 8 / JSON 10 metadata, a polymorphic root's numeric policy does not
+become the concrete variant's policy. The variant's own type attribute controls
+its numeric members, including inherited members; an explicit member attribute
+takes precedence, followed by the selected context. Nested DTOs start their own
+type/context scope, while numeric collection members use their owning variant's
+policy. Root annotations alone do not replace independent unset decimal-string
+encoding. Select an explicit numeric context/type/member policy for native STJ
+numbers or string-number flags. Direct variant endpoints have the same effective
+member policies and do not acquire the union discriminator. Invalid root flags
+remain diagnosed.
+
+Concrete roots, untagged/duplicate mappings, fallback modes, nested polymorphic
+variants, collection roots/variants, reserved `$id`/`$ref`/`$values` discriminator
+names and discriminator/member collisions are diagnosed. Arbitrary converters and runtime context modifications are not inferred. The
+generator's codecs define this wire contract; this is not general System.Text.Json
+serializer parity. A contract is limited to 128 distinct wire types, and each
+constructed type to 128 type-argument nodes, so expanding generic recursion fails
+with a diagnostic instead of unbounded generation.
+Custom collection classes implementing `IEnumerable` or `IAsyncEnumerable<T>`
+also require an explicit object wire DTO; their CLR properties are not inferred
+as a replacement for a serializer's collection contract.
+
+For static plugin registration, reference `NetWiv.Desktop.Extensions`:
+
+```csharp
+internal static class Plugins
+{
+    [DesktopPlugin]
+    internal static void Register(NetWiv.Desktop.Extensions.DesktopPluginRegistry registry)
+        => registry.Add(new MyPlugin(/* explicit trusted configuration */));
+}
+
+// NetWiv.Desktop.Generated.DesktopPlugins.Register(plugins);
+// plugins.Install(builder);
+```
+
+Generated JSON metadata uses `JsonMetadataServices.CreateValueInfo<T>` and
+generated `JsonConverter<T>` implementations, with an empty resolver. No runtime
+serializer discovery or second source-generator pass is required. The compiler
+output `NetWivDesktopFrontendContract.g.cs` includes a versioned base64 JSON
+payload containing `typescript` and `schema` strings. The Desktop build task
+extracts these compiler outputs into `endpoints.ts` and `endpoints.schema.json`;
+it does not inspect a NativeAOT binary. Removing every endpoint emits a fresh
+empty contract so previous declarations are overwritten.
+
+Diagnostics are `NWD001` (signature), `NWD002` (duplicate ID), `NWD003`
+(unsupported DTO) and `NWD004` (static plugin hook). Diagnostic tests run with
+`dotnet test tests/NetWiv.Desktop.Generators.Tests -c Release`. The generated
+consumer runs with reflection serialization disabled:
+
+```sh
+dotnet run --project tests/NetWiv.Desktop.Generators.Consumer -c Release
+node tests/NetWiv.Desktop.Generators.Consumer/verify-typescript.mjs
+dotnet publish tests/NetWiv.Desktop.Generators.Consumer -c Release -r win-x64 -p:PublishAot=true
+```
+
+An exact JSON property named `constructor` has a TypeScript structural typing
+limit: an ordinary object without that own property still inherits a
+Function-valued `constructor`. Thus `{}` cannot satisfy `{ constructor?: number }`.
+Automatic contracts diagnose optional typed `constructor` members with `NWD003`
+in the affected input/output direction rather than widening the wire type or
+renaming the key. Required members, `JsonElement` (`unknown`) members, ignored
+input slots and unaffected directions remain supported. The spelling is exact;
+endpoint IDs and dictionary keys named `constructor` are unaffected. With
+case-insensitive input, canonical keys are optional in the declaration, so even
+a required typed member with that canonical spelling needs an explicit contract.
+
+For an existing wire format, register the endpoint with explicit static
+source-generated `JsonTypeInfo` metadata and provide a manual frontend descriptor.
+The maintained `ManualConstructorProperty`/`manualConstructor` consumer uses
+`Readonly<Record<string, unknown>>` input plus `manualConstructorArguments`, which
+validates own keys and the int32 value before invocation; its output has a
+required numeric `constructor`. This broad input type alone does not validate
+the DTO: the helper rejects wrong explicit values and the native metadata also
+checks them. Alternatively use an explicit different `JsonPropertyName` or make
+the property required when that is the intended wire contract. No exact optional
+numeric structural DTO type is claimed for the manual path.
+
+Execute the published consumer on the target OS as well. Its headless backend
+exercises guest dispatch, cancellation, static plugin construction, typed stream
+serialization, binary stream disposal, inherited/included-field DTOs, closed generic
+and recursive tagged unions, strict tag rejection, explicit context naming/field
+policies, modern member ignore directions, conditional output omission, init and
+constructor defaults, extension-data collisions/depth/lifetime, standard date/time/URI/character boundaries, standard collection interfaces, set
+equality, output enumerator disposal and string dictionary key semantics. The main policy consumer explicitly references a modern
+System.Text.Json package to exercise its directional enum; production generator
+and runtime packages retain the .NET 8 baseline without adding that dependency. Separate manually registered custom-converter and
+polymorphic fixtures prove the explicit metadata alternative, and are absent
+from the automatic schema. The Node check consumes the actual synthetic runtime
+JSON and checks it against the generated/explicit TypeScript declarations and
+the desktop SDK. It needs the desktop API's local TypeScript dependency and built
+declarations. When building with `dotnet --artifacts-path`, pass the same output
+directory as the Node check's optional argument so it runs that consumer binary.
+These tests do not establish native WebView
+or interactive desktop acceptance. The same consumer supports package-only
+references with `UseDesktopPackages=true` and `DesktopPackageVersion=<version>`
+after restoring from a feed containing Desktop, Extensions and Generators.
+
+A separate numeric/enum oracle consumer uses the framework .NET 8 JSON assembly
+without a JSON package dependency. It checks flags 0–7, all numeric widths,
+member/type/context precedence, nested and inherited DTO scope, standard numeric
+collections, enum aliases/flags/integer fallback, and actual runtime JSON against
+its directional TypeScript/schema. Shared readonly-policy cases also run against
+framework JSON 8 and the main consumer's JSON 10 source-generated metadata,
+including independent property/field flags, constructor-bound input, collection
+exceptions, member overrides, init accessors, byte arrays and skipped getters.
+Named General/Web presets and explicit overrides run against both JSON versions;
+Strict, its overrides, generic/oblivious member nullability, required nullable
+constructor arguments and context directional defaults run against JSON 10.
+Preset fixtures compare actual metadata, dispatch, TypeScript and schema,
+including intentional JavaScript numeric precision exposure and the static
+extension-collision diagnostic. Both consumer projects disable reflection
+serialization. Run and publish it independently:
+
+```sh
+dotnet run --project tests/NetWiv.Desktop.Generators.Numeric.Consumer -c Release
+node tests/NetWiv.Desktop.Generators.Numeric.Consumer/verify-typescript.mjs
+dotnet publish tests/NetWiv.Desktop.Generators.Numeric.Consumer -c Release -r win-x64 -p:PublishAot=true
+```

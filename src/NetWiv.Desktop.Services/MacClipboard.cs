@@ -68,10 +68,30 @@ public sealed partial class MacDesktopServices
         }, beforeAdmission).AsTask());
     }
 
-    public unsafe PixelBuffer DecodeImage(ReadOnlySpan<byte> encoded)
+    public PixelBuffer DecodeImage(ReadOnlySpan<byte> encoded)
     {
         VerifyAccess();
         if (encoded.IsEmpty) throw new ArgumentException("Encoded image data is required.", nameof(encoded));
+        if (encoded.Length >= 4 && encoded[..4].SequenceEqual(new byte[] { 0, 0, 1, 0 }))
+        {
+            var frame = IconImageDecoder.Select(encoded);
+            var payload = encoded.Slice(frame.Offset, frame.Length);
+            if (!IsPng(payload)) return IconImageDecoder.DecodeDib(payload, frame.Width, frame.Height);
+            var image = DecodePng(payload);
+            if (image.Width != frame.Width || image.Height != frame.Height)
+                throw new InvalidDataException("The ICO frame dimensions do not match its directory.");
+            return image;
+        }
+        if (!IsPng(encoded)) throw new NotSupportedException("Image decoding supports PNG and ICO input.");
+        return DecodePng(encoded);
+    }
+
+    private static bool IsPng(ReadOnlySpan<byte> encoded) => encoded.Length >= 8 &&
+        encoded[..8].SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
+
+    private static unsafe PixelBuffer DecodePng(ReadOnlySpan<byte> encoded)
+    {
+        PngImageValidator.Validate(encoded);
         fixed (byte* bytes = encoded)
         {
             var pixels = MacServiceNative.ImageDecode(bytes, (nuint)encoded.Length, out var width, out var height, out var length);

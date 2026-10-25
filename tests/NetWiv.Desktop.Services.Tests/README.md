@@ -7,6 +7,13 @@ dotnet publish tests/NetWiv.Desktop.Services.Tests -c Release -r win-x64 -p:Publ
 & tests/NetWiv.Desktop.Services.Tests/bin/Release/net8.0/win-x64/publish/NetWiv.Desktop.Services.Tests.exe --native --shell --dialogs
 ```
 
+`--images` runs the shared synthetic PNG/ICO decoding checks through the actual
+Windows services. Run it on both managed and freshly published NativeAOT
+executables. It checks exact RGBA pixels, frame selection, DIB formats and
+malformed input without opening dialogs or changing the clipboard. PNG tests
+cover the declared sample formats and scanline validation, not complete PNG
+conformance or every embedded color profile.
+
 `--about` adds actual owned Windows About TaskDialog checks. Run the managed
 apphost executable (with its Common Controls v6 manifest) and the freshly
 published NativeAOT executable. The checks accept native OK with typed metadata

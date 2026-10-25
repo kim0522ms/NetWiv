@@ -5,6 +5,14 @@ using NetWiv.Desktop;
 using NetWiv.Desktop.Services;
 
 var dispatcher = new TestDispatcher();
+if (args.Contains("--images"))
+{
+    using var services = new WindowsDesktopServices(dispatcher);
+    var count = 0;
+    ImageDecodeChecks.Run(services, (condition, message) => { Check.That(condition, message); count++; });
+    Console.WriteLine($"PASS: {count} Windows image decoding checks");
+    return;
+}
 GraphTests.Run(dispatcher);
 MenuOccurrenceTests.Run(dispatcher);
 MenuReclamationTests.Run(dispatcher);

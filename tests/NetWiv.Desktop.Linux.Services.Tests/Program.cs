@@ -1,6 +1,4 @@
 using System.Runtime.InteropServices;
-using System.IO.Compression;
-using System.Buffers.Binary;
 using System.Text;
 using System.Collections.Concurrent;
 using System.Runtime.ExceptionServices;
@@ -9,6 +7,7 @@ using NetWiv.Desktop.Linux;
 using NetWiv.Desktop.Services;
 
 if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Run these native service checks on Linux.");
+if (args.Contains("--images")) { LinuxImageChecks.Run(); return; }
 if (args.Contains("--exclude-clipboard") && args.Contains("--synthetic-guest-clipboard"))
     throw new ArgumentException("Clipboard exclusion cannot be combined with the synthetic clipboard writer.");
 if (args.Contains("--ayatana-baseline")) { AyatanaRecoveryBaseline.Run(args.Contains("--status-notifier-only")); return; }
@@ -59,9 +58,7 @@ app.Run(async session =>
             await GuestClipboardChecks.VerifyAsync();
             Check(true, "actual guest HTML writer survives navigation, replaces/clears owned content and releases selection on stop");
         }
-        var encoded = CreatePng();
-        var decoded = await session.Dispatcher.InvokeAsync(() => services.DecodeImage(encoded));
-        Check(decoded.Width == 1 && decoded.Height == 1, "GdkPixbuf PNG decoding");
+        await session.Dispatcher.InvokeAsync(() => { ImageDecodeChecks.Run(services, Check); return true; });
         var activated = NewSignal();
         MenuAttachment? a = null, b = null;
         MenuNode? leaf = null;
@@ -258,30 +255,6 @@ void Check(bool condition, string description)
     Interlocked.Increment(ref passed); Console.WriteLine("PASS: " + description);
 }
 static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
-static byte[] CreatePng()
-{
-    using var output = new MemoryStream();
-    output.Write(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
-    var header = new byte[13]; BinaryPrimitives.WriteUInt32BigEndian(header, 1); BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(4), 1);
-    header[8] = 8; header[9] = 6;
-    WriteChunk("IHDR", header);
-    using var compressed = new MemoryStream();
-    using (var zlib = new ZLibStream(compressed, CompressionLevel.Fastest, true)) zlib.Write(new byte[] { 0, 42, 84, 126, 255 });
-    WriteChunk("IDAT", compressed.ToArray()); WriteChunk("IEND", []);
-    return output.ToArray();
-    void WriteChunk(string type, byte[] bytes)
-    {
-        var length = new byte[4]; BinaryPrimitives.WriteInt32BigEndian(length, bytes.Length); output.Write(length);
-        var name = Encoding.ASCII.GetBytes(type); output.Write(name); output.Write(bytes);
-        uint crc = uint.MaxValue;
-        foreach (var value in name.Concat(bytes))
-        {
-            crc ^= value;
-            for (var bit = 0; bit < 8; bit++) crc = (crc >> 1) ^ ((crc & 1) != 0 ? 0xedb88320u : 0u);
-        }
-        BinaryPrimitives.WriteUInt32BigEndian(length, ~crc); output.Write(length);
-    }
-}
 static nint NativeLeaf(nint window)
 {
     var box = TestNative.gtk_bin_get_child(window);

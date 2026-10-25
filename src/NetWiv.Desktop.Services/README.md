@@ -103,8 +103,42 @@ Clipboard supports text, UTF-8 HTML, images and explicit clear. Windows uses
 Unicode, CF_HTML and DIBV5 with bounded asynchronous open retries. Native
 clipboard writes replace existing formats; failure after `EmptyClipboard`
 cannot restore old contents. Image buffers own tightly packed straight RGBA8
-pixels. Windows WIC decodes supported native formats with bounded dimensions;
-known-folder queries do not create directories.
+pixels. Windows WIC decodes PNG with a 64 MP limit; ICO frame selection and DIB
+pixels use the shared managed decoder. Known-folder queries do not create directories.
+
+Image decoding accepts PNG and ICO. The shared ICO selector chooses the largest
+directory frame, breaking equal-area ties by bit depth, and validates input bounds.
+Decoded dimensions must match its directory. Managed DIB decoding accepts
+40/52/56/108/124-byte headers, 1/4/8-bit palettes, BGR555, BGR24, BGRA32,
+16/32-bit contiguous nonoverlapping bitfields and RLE4/8. Unknown headers or
+compression fail explicitly. DIB rows, palette and any present AND mask must
+fit the payload; an absent AND mask is accepted. Channel scaling rounds to the
+nearest RGBA8 value. A present AND mask overrides alpha even for BGRA32 pixels.
+Uncompressed negative-height rows and masks share the same orientation;
+compressed rows must be bottom-up. RLE pixels start with opaque palette entry
+zero, and the AND mask supplies transparency. These policies deliberately
+correct the pinned decoder's RLE alpha and negative-height mask quirks.
+An RLE `sizeImage` of zero uses the consumed end-of-bitmap marker to locate
+the AND mask; a nonzero value bounds the compressed extent explicitly.
+The header and RLE layouts follow Microsoft's [DIB documentation](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapv5header)
+and [bitmap compression specification](https://learn.microsoft.com/en-us/windows/win32/gdi/bitmap-compression).
+
+Linux PNG frames use the public libpng 1.6 simplified API. This requires
+`libpng16.so.16` directly (also a GdkPixbuf dependency on the supported Linux
+baseline). The complete-image read rejects incomplete PNG scanlines that
+GdkPixbuf's progressive loader can accept. Returned RGBA storage is bounded to
+256 MiB. Untagged 16-bit PNG samples are interpreted as sRGB; tests cover exact
+RGBA, palette transparency, Adam7, 16-bit samples and BMP/PNG ICO frames, not
+every color-profile variant. ABI declarations follow the public `png_image`
+version 1 layout in the [libpng documentation](https://www.libpng.org/pub/png/libpng-manual.txt).
+
+macOS PNG decoding reads numeric straight-alpha samples through
+`NSBitmapImageRep.getPixel`, preserving low alpha and transparent RGB rather
+than drawing into a premultiplied bitmap. Its retained native bound is 16 MP
+and 32768 pixels per dimension. Windows and macOS also validate decompressed
+PNG row lengths, filter values and Adam7 pass extents before OS decoding;
+this is not a CRC/chunk-order validator or full PNG conformance check. Exact
+synthetic tests cover untagged samples, not every embedded color profile.
 
 Windows file dialogs support single/multiple files and folders, and save paths;
 message dialogs return typed button roles and accept optional role-specific
@@ -145,7 +179,7 @@ the prior delegate only while it still owns the slot. Per-request foreground
 policy survives the submitting service's disposal while that broker remains
 installed. After the last service releases it, the host's restored delegate
 controls any requests still queued in the OS. Notification activation is
-not provided by these options. All macOS consumers need the matching Apple ABI 7.
+not provided by these options. All macOS consumers need the matching Apple ABI 8.
 Linux tray, notifications and Wayland global shortcuts depend on the relevant
 session services; Wayland shortcut registration is asynchronous and may require
 user consent. macOS services require the main thread and matching Apple shim.

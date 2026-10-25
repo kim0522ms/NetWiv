@@ -5,6 +5,7 @@ using NetWiv.Desktop.Services;
 // Enter AppKit before any asynchronous managed helper can leave the process
 // main thread. The default path exercises those helpers separately.
 if (args.Contains("--native", StringComparer.Ordinal)) return RunNative(args);
+if (args.Contains("--images", StringComparer.Ordinal)) return RunImages();
 MacFocusRequestTests.Run();
 MacAboutMenuTests.Run();
 
@@ -120,6 +121,44 @@ catch (ArgumentException) { }
 Console.WriteLine("PASS: managed Mac activation bounds/copy, tray queued visibility/ownership fences and callback layout/coordinates/menu policies, refresh timeout/abandonment, transition failure/close liveness, modifier identity and filter validation. This does not execute AppKit.");
 
 return 0;
+
+static int RunImages()
+{
+    if (!OperatingSystem.IsMacOS() || System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture != System.Runtime.InteropServices.Architecture.Arm64)
+    {
+        Console.Error.WriteLine("UNAVAILABLE: native image checks require macOS arm64.");
+        return 2;
+    }
+    var lifecycle = new NativeServicesLifecycle();
+    var builder = DesktopApplication.CreateBuilder(new MacOSDesktopBackend());
+    builder.ExitOnLastWindowClose = false;
+    builder.Lifecycles.Add(lifecycle);
+    using var app = builder.Build();
+    Task? work = null;
+    var checks = 0;
+    try { app.Run(session => { work = Check(session); return new ValueTask(work); }); }
+    finally { work?.GetAwaiter().GetResult(); }
+    if (work is null) throw new InvalidOperationException("The native image fixture did not start.");
+    Console.WriteLine($"PASS: {checks} actual AppKit PNG/ICO decode checks");
+    return 0;
+
+    async Task Check(DesktopSession session)
+    {
+        try
+        {
+            await session.Dispatcher.InvokeAsync(() =>
+            {
+                ImageDecodeChecks.Run(lifecycle.Services!, (condition, label) =>
+                {
+                    if (!condition) throw new InvalidOperationException(label);
+                    checks++;
+                });
+                return true;
+            });
+        }
+        finally { await session.StopAsync(); }
+    }
+}
 
 static int RunNative(string[] args)
 {

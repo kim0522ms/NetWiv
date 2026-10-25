@@ -1,48 +1,49 @@
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace NetWiv.Desktop.Services;
 
 public sealed partial class LinuxDesktopServices
 {
-    public unsafe PixelBuffer DecodeImage(ReadOnlySpan<byte> encoded)
+    public PixelBuffer DecodeImage(ReadOnlySpan<byte> encoded)
     {
         VerifyAccess();
         var png = encoded.Length >= 8 && encoded[..8].SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
         var ico = encoded.Length >= 4 && encoded[..4].SequenceEqual(new byte[] { 0, 0, 1, 0 });
         if (!png && !ico) throw new InvalidDataException("Only PNG and ICO encoded images are supported.");
-        var loader = LinuxImageNative.gdk_pixbuf_loader_new();
-        var state = new DecodeState();
-        var root = GCHandle.ToIntPtr(GCHandle.Alloc(state));
-        var signal = LinuxNative.g_signal_connect_data(loader, "size-prepared", (nint)(delegate* unmanaged[Cdecl]<nint, int, int, nint, void>)&ImageSize, root, 0, 0);
-        try
+        if (png) return DecodePng(encoded);
+        var frame = IconImageDecoder.Select(encoded);
+        encoded = encoded.Slice(frame.Offset, frame.Length);
+        // GdkPixbuf's progressive PNG loader can accept incomplete scanlines.
+        // libpng's complete-image API requires the actual rows before success.
+        if (encoded.StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
         {
-            fixed (byte* data = encoded)
-                if (LinuxImageNative.gdk_pixbuf_loader_write(loader, (nint)data, (nuint)encoded.Length, out var error) == 0)
-                    throw LinuxNative.Error(error, "Image decoding");
-            if (LinuxImageNative.gdk_pixbuf_loader_close(loader, out var closeError) == 0) throw LinuxNative.Error(closeError, "Image decoding");
-            if (state.TooLarge) throw new InvalidDataException("Decoded images must fit within 256 MiB of RGBA pixels.");
-            var pixbuf = LinuxImageNative.gdk_pixbuf_loader_get_pixbuf(loader);
-            if (pixbuf == 0) throw new InvalidDataException("The image did not contain pixels.");
-            return CopyPixbuf(pixbuf);
+            var pixels = DecodePng(encoded);
+            if (pixels.Width != frame.Width || pixels.Height != frame.Height)
+                throw new InvalidDataException("ICO frame dimensions do not match its directory.");
+            return pixels;
         }
-        finally
-        {
-            LinuxNative.g_signal_handler_disconnect(loader, signal);
-            LinuxNative.g_object_unref(loader);
-            GCHandle.FromIntPtr(root).Free();
-        }
+        return IconImageDecoder.DecodeDib(encoded, frame.Width, frame.Height);
     }
-    private sealed class DecodeState { internal bool TooLarge; }
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void ImageSize(nint loader, int width, int height, nint data)
+    private static unsafe PixelBuffer DecodePng(ReadOnlySpan<byte> encoded)
     {
-        using var scope = UiExecutionContext.Suppress();
-        var state = (DecodeState)GCHandle.FromIntPtr(data).Target!;
-        if (width <= 0 || height <= 0 || (long)width * height > 64 * 1024 * 1024)
+        var image = new LinuxImageNative.PngImage { Version = 1 };
+        fixed (byte* input = encoded)
         {
-            state.TooLarge = true;
-            LinuxImageNative.gdk_pixbuf_loader_set_size(loader, 1, 1);
+            try
+            {
+                if (LinuxImageNative.png_image_begin_read_from_memory(ref image, input, (nuint)encoded.Length) == 0)
+                    throw new InvalidDataException("The PNG header could not be decoded.");
+                if (image.Width == 0 || image.Height == 0 || (ulong)image.Width * image.Height > 64UL * 1024 * 1024)
+                    throw new InvalidDataException("Decoded images must fit within 256 MiB of RGBA pixels.");
+                image.Format = 3; // PNG_FORMAT_RGBA: unassociated, eight-bit channels.
+                image.Flags |= 4; // PNG_IMAGE_FLAG_16BIT_sRGB: untagged 16-bit samples are sRGB.
+                var pixels = new byte[checked((int)((ulong)image.Width * image.Height * 4))];
+                fixed (byte* output = pixels)
+                    if (LinuxImageNative.png_image_finish_read(ref image, 0, output, 0, 0) == 0)
+                        throw new InvalidDataException("The PNG pixel data is incomplete or invalid.");
+                return new PixelBuffer((int)image.Width, (int)image.Height, pixels);
+            }
+            finally { LinuxImageNative.png_image_free(ref image); }
         }
     }
     public AppDirectories GetDirectories(string applicationId)
@@ -57,12 +58,19 @@ public sealed partial class LinuxDesktopServices
             Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is { } runtime && Path.IsPathFullyQualified(runtime) ? Path.Combine(runtime, applicationId) : Path.Combine(cache, "run"), AppContext.BaseDirectory);
     }
 }
-internal static partial class LinuxImageNative
+internal static unsafe partial class LinuxImageNative
 {
-    [LibraryImport("libgdk_pixbuf-2.0.so.0")] internal static partial nint gdk_pixbuf_loader_new();
-    [LibraryImport("libgdk_pixbuf-2.0.so.0")] internal static partial int gdk_pixbuf_loader_write(nint loader, nint bytes, nuint length, out nint error);
-    [LibraryImport("libgdk_pixbuf-2.0.so.0")] internal static partial int gdk_pixbuf_loader_close(nint loader, out nint error);
-    [LibraryImport("libgdk_pixbuf-2.0.so.0")] internal static partial nint gdk_pixbuf_loader_get_pixbuf(nint loader);
-    [LibraryImport("libgdk_pixbuf-2.0.so.0")] internal static partial void gdk_pixbuf_loader_set_size(nint loader, int width, int height);
+    // Public png_image version 1, from libpng 1.6 png.h. Its version field
+    // negotiates the simplified ABI; no opaque png_struct layout is projected.
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct PngImage
+    {
+        internal nint Opaque;
+        internal uint Version, Width, Height, Format, Flags, ColormapEntries, WarningOrError;
+        internal fixed byte Message[64];
+    }
+    [LibraryImport("libpng16.so.16")] internal static partial int png_image_begin_read_from_memory(ref PngImage image, byte* input, nuint length);
+    [LibraryImport("libpng16.so.16")] internal static partial int png_image_finish_read(ref PngImage image, nint background, byte* output, int stride, nint colormap);
+    [LibraryImport("libpng16.so.16")] internal static partial void png_image_free(ref PngImage image);
     [LibraryImport("libgdk_pixbuf-2.0.so.0", StringMarshalling = StringMarshalling.Utf8)] internal static partial int gdk_pixbuf_savev(nint pixbuf, string filename, string type, nint keys, nint values, out nint error);
 }

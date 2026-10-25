@@ -8,5 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/NetWiv.Desktop.Services/NetWiv.Desktop.Services.csproj" />
+    <Compile Include="../Shared/ImageDecodeChecks.cs" Link="ImageDecodeChecks.cs" />
   </ItemGroup>
 </Project>

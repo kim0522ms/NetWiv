@@ -16,6 +16,18 @@ internal static unsafe partial class WindowsImages
         var png = encoded.StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
         var ico = encoded.StartsWith(new byte[] { 0, 0, 1, 0 });
         if (!png && !ico) throw new NotSupportedException("Only PNG and ICO image decoding is supported.");
+        if (ico)
+        {
+            var selected = IconImageDecoder.Select(encoded);
+            var payload = encoded.Slice(selected.Offset, selected.Length);
+            if (!payload.StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
+                return IconImageDecoder.DecodeDib(payload, selected.Width, selected.Height);
+            var image = Decode(payload);
+            if (image.Width != selected.Width || image.Height != selected.Height)
+                throw new InvalidDataException("The ICO frame dimensions do not match its directory.");
+            return image;
+        }
+        PngImageValidator.Validate(encoded);
         var initialization = CoInitializeEx(0, 0);
         var initialized = initialization >= 0;
         if (!initialized && initialization != unchecked((int)0x80010106)) Marshal.ThrowExceptionForHR(initialization);
@@ -34,23 +46,10 @@ internal static unsafe partial class WindowsImages
             Marshal.ThrowExceptionForHR(factory.CreateDecoderFromStream(stream, 0, 0, out decoder));
             Marshal.ThrowExceptionForHR(decoder.GetFrameCount(out var count));
             if (count == 0) throw new InvalidDataException("The image contains no frames.");
-            uint selected = 0;
-            ulong bestArea = 0;
-            for (uint index = 0; index < count; index++)
-            {
-                Marshal.ThrowExceptionForHR(decoder.GetFrame(index, out var candidate));
-                try
-                {
-                    Marshal.ThrowExceptionForHR(candidate.GetSize(out var width, out var height));
-                    var area = (ulong)width * height;
-                    if (area == 0 || area > 64UL * 1024 * 1024) throw new InvalidDataException("Decoded image exceeds the 64-megapixel limit.");
-                    if (area > bestArea) { bestArea = area; selected = index; }
-                }
-                finally { Release(candidate); }
-                if (png) break;
-            }
-            Marshal.ThrowExceptionForHR(decoder.GetFrame(selected, out frame));
+            Marshal.ThrowExceptionForHR(decoder.GetFrame(0, out frame));
             Marshal.ThrowExceptionForHR(frame.GetSize(out var pixelWidth, out var pixelHeight));
+            if (pixelWidth == 0 || pixelHeight == 0 || (ulong)pixelWidth * pixelHeight > 64UL * 1024 * 1024)
+                throw new InvalidDataException("Decoded image exceeds the 64-megapixel limit.");
             Marshal.ThrowExceptionForHR(factory.CreateFormatConverter(out converter));
             var rgba = new Guid("F5C7AD2D-6A8D-43DD-A7A8-A29935261AE9");
             Marshal.ThrowExceptionForHR(converter.Initialize(frame, in rgba, 0, 0, 0, 0));

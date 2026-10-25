@@ -803,9 +803,74 @@ static uint8_t *decode_image(NSImage *source, int *width, int *height, size_t *o
     *width = (int)w; *height = (int)h; *output_length = length;
     return bytes;
 }
+static BOOL copy_bitmap_rgba8(NSBitmapImageRep *image, uint8_t *output) {
+    NSInteger width = image.pixelsWide, height = image.pixelsHigh;
+    NSInteger samples = image.samplesPerPixel, stride = image.bytesPerRow;
+    BOOL alpha = image.hasAlpha;
+    NSInteger colors = samples - (alpha ? 1 : 0);
+    NSBitmapFormat format = image.bitmapFormat;
+    NSBitmapFormat unsupported = NSBitmapFormatFloatingPointSamples | NSBitmapFormatSixteenBitLittleEndian |
+        NSBitmapFormatThirtyTwoBitLittleEndian | NSBitmapFormatSixteenBitBigEndian | NSBitmapFormatThirtyTwoBitBigEndian;
+    if (width <= 0 || height <= 0 || image.bitsPerSample != 8 || image.planar ||
+        !(colors == 1 || colors == 3) || image.bitsPerPixel != samples * 8 ||
+        (format & unsupported) || (alpha && !(format & NSBitmapFormatAlphaNonpremultiplied)) ||
+        stride < width * samples || image.bytesPerPlane / stride < height) return NO;
+    const uint8_t *data = image.bitmapData;
+    if (!data) return NO;
+    BOOL alphaFirst = alpha && (format & NSBitmapFormatAlphaFirst);
+    for (NSInteger y = 0; y < height; y++) {
+        const uint8_t *source = data + y * stride;
+        uint8_t *row = output + y * width * 4;
+        if (samples == 4 && !alphaFirst) {
+            memcpy(row, source, (size_t)width * 4);
+            continue;
+        }
+        for (NSInteger x = 0; x < width; x++, source += samples, row += 4) {
+            const uint8_t *color = source + (alphaFirst ? 1 : 0);
+            row[0] = color[0]; row[1] = color[colors == 1 ? 0 : 1]; row[2] = color[colors == 1 ? 0 : 2];
+            row[3] = alpha ? source[alphaFirst ? 0 : samples - 1] : 255;
+        }
+    }
+    return YES;
+}
 uint8_t *nw_apple_image_decode(const uint8_t *bytes, size_t length, int *width, int *height, size_t *output_length) {
-    @try { return decode_image([[NSImage alloc] initWithData:[NSData dataWithBytes:bytes length:length]], width, height, output_length); }
+    *width = 0; *height = 0; *output_length = 0;
+    uint8_t *result = NULL;
+    @autoreleasepool { @try {
+        const uint8_t signature[] = {137, 80, 78, 71, 13, 10, 26, 10};
+        if (!bytes || length < 33 || memcmp(bytes, signature, sizeof(signature)) ||
+            memcmp(bytes + 8, "\0\0\0\rIHDR", 8)) return NULL;
+        uint32_t w = ((uint32_t)bytes[16] << 24) | ((uint32_t)bytes[17] << 16) | ((uint32_t)bytes[18] << 8) | bytes[19];
+        uint32_t h = ((uint32_t)bytes[20] << 24) | ((uint32_t)bytes[21] << 16) | ((uint32_t)bytes[22] << 8) | bytes[23];
+        if (!w || !h || w > 32768 || h > 32768 || (uint64_t)w * h > 16777216) return NULL;
+        NSBitmapImageRep *image = [[NSBitmapImageRep alloc] initWithData:[NSData dataWithBytes:bytes length:length]];
+        if (!image || image.pixelsWide != w || image.pixelsHigh != h) return NULL;
+        NSInteger bits = image.bitsPerSample, samples = image.samplesPerPixel;
+        BOOL alpha = image.hasAlpha;
+        NSInteger colors = samples - (alpha ? 1 : 0);
+        if (!(bits == 1 || bits == 2 || bits == 4 || bits == 8 || bits == 16) ||
+            !(colors == 1 || colors == 3) || (image.bitmapFormat & NSBitmapFormatFloatingPointSamples) ||
+            (alpha && !(image.bitmapFormat & NSBitmapFormatAlphaNonpremultiplied))) return NULL;
+        size_t count = (size_t)w * h * 4;
+        result = malloc(count);
+        if (!result) return NULL;
+        BOOL alphaFirst = alpha && (image.bitmapFormat & NSBitmapFormatAlphaFirst);
+        NSUInteger maximum = ((NSUInteger)1 << bits) - 1;
+        if (!copy_bitmap_rgba8(image, result))
+        for (NSUInteger y = 0; y < h; y++) for (NSUInteger x = 0; x < w; x++) {
+            NSUInteger pixel[5] = {0}; [image getPixel:pixel atX:x y:y];
+            size_t offset = (y * w + x) * 4;
+            for (NSUInteger component = 0; component < 4; component++) {
+                NSUInteger value = component == 3 ? (alpha ? pixel[alphaFirst ? 0 : samples - 1] : maximum)
+                    : pixel[(alphaFirst ? 1 : 0) + (colors == 1 ? 0 : component)];
+                result[offset + component] = bits == 16 ? (uint8_t)(value >> 8) : (uint8_t)(value * 255 / maximum);
+            }
+        }
+        *width = (int)w; *height = (int)h; *output_length = count;
+        return result;
+    }
     @catch (NSException *exception) { (void)exception; *width = 0; *height = 0; *output_length = 0; return NULL; }
+    @finally { if (!*output_length) free(result); } }
 }
 uint8_t *nw_apple_pasteboard_read_image(int *width, int *height, size_t *length, int *present) {
     *width = 0; *height = 0; *length = 0; *present = -1;

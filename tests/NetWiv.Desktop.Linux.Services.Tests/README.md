@@ -4,6 +4,17 @@ The regular test executable uses synthetic application data. Its optional privat
 D-Bus fixture checks protocol submissions; it does not establish that a desktop
 displayed a notification or played audio.
 
+`--images` runs only the shared synthetic PNG/ICO decoder checks and native
+backend teardown. It creates no windows and performs no clipboard, tray or
+notification operations. The fixtures assert exact RGBA/dimensions for Adam7,
+palette/16-bit PNG, BMP/PNG ICO frames, V2/V3/V4/V5 headers, RGB565/RGB888
+bitfields, RLE4/8 runs/deltas/padding, largest-frame selection and an owned
+temporary file. They also reject empty, unsupported, truncated, out-of-range,
+oversized and incomplete-scanline inputs, invalid masks/palette indices and RLE
+overruns/truncation, then decode a valid image again.
+Run both the managed and freshly published NativeAOT executable on an owned
+display; Linux requires `libpng16.so.16` and GdkPixbuf.
+
 Use an owned display/seat for the full clipboard checks. When validating owned
 windows on an existing Wayland compositor, `--exclude-clipboard` omits all
 clipboard operations, prints the exclusion and labels the result a partial gate.

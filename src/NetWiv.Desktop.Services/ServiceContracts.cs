@@ -73,13 +73,24 @@ public sealed class PixelBuffer
     private readonly byte[] pixels;
     public PixelBuffer(int width, int height, ReadOnlySpan<byte> rgba)
     {
-        if (width <= 0) throw new ArgumentOutOfRangeException(nameof(width));
-        if (height <= 0) throw new ArgumentOutOfRangeException(nameof(height));
-        var length = checked(checked(width * height) * 4);
-        if (rgba.Length != length) throw new ArgumentException("RGBA data does not match the dimensions.", nameof(rgba));
+        Validate(width, height, rgba.Length);
         Width = width;
         Height = height;
         pixels = rgba.ToArray();
+    }
+    private PixelBuffer(byte[] ownedPixels, int width, int height)
+    {
+        Validate(width, height, ownedPixels.Length);
+        Width = width; Height = height; pixels = ownedPixels;
+    }
+    // Only newly allocated decoder output may transfer ownership; callers must
+    // neither retain nor mutate the array after this call. Public construction copies.
+    internal static PixelBuffer TakeOwnership(int width, int height, byte[] rgba) => new(rgba, width, height);
+    private static void Validate(int width, int height, int length)
+    {
+        if (width <= 0) throw new ArgumentOutOfRangeException(nameof(width));
+        if (height <= 0) throw new ArgumentOutOfRangeException(nameof(height));
+        if (length != checked(checked(width * height) * 4)) throw new ArgumentException("RGBA data does not match the dimensions.", "rgba");
     }
     public int Width { get; }
     public int Height { get; }

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Typed application lifetimes and capability-based IPC for the independent NetWiv desktop runtime.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="NetWiv.Desktop.Tests" />
+    <InternalsVisibleTo Include="NetWiv.Desktop.Protocol.Tests" />
+    <InternalsVisibleTo Include="NetWiv.Desktop.Linux.Smoke" />
+  </ItemGroup>
+</Project>

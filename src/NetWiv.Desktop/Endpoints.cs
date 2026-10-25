@@ -1,0 +1,145 @@
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using System.Runtime.CompilerServices;
+
+namespace NetWiv.Desktop;
+
+public sealed record EndpointContext(string WindowId, Uri Origin, string DocumentEpoch)
+{
+    public string WebViewId { get; init; } = WindowId + ":main";
+    public CancellationToken DocumentLifetime { get; init; }
+}
+
+/// <summary>Static registration with explicit source-generated serialization metadata.</summary>
+public sealed class EndpointRegistry
+{
+    private readonly Dictionary<string, Endpoint> endpoints = new(StringComparer.Ordinal);
+    private bool frozen;
+
+    public void Add<TArgs, TResult>(string id, JsonTypeInfo<TArgs> arguments, JsonTypeInfo<TResult> result,
+        Func<TArgs, EndpointContext, CancellationToken, ValueTask<TResult>> handler)
+    {
+        if (frozen) throw new InvalidOperationException("Endpoint registration is closed.");
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        ArgumentNullException.ThrowIfNull(arguments);
+        ArgumentNullException.ThrowIfNull(result);
+        ArgumentNullException.ThrowIfNull(handler);
+        if (!endpoints.TryAdd(id, new Endpoint(async (json, context, cancellation) =>
+        {
+            var value = json.Deserialize(arguments);
+            var response = await handler(value!, context, cancellation).ConfigureAwait(false);
+            return BoundedJson.SerializePayload(response, result, 1024 * 1024 - 1024);
+        }, null, null))) throw new ArgumentException("The endpoint is already registered.", nameof(id));
+    }
+
+    /// <summary>The producer advances only when its document consumer has available credit.</summary>
+    public void AddStream<TArgs, TItem>(string id, JsonTypeInfo<TArgs> arguments, JsonTypeInfo<TItem> item,
+        Func<TArgs, EndpointContext, CancellationToken, IAsyncEnumerable<TItem>> handler)
+    {
+        ArgumentNullException.ThrowIfNull(arguments);
+        ArgumentNullException.ThrowIfNull(item);
+        ArgumentNullException.ThrowIfNull(handler);
+        Register(id, new Endpoint(null, (json, context, cancellation) =>
+            SerializeItems(handler(json.Deserialize(arguments)!, context, cancellation), item, cancellation), null));
+    }
+
+    /// <summary>Transfers stream ownership to the document request. Transport uses bounded base64 chunks.</summary>
+    public void AddBinary<TArgs>(string id, JsonTypeInfo<TArgs> arguments,
+        Func<TArgs, EndpointContext, CancellationToken, ValueTask<Stream>> handler)
+    {
+        ArgumentNullException.ThrowIfNull(arguments);
+        ArgumentNullException.ThrowIfNull(handler);
+        Register(id, new Endpoint(null, null, (json, context, cancellation) =>
+            handler(json.Deserialize(arguments)!, context, cancellation)));
+    }
+
+    /// <summary>Consumes a document-bound, nonseekable upload stream with bounded native credit.</summary>
+    public void AddUpload<TArgs, TResult>(string id, JsonTypeInfo<TArgs> arguments, JsonTypeInfo<TResult> result,
+        Func<TArgs, Stream, EndpointContext, CancellationToken, ValueTask<TResult>> handler)
+    {
+        ArgumentNullException.ThrowIfNull(arguments);
+        ArgumentNullException.ThrowIfNull(result);
+        ArgumentNullException.ThrowIfNull(handler);
+        Register(id, new Endpoint(null, null, null, async (json, body, context, cancellation) =>
+        {
+            var response = await handler(json.Deserialize(arguments)!, body, context, cancellation).ConfigureAwait(false);
+            return BoundedJson.SerializePayload(response, result, 1024 * 1024 - 1024);
+        }));
+    }
+
+    private void Register(string id, Endpoint endpoint)
+    {
+        if (frozen) throw new InvalidOperationException("Endpoint registration is closed.");
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        if (!endpoints.TryAdd(id, endpoint)) throw new ArgumentException("The endpoint is already registered.", nameof(id));
+    }
+
+    private static async IAsyncEnumerable<SerializedJson> SerializeItems<T>(IAsyncEnumerable<T> items,
+        JsonTypeInfo<T> metadata, [EnumeratorCancellation] CancellationToken cancellation)
+    {
+        await foreach (var item in items.WithCancellation(cancellation).ConfigureAwait(false))
+        {
+            cancellation.ThrowIfCancellationRequested();
+            using var payload = BoundedJson.SerializePayload(item, metadata, 256 * 1024);
+            yield return payload;
+        }
+    }
+
+    internal void Freeze() => frozen = true;
+    internal bool TryGet(string id, out Endpoint endpoint) => endpoints.TryGetValue(id, out endpoint!);
+    internal sealed record Endpoint(
+        Func<JsonElement, EndpointContext, CancellationToken, ValueTask<SerializedJson>>? Invoke,
+        Func<JsonElement, EndpointContext, CancellationToken, IAsyncEnumerable<SerializedJson>>? Items,
+        Func<JsonElement, EndpointContext, CancellationToken, ValueTask<Stream>>? Binary,
+        Func<JsonElement, Stream, EndpointContext, CancellationToken, ValueTask<SerializedJson>>? Upload = null);
+}
+
+/// <summary>Guest calls require an explicit grant. Exact origins only; denial wins.</summary>
+public sealed partial class EndpointPermissions
+{
+    private readonly List<Rule> rules = [];
+    private bool frozen;
+
+    public void AllowLocal(string endpoint) => Add(endpoint, null, true);
+    public void DenyLocal(string endpoint) => Add(endpoint, null, false);
+    public void AllowOrigin(string endpoint, Uri origin) => Add(endpoint, ValidateOrigin(origin), true);
+    public void DenyOrigin(string endpoint, Uri origin) => Add(endpoint, ValidateOrigin(origin), false);
+
+    private void Add(string endpoint, Uri? origin, bool allow)
+    {
+        if (frozen) throw new InvalidOperationException("Permission registration is closed.");
+        ArgumentException.ThrowIfNullOrWhiteSpace(endpoint);
+        rules.Add(new(endpoint, origin, allow));
+    }
+
+    private static Uri ValidateOrigin(Uri origin)
+    {
+        ArgumentNullException.ThrowIfNull(origin);
+        if (!origin.IsAbsoluteUri || origin.UserInfo.Length != 0 || string.IsNullOrEmpty(origin.Host)
+            || origin.AbsolutePath != "/" || origin.Query.Length != 0 || origin.Fragment.Length != 0)
+            throw new ArgumentException("An origin must contain only scheme, host and optional port.", nameof(origin));
+        return origin;
+    }
+
+    internal static bool SameOrigin(Uri first, Uri second) => first.IsAbsoluteUri && second.IsAbsoluteUri
+        && first.UserInfo.Length == 0 && second.UserInfo.Length == 0
+        && !string.IsNullOrEmpty(first.Host) && !string.IsNullOrEmpty(second.Host)
+        && string.Equals(first.Scheme, second.Scheme, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(first.IdnHost, second.IdnHost, StringComparison.OrdinalIgnoreCase)
+        && first.Port == second.Port;
+
+    internal bool Allows(string endpoint, Uri source, Uri localBase)
+    {
+        var allowed = false;
+        foreach (var rule in rules)
+        {
+            if (rule.Endpoint != endpoint || !SameOrigin(source, rule.Origin ?? localBase)) continue;
+            if (!rule.Allow) return false;
+            allowed = true;
+        }
+        return allowed;
+    }
+
+    internal void Freeze() => frozen = true;
+    private sealed record Rule(string Endpoint, Uri? Origin, bool Allow);
+}

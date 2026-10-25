@@ -67,6 +67,8 @@ static void wake_source(void *info) {
 @property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, strong) WKWebView *webView;
 @property(nonatomic, strong) NWBinarySink *binary;
+@property(nonatomic, strong) WKNavigation *activeNavigation;
+@property(nonatomic, assign) uint64_t navigationGeneration;
 @property(nonatomic, assign) nw_window_callback callback;
 @property(nonatomic, assign) void *context;
 @property(nonatomic, assign) BOOL ownsWindow;
@@ -95,10 +97,36 @@ static void wake_source(void *info) {
     mainFrame:(int)mainFrame task:(void *)task {
     if (self.callback) self.callback(self.context, event, value, source, mainFrame, task);
 }
+- (void)webView:(WKWebView *)webView didStartProvisionalNavigation:(WKNavigation *)navigation {
+    (void)webView;
+    self.navigationGeneration++;
+    self.activeNavigation = navigation;
+}
 - (void)webView:(WKWebView *)webView didCommitNavigation:(WKNavigation *)navigation {
-    (void)navigation;
+    if (!navigation || self.activeNavigation != navigation) return;
     [self emit:NW_COMMIT value:webView.URL.absoluteString.UTF8String
         source:NULL mainFrame:1 task:NULL];
+}
+- (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
+    (void)webView;
+    if (self.activeNavigation == navigation) self.activeNavigation = nil;
+}
+- (void)navigationFailed:(WKNavigation *)navigation provisional:(BOOL)provisional {
+    __attribute__((objc_precise_lifetime)) NWWindow *owner = self;
+    if (!navigation || owner.activeNavigation != navigation) return;
+    owner.activeNavigation = nil;
+    /* Clear the exact token before managed cleanup can close this owner. A late
+       cancellation for a superseded navigation cannot revoke its replacement. */
+    [owner emit:NW_NAVIGATION_FAILED value:NULL source:NULL mainFrame:provisional ? 1 : 0
+        task:(void *)(uintptr_t)owner.navigationGeneration];
+}
+- (void)webView:(WKWebView *)webView didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    (void)webView; (void)error;
+    [self navigationFailed:navigation provisional:YES];
+}
+- (void)webView:(WKWebView *)webView didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    (void)webView; (void)error;
+    [self navigationFailed:navigation provisional:NO];
 }
 - (void)userContentController:(WKUserContentController *)controller
       didReceiveScriptMessage:(WKScriptMessage *)message {
@@ -177,6 +205,8 @@ static int release_window(NWWindow *owner) {
     @try { [owner.binary clear]; } @catch (NSException *exception) { (void)exception; success = 0; }
     owner.callback = NULL;
     owner.context = NULL;
+    owner.activeNavigation = nil;
+    owner.navigationGeneration++;
     owner.cursorHidden = NO; owner.cursorLocked = NO;
     [owner updateCursorState];
     if (owner.attention) [NSApp cancelUserAttentionRequest:owner.attention];
@@ -206,7 +236,7 @@ _Static_assert(sizeof(nw_apple_window_snapshot) == 88, "Window snapshot ABI layo
 _Static_assert(offsetof(nw_apple_window_snapshot, focusable) == 84, "Window focus policy ABI offset");
 _Static_assert(sizeof(nw_apple_webview_snapshot) == 24, "WebView snapshot ABI layout");
 _Static_assert(sizeof(nw_apple_monitor) == 80, "Monitor ABI layout");
-uint32_t nw_apple_abi_version(void) { return 7; }
+uint32_t nw_apple_abi_version(void) { return 8; }
 int nw_apple_is_main_thread(void) { return NSThread.isMainThread ? 1 : 0; }
 void *nw_apple_application_create(nw_wake_callback callback, nw_application_callback events, void *context) {
     if (!NSThread.isMainThread) return NULL;
@@ -315,17 +345,17 @@ int nw_apple_window_bounds(void *window, int width, int height) {
 int nw_apple_window_show(void *window) {
     NW_OPERATION([((__bridge NWWindow *)window).window orderFront:nil])
 }
-static void activate_application(void) {
+static int activate_application(void) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    [NSApp activateIgnoringOtherApps:YES];
+    return [NSRunningApplication.currentApplication activateWithOptions:NSApplicationActivateIgnoringOtherApps] ? 1 : 0;
 #pragma clang diagnostic pop
 }
 int nw_apple_window_activate_application(void *window) {
     NW_OPERATION(NWWindow *owner = (__bridge NWWindow *)window;
         NWNativeWindow *parent = (NWNativeWindow *)owner.window;
         if (!owner.ownsWindow || !parent || !owner.webView || !parent.inputEnabled || !parent.allowsFocus || !parent.visible || parent.miniaturized) return 0;
-        activate_application())
+        return activate_application())
 }
 int nw_apple_window_focus(void *window) {
     NW_OPERATION(NWWindow *owner = (__bridge NWWindow *)window;
@@ -357,8 +387,15 @@ int nw_apple_window_menu_fullscreen(void *native_window) {
     } @catch (NSException *exception) { (void)exception; return 0; }
 }
 int nw_apple_window_navigate(void *window, const char *uri) {
-    NW_OPERATION([((__bridge NWWindow *)window).webView loadRequest:
-        [NSURLRequest requestWithURL:[NSURL URLWithString:[NSString stringWithUTF8String:uri]]]])
+    NW_OPERATION(NWWindow *owner = (__bridge NWWindow *)window;
+        owner.navigationGeneration++;
+        owner.activeNavigation = nil;
+        owner.activeNavigation = [owner.webView loadRequest:
+            [NSURLRequest requestWithURL:[NSURL URLWithString:[NSString stringWithUTF8String:uri]]]];
+        return owner.activeNavigation ? 1 : 0;)
+}
+uint64_t nw_apple_window_navigation_generation(void *window) {
+    return ((__bridge NWWindow *)window).navigationGeneration;
 }
 int nw_apple_window_evaluate(void *window, const char *script) {
     NW_OPERATION([((__bridge NWWindow *)window).webView
@@ -512,9 +549,16 @@ int nw_apple_webview_snapshot_get(void *handle, nw_apple_webview_snapshot *snaps
         *snapshot = (nw_apple_webview_snapshot){view.pageZoom, view.loading, view.canGoBack, view.canGoForward})
 }
 int nw_apple_webview_history(void *handle, int operation) {
-    NW_OPERATION(WKWebView *view = ((__bridge NWWindow *)handle).webView;
-        if (operation == 0) [view reload]; else if (operation == 1) [view stopLoading];
-        else if (operation == 2) [view goBack]; else if (operation == 3) [view goForward]; else return 0)
+    NW_OPERATION(NWWindow *owner = (__bridge NWWindow *)handle;
+        WKWebView *view = owner.webView;
+        if (operation < 0 || operation > 3) return 0;
+        if ((operation == 2 && !view.canGoBack) || (operation == 3 && !view.canGoForward)) return 1;
+        owner.navigationGeneration++;
+        owner.activeNavigation = nil;
+        if (operation == 0) owner.activeNavigation = [view reload];
+        else if (operation == 1) [view stopLoading];
+        else if (operation == 2) owner.activeNavigation = [view goBack];
+        else owner.activeNavigation = [view goForward];)
 }
 int nw_apple_webview_zoom(void *handle, double factor) {
     NW_OPERATION(((__bridge NWWindow *)handle).webView.pageZoom = factor)

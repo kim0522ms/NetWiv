@@ -29,7 +29,7 @@ public sealed partial class MacOSDesktopBackend : IDesktopBackend
         ArgumentNullException.ThrowIfNull(context);
         if (!OperatingSystem.IsMacOS() || RuntimeInformation.ProcessArchitecture != Architecture.Arm64)
             throw new PlatformNotSupportedException("The AppKit backend supports macOS arm64.");
-        if (AppleNative.AbiVersion() != 7 || sizeof(AppleNative.WindowStateData) != 88 ||
+        if (AppleNative.AbiVersion() != 8 || sizeof(AppleNative.WindowStateData) != 88 ||
             System.Runtime.InteropServices.Marshal.OffsetOf<AppleNative.WindowStateData>(nameof(AppleNative.WindowStateData.Focusable)) != 84 ||
             sizeof(AppleNative.WebViewStateData) != 24 || sizeof(AppleNative.MonitorData) != 80)
             throw new InvalidOperationException("The NetWiv Apple shim ABI does not match.");

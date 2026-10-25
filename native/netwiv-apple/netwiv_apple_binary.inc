@@ -211,7 +211,13 @@ int nw_apple_binary_offer(void *window, uint64_t operation, const char *nonce, c
             || (!bytes && length) || !request || !nonce || !epoch) return 0;
         if (![sink.nonce isEqual:@(nonce)] || ![sink.epoch isEqual:@(epoch)]) return -1;
         for (NWBinaryFrame *active in sink.frames.allValues) if (active.operation == operation) return 0;
-        NSUInteger slot = sink.frames[@0] ? 1 : 0;
+        // Receipt can release a frame before its replacement pull reaches us.
+        // Use the other already-admitted pull instead of waiting on an empty slot.
+        NSUInteger slot = NSNotFound;
+        for (NSUInteger candidate = 0; candidate < 2; candidate++) {
+            if (!sink.frames[@(candidate)] && sink.pulls[candidate].reply) { slot = candidate; break; }
+        }
+        if (slot == NSNotFound) slot = sink.frames[@0] ? 1 : 0;
         if (sink.frames[@(slot)]) return 0;
         NSString *identifier = [[NSString alloc] initWithBytes:request length:request_length encoding:NSUTF8StringEncoding];
         if (!identifier) return 0;

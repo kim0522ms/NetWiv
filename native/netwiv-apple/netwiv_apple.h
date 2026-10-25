@@ -13,7 +13,7 @@ typedef void (*nw_window_callback)(void *context, int event, const char *value,
 enum { NW_COMMIT = 1, NW_MESSAGE = 2, NW_CLOSED = 3,
        NW_SCHEME_START = 4, NW_SCHEME_STOP = 5, NW_CRASH = 6, NW_BOOLEAN_RESULT = 7,
        NW_CLOSE_REQUEST = 8, NW_WINDOW_CHANGED = 9, NW_WINDOW_STATE_FAILED = 10, NW_DATA_CLEARED = 11,
-       NW_BINARY_RESULT = 12 };
+       NW_BINARY_RESULT = 12, NW_NAVIGATION_FAILED = 13 };
 typedef struct {
     double x, y, outer_width, outer_height, client_width, client_height, scale;
     int state, visible, focused, decorated, resizable, topmost, enabled, focusable;
@@ -40,6 +40,9 @@ int nw_apple_window_focusable(void *window, int focusable);
 /* Menu action accepts an exact native NSWindow, not the managed window-owner handle. */
 int nw_apple_window_menu_fullscreen(void *native_window);
 int nw_apple_window_navigate(void *window, const char *uri);
+/* UI-thread-only navigation admission/start identity; event 13 carries its
+   captured generation in task, not an Objective-C object pointer. */
+uint64_t nw_apple_window_navigation_generation(void *window);
 int nw_apple_window_evaluate(void *window, const char *script);
 int nw_apple_window_evaluate_boolean(void *window, const char *script, uint64_t request);
 /* Binary offers synchronously copy the borrow. Result 1 admits, -1 revokes,

@@ -10,7 +10,7 @@ static void completed(void *context, int event, const char *value, const char *s
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
-        assert(nw_apple_abi_version() == 7);
+        assert(nw_apple_abi_version() == 8);
         assert(binary_url_port([NSURL URLWithString:@"https://app/"]) == 443);
         assert(binary_url_port([NSURL URLWithString:@"https://app:0/"]) == 0);
         assert(binary_url_port([NSURL URLWithString:@"https://app:8443/"]) == 8443);
@@ -55,8 +55,45 @@ int main(void) {
         assert(nw_apple_binary_offer(native, 4, "old", "e", identifier, sizeof(identifier), 0, bytes, sizeof(bytes)) == -1);
         nw_apple_binary_cancel(native, 1); assert(sink.frames.count == 1);
         nw_apple_binary_clear(native); assert(sink.frames.count == 0);
+
+        sink.nonce = @"n"; sink.epoch = @"e";
+        __block unsigned published0 = 0, published1 = 0;
+        NWBinaryReply *(^pending)(NSUInteger) = ^NWBinaryReply *(NSUInteger slot) {
+            NWBinaryReply *reply = [NWBinaryReply new];
+            reply.block = ^(id value, NSString *error) {
+                assert(!error && [value isKindOfClass:NSString.class]);
+                NSDictionary *wire = [NSJSONSerialization JSONObjectWithData:[value dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+                assert([wire[@"slot"] unsignedIntegerValue] == slot);
+                assert([wire[@"payload"][@"data"] isEqualToString:@"AP8R"]);
+                if (slot == 0) published0++; else published1++;
+            };
+            return reply;
+        };
+        // Both initial authenticated pulls wait. Receipt frees slot 0 before its
+        // next pull arrives, while the second initial pull is already usable.
+        sink.pulls[0].reply = pending(0); sink.pulls[1].reply = pending(1);
+        assert(nw_apple_binary_offer(native, 10, "n", "e", identifier, sizeof(identifier), 0, bytes, sizeof(bytes)) == 1);
+        assert(published0 == 1 && published1 == 0 && sink.frames[@0].published);
+        [sink complete:@0 status:0];
+        assert(!sink.frames[@0] && !sink.pulls[0].reply && sink.pulls[1].reply);
+        assert(nw_apple_binary_offer(native, 11, "n", "e", identifier, sizeof(identifier), 1, bytes, sizeof(bytes)) == 1);
+        assert(published0 == 1 && published1 == 1 && !sink.frames[@0] && sink.frames[@1].published);
+        // Slot 0 can rearm normally. An occupied slot with a pending pull must
+        // never win selection or have its frame overwritten.
+        sink.pulls[0].reply = pending(0);
+        assert(nw_apple_binary_offer(native, 12, "n", "e", identifier, sizeof(identifier), 2, bytes, sizeof(bytes)) == 1);
+        assert(published0 == 2 && sink.frames.count == 2);
+        NWBinaryReply *waiting = [NWBinaryReply new];
+        waiting.block = ^(id value, NSString *error) { assert(!value && error); };
+        sink.pulls[1].reply = waiting;
+        assert(nw_apple_binary_offer(native, 13, "n", "e", identifier, sizeof(identifier), 3, bytes, sizeof(bytes)) == 0);
+        nw_apple_binary_cancel(native, 12);
+        assert(nw_apple_binary_offer(native, 14, "n", "e", identifier, sizeof(identifier), 4, bytes, sizeof(bytes)) == 1);
+        assert(sink.frames[@0].operation == 14 && !sink.frames[@0].published
+            && sink.frames[@1].operation == 11 && sink.frames[@1].published && sink.frames.count == 2);
+        nw_apple_binary_clear(native); assert(sink.frames.count == 0);
         assert(nw_apple_window_release(native));
-        puts("PASS: throwing reply teardown, exact native ownership, two-copy bound, stale lease and UTF8/decimal frame identity");
+        puts("PASS: throwing reply teardown, exact native ownership, pending-pull slot preference, two-copy bound, stale lease and UTF8/decimal frame identity");
     }
     return 0;
 }

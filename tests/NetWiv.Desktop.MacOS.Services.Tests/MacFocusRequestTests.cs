@@ -26,8 +26,29 @@ internal static class MacFocusRequestTests
         MacFocusRequest.Execute(true, true, () => { }, () => { skipped.Add("activate"); return 0; },
             () => { skipped.Add("key"); return 1; }, () => { skipped.Add("browser"); return 1; });
         if (!skipped.SequenceEqual(["activate"])) throw new InvalidOperationException("An ineligible initial focus request continued.");
+        CheckActivationRefusal();
         CheckTransition();
         Console.WriteLine("PASS: focus ownership invalidation stops later native steps and initial rejection is not deferred");
+    }
+
+    private static void CheckActivationRefusal()
+    {
+        var transition = new MacFocusTransition();
+        var activations = 0; var keys = 0; var browsers = 0;
+        var rejected = transition.Begin(() => { }, 100, () =>
+            MacFocusRequest.Execute(true, false, () => { }, () => { activations++; return 0; },
+                () => ++keys, () => ++browsers));
+        Require(rejected.IsFaulted && transition.Current is null && activations == 1 && keys == 0 && browsers == 0);
+        try { rejected.GetAwaiter().GetResult(); throw new Exception("OS activation refusal was accepted."); }
+        catch (InvalidOperationException) { }
+        var accepted = transition.Begin(() => { }, 100, () =>
+            MacFocusRequest.Execute(true, false, () => { }, () => { activations++; return 1; },
+                () => ++keys, () => 1));
+        Require(!accepted.IsCompleted && keys == 1 && browsers == 0);
+        transition.Observe(true, true, 1, () => ++browsers);
+        accepted.GetAwaiter().GetResult();
+        Require(transition.Current is null && activations == 2 && keys == 1 && browsers == 1);
+        Console.WriteLine("PASS: OS activation refusal faults promptly without key/browser entry and a subsequent request remains usable");
     }
 
     private static void CheckTransition()

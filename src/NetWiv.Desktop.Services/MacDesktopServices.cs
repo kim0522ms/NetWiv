@@ -31,7 +31,7 @@ public sealed partial class MacDesktopServices : IDesktopServices
             throw new PlatformNotSupportedException("AppKit desktop services require macOS arm64.");
         this.dispatcher = dispatcher;
         VerifyAccess();
-        if (MacServiceNative.AbiVersion() != 7 || MacServiceNative.IsMainThread() == 0)
+        if (MacServiceNative.AbiVersion() != 8 || MacServiceNative.IsMainThread() == 0)
             throw new InvalidOperationException("AppKit services require the matching Apple shim ABI on the process main thread.");
         if (sizeof(MacServiceNative.StatusPointerData) != 64)
             throw new InvalidOperationException("The AppKit status pointer callback layout does not match.");

@@ -201,6 +201,26 @@ internal sealed partial class MacOSWindowHost : IWindowHost, IWebViewHost, INati
             mainFrame ? NativeFrameKind.MainFrame : NativeFrameKind.Subframe));
     }
 
+    private void OnNavigationFailed(bool provisional, ulong navigation)
+    {
+        // Provisional navigation never retired this committed DOM's authority.
+        // Its failure likewise cannot retire the still-authenticated document;
+        // an actual replacement commit, crash or close performs revocation.
+        if (provisional && _nonce is not null) return;
+        _nonce = null;
+        _handshakes.Clear();
+        _documentGeneration++;
+        _callbacks.InvalidateDocument();
+        ClearBinaryOnUi();
+        var generation = _documentGeneration;
+        _backend.Dispatcher.PostSystem(() =>
+        {
+            if (_native == 0 || generation != _documentGeneration || _backend.IsStopping ||
+                AppleNative.WindowNavigationGeneration(_native) != navigation) return;
+            CloseOnUi();
+        });
+    }
+
     private void OnBooleanResult(ulong request, bool matches)
     {
         if (!_handshakes.Remove(request, out var candidate) || _native == 0 || candidate.Generation != _documentGeneration) return;
@@ -401,6 +421,7 @@ internal sealed partial class MacOSWindowHost : IWindowHost, IWebViewHost, INati
                 return;
             }
             if (kind == 1) { host.OnCommit(text); return; }
+            if (kind == 13) { host.OnNavigationFailed(mainFrame != 0, (ulong)task); return; }
             if (kind == 6)
             {
                 host._nonce = null;

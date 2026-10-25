@@ -6,7 +6,7 @@ int main(void) {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         [NSApp finishLaunching];
-        assert(nw_apple_abi_version() == 7);
+        assert(nw_apple_abi_version() == 8);
         void *first = nw_apple_window_create("Synthetic focus policy", 320, 240, 0, "void 0", NULL, NULL, NULL);
         void *second = nw_apple_window_create("Synthetic focus target", 320, 240, 0, "void 0", NULL, NULL, NULL);
         assert(first && second);

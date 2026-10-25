@@ -10,9 +10,11 @@ if (!OperatingSystem.IsMacOS() || System.Runtime.InteropServices.RuntimeInformat
 }
 if (args.Contains("--activation-startup", StringComparer.Ordinal)) return MacActivationSmoke.Run();
 if (args.Contains("--focus-policy", StringComparer.Ordinal)) return MacFocusSmoke.Run(args.Contains("--active-focus", StringComparer.Ordinal));
-if (args.Contains("--focus-entry", StringComparer.Ordinal)) return MacFocusEntryChecks.Run();
+if (args.Contains("--focus-entry", StringComparer.Ordinal)) return MacFocusEntryChecks.Run(args.Contains("--wait-for-activation", StringComparer.Ordinal));
 if (args.Contains("--ipc-checks", StringComparer.Ordinal)) return MacIpcChecks.Run();
 if (args.Contains("--binary-replies", StringComparer.Ordinal)) return MacBinaryReplySmoke.Run();
+if (args.Contains("--history-zoom", StringComparer.Ordinal)) return MacHistoryChecks.Run();
+if (args.Contains("--navigation-failures", StringComparer.Ordinal)) return MacNavigationChecks.Run();
 if (args.Contains("--file-assets", StringComparer.Ordinal)) return MacFileAssetChecks.Run();
 if (args.Length != 0 && args[0] is "--restart" or "--restart-host" or "--restart-child") return MacRestartSmoke.Run(args);
 if (args.Contains("--close-policy", StringComparer.Ordinal)) return MacCloseSmoke.Run();

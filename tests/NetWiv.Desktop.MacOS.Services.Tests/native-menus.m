@@ -126,7 +126,7 @@ int main(int argc, const char *argv[]) {
     @autoreleasepool {
         NWMenuTestApplication *app = [NWMenuTestApplication sharedApplication];
         [app setActivationPolicy:NSApplicationActivationPolicyRegular]; [app finishLaunching];
-        assert(nw_apple_abi_version() == 7);
+        assert(nw_apple_abi_version() == 8);
         NWMenuTestState state = {0};
         void *sink = nw_apple_services_create(action, NULL, NULL, &state);
         state.sink = (__bridge NWServices *)sink;

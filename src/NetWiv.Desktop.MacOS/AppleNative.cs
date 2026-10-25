@@ -42,6 +42,8 @@ internal static unsafe partial class AppleNative
     internal static partial int WindowFocusable(nint window, int focusable);
     [LibraryImport(Library, EntryPoint = "nw_apple_window_navigate", StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int WindowNavigate(nint window, string uri);
+    [LibraryImport(Library, EntryPoint = "nw_apple_window_navigation_generation")]
+    internal static partial ulong WindowNavigationGeneration(nint window);
     [LibraryImport(Library, EntryPoint = "nw_apple_window_evaluate", StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int WindowEvaluate(nint window, string script);
     [LibraryImport(Library, EntryPoint = "nw_apple_window_evaluate_boolean", StringMarshalling = StringMarshalling.Utf8)]

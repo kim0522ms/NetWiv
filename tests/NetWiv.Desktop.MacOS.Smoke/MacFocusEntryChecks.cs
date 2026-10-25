@@ -8,7 +8,7 @@ using NetWiv.Desktop;
 /// No global input is injected; this does not establish physical keyboard, IME or drag acceptance.</summary>
 internal static class MacFocusEntryChecks
 {
-    internal static int Run()
+    internal static int Run(bool waitForActivation = false)
     {
         var builder = DesktopApplication.CreateBuilder(new NetWiv.Desktop.MacOS.MacOSDesktopBackend());
         builder.ExitOnLastWindowClose = false;
@@ -27,6 +27,8 @@ internal static class MacFocusEntryChecks
         try { app.Run(session => { work = Check(session); return new ValueTask(work); }); }
         finally { if (work is not null) work.GetAwaiter().GetResult(); }
         Require(work is not null, "The focus entry fixture did not start.");
+        if (waitForActivation)
+            Console.WriteLine("ACTIVATION: user-activated owned window; background application activation remains unverified");
         Console.WriteLine("PASS: active owned-window/WK sibling focus, exact native responder ancestry, restored DOM selection and focus notifications");
         Console.WriteLine("PASS: unsupported directional entry rejects without changing the selected WK responder or document");
         Console.WriteLine("UNVERIFIED: physical keyboard delivery, IME, global focus arbitration and native drag/drop");
@@ -36,8 +38,24 @@ internal static class MacFocusEntryChecks
         {
             try
             {
-                var first = await session.CreateWindowAsync(new() { Id = "focus-entry-first", InitiallyFocused = false }, Options());
+                var first = await session.CreateWindowAsync(new()
+                {
+                    Id = "focus-entry-first", InitiallyFocused = false,
+                    Title = waitForActivation ? "NetWiv Focus Check" : "NetWiv"
+                }, Options());
                 await Read(first.WebView, "ready");
+                if (waitForActivation)
+                {
+                    var activated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    using var activation = first.Subscribe(change =>
+                    {
+                        if (change.Kind == WindowEventKind.FocusChanged && change.Snapshot.Focused)
+                            activated.TrySetResult();
+                    });
+                    Console.WriteLine("READY: activate the owned 'NetWiv Focus Check' window within 90 seconds");
+                    if ((await first.GetSnapshotAsync()).Focused) activated.TrySetResult();
+                    await activated.Task.WaitAsync(TimeSpan.FromSeconds(90));
+                }
                 var second = await session.CreateWindowAsync(new() { Id = "focus-entry-second", InitiallyFocused = false }, Options());
                 await Read(second.WebView, "ready");
                 var left = await first.CreateWebViewAsync("focus-entry-left", Options(), new(0, 0, 220, 160));
@@ -45,10 +63,10 @@ internal static class MacFocusEntryChecks
                 var right = await first.CreateWebViewAsync("focus-entry-right", Options(), new(240, 0, 220, 160));
                 await Read(right, "ready");
                 DesktopWebView[] views = [first.WebView, left, right, second.WebView];
-                await Fence(session, first);
+                await Fence(session, first, requireNotKey: !waitForActivation);
                 await first.FocusAsync();
-                await InspectAll(first.WebView);
                 var mainRoot = await NativeRoot(first);
+                await InspectAll(first.WebView, mainRoot);
                 await Prepare(first.WebView);
                 // Observe transfers after initial application activation has settled.
                 // Startup may report a key window before the application becomes active.
@@ -56,27 +74,26 @@ internal static class MacFocusEntryChecks
                 using var secondEvents = second.Subscribe(change => Observe(second, change));
 
                 await left.FocusAsync();
-                await InspectAll(left);
                 var leftRoot = await NativeRoot(first);
                 Require(leftRoot != mainRoot, "Child entry retained the main WK responder.");
+                await InspectAll(left, leftRoot);
                 await Prepare(left);
 
                 await right.FocusAsync();
-                await InspectAll(right);
                 var rightRoot = await NativeRoot(first);
                 Require(rightRoot != leftRoot && rightRoot != mainRoot, "Sibling entry retained another WK responder.");
+                await InspectAll(right, rightRoot);
                 await Prepare(right);
 
                 await left.FocusAsync();
-                await InspectAll(left, selection: true);
-                Require(await NativeRoot(first) == leftRoot, "Programmatic child re-entry selected another native WK view.");
+                await InspectAll(left, leftRoot, selection: true);
 
                 await Fence(session, second, first);
                 await second.FocusAsync();
                 await WindowEvents(session, first, second);
-                await InspectAll(second.WebView);
                 var secondRoot = await NativeRoot(second);
                 Require(secondRoot != mainRoot && secondRoot != leftRoot && secondRoot != rightRoot, "Owned windows shared a WK responder.");
+                await InspectAll(second.WebView, secondRoot);
                 Require(!(await first.GetSnapshotAsync()).Focused && (await second.GetSnapshotAsync()).Focused,
                     "Window activation did not transfer between the two owned windows.");
 
@@ -84,11 +101,10 @@ internal static class MacFocusEntryChecks
                 await first.FocusAsync();
                 await WindowEvents(session, second, first);
                 await first.WebView.FocusAsync();
-                await InspectAll(first.WebView, selection: true);
-                Require(await NativeRoot(first) == mainRoot, "Programmatic main re-entry selected another native WK view.");
+                await InspectAll(first.WebView, mainRoot, selection: true);
 
                 await right.FocusAsync();
-                await InspectAll(right, selection: true);
+                await InspectAll(right, rightRoot, selection: true);
                 foreach (var view in views)
                 {
                     var capabilities = await view.GetInputCapabilitiesAsync();
@@ -99,7 +115,7 @@ internal static class MacFocusEntryChecks
                         try { await view.FocusAsync(direction); throw new InvalidOperationException("Unsupported directional entry succeeded."); }
                         catch (NotSupportedException) { }
                         Require(await NativeRoot(first) == rightRoot, "Rejected directional entry changed the native WK responder.");
-                        await InspectAll(right, selection: true);
+                        await InspectAll(right, rightRoot, selection: true);
                     }
                 }
 
@@ -108,14 +124,31 @@ internal static class MacFocusEntryChecks
                     if (change.Kind == WindowEventKind.FocusChanged)
                         Require(focusEvents.Writer.TryWrite((window.Id, change.Snapshot.Focused)), "Unexpected focus event overflow.");
                 }
-                async Task InspectAll(DesktopWebView selected, bool selection = false)
+                async Task InspectAll(DesktopWebView selected, nint expectedRoot, bool selection = false)
                 {
-                    foreach (var view in views)
+                    var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                    while (true)
                     {
-                        await view.EvaluateAsync("void this.focusEntry.snapshot('inspect');");
-                        var probe = await Read(view, "inspect");
-                        Require(probe.Focused == ReferenceEquals(view, selected), "Another WK document retained focus.");
-                        if (selection && ReferenceEquals(view, selected)) AssertSelection(probe);
+                        Require(await NativeRoot(selected.Parent) == expectedRoot, "Programmatic entry selected another native WK responder.");
+                        var mismatches = new List<string>();
+                        FocusEntryProbe? selectedProbe = null;
+                        foreach (var view in views)
+                        {
+                            await view.EvaluateAsync("void this.focusEntry.snapshot('inspect');");
+                            var probe = await Read(view, "inspect");
+                            var expected = ReferenceEquals(view, selected);
+                            if (probe.Focused != expected)
+                                mismatches.Add($"view={view.Id} expected={expected} observed={probe.Focused}");
+                            if (expected) selectedProbe = probe;
+                        }
+                        Require(await NativeRoot(selected.Parent) == expectedRoot, "The native WK responder changed during document focus observation.");
+                        if (mismatches.Count == 0)
+                        {
+                            if (selection) AssertSelection(selectedProbe!);
+                            return;
+                        }
+                        Require(elapsed.Elapsed < TimeSpan.FromSeconds(5), "WK document focus did not settle: " + string.Join("; ", mismatches));
+                        await Task.Delay(20);
                     }
                 }
                 async Task<nint> NativeRoot(DesktopWindow window) => await session.Dispatcher.InvokeAsync(() =>
@@ -137,14 +170,15 @@ internal static class MacFocusEntryChecks
                 "Unexpected focus probe source or stage.");
             return owned.Probe;
         }
-        async Task Fence(DesktopSession session, DesktopWindow target, DesktopWindow? previous = null)
+        async Task Fence(DesktopSession session, DesktopWindow target, DesktopWindow? previous = null, bool requireNotKey = true)
         {
             await session.Dispatcher.InvokeAsync(() =>
             {
                 // Check real AppKit state in the same turn that retires prior queued
                 // notifications. A deferred native notification captures fresh native
                 // state when published; it cannot supply a pre-transfer target=true.
-                Require(!MacFocusResponder.IsKeyWindow(((INativeWindowHandle)target.Host).Handle), "Focus target was already the native key window before the transfer.");
+                if (requireNotKey)
+                    Require(!MacFocusResponder.IsKeyWindow(((INativeWindowHandle)target.Host).Handle), "Focus target was already the native key window before the transfer.");
                 if (previous is not null)
                     Require(MacFocusResponder.IsKeyWindow(((INativeWindowHandle)previous.Host).Handle), "Previous owned window lost native key status before the transfer.");
                 while (focusEvents.Reader.TryRead(out _)) { }

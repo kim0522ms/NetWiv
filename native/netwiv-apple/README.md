@@ -2,9 +2,16 @@
 
 This arm64 macOS 12+ Objective-C shim forwards AppKit/WebKit delegate methods,
 copies WebKit response bytes into `NSData`, contains exceptions from task progress
-methods, and exposes C ABI version 7. Endpoint decoding, authorization policy,
+methods, and exposes C ABI version 8. Endpoint decoding, authorization policy,
 document authority and scheme-task ownership live in .NET. The native binary
 reply adapter holds only its exact view's transport lease and two frame copies.
+ABI 8 adds terminal navigation-failure forwarding for the exact active
+`WKNavigation`. Superseded navigation and explicit Stop callbacks do not revoke
+the surviving document. A failed provisional load preserves the authority of
+the still-authenticated committed DOM until a real replacement commits; an
+initial unauthenticated or committed-load failure closes the view. Queued
+failure cleanup also checks the native navigation-admission/start generation,
+so it cannot close a newer provisional load before that load commits.
 
 Framework maintainers build the shim on macOS with the Apple SDK:
 
@@ -18,8 +25,11 @@ sh tests/NetWiv.Desktop.MacOS.Services.Tests/run-native-menu-tests.sh
 sh tests/NetWiv.Desktop.MacOS.Services.Tests/run-native-menu-tests.sh --foreign-services
 sh tests/NetWiv.Desktop.MacOS.Smoke/run-native-focus-tests.sh
 sh tests/NetWiv.Desktop.MacOS.Smoke/run-native-binary-tests.sh
+sh tests/NetWiv.Desktop.MacOS.Smoke/run-native-navigation-tests.sh
 dotnet run --project tests/NetWiv.Desktop.MacOS.Smoke -- --focus-policy
 dotnet run --project tests/NetWiv.Desktop.MacOS.Smoke -- --binary-replies
+dotnet run --project tests/NetWiv.Desktop.MacOS.Smoke -- --navigation-failures
+dotnet run --project tests/NetWiv.Desktop.MacOS.Services.Tests -- --images
 dotnet publish tests/NetWiv.Desktop.MacOS.Smoke -c Release -r osx-arm64 \
   -p:PublishAot=true -o artifacts/apple-smoke-aot
 artifacts/apple-smoke-aot/NetWiv.Desktop.MacOS.Smoke
@@ -177,10 +187,13 @@ Window focusability controls new key/main-window acquisition independently of
 enabled state and does not force an existing focus target to blur.
 This is an OS window acquisition policy, not a guarantee about WebKit DOM
 `document.hasFocus()` or `activeElement`, and it is not a guest authorization
-boundary. Activation uses one public `activateIgnoringOtherApps:YES` request;
+boundary. Activation uses one public
+`NSRunningApplication.activateWithOptions:NSApplicationActivateIgnoringOtherApps` request;
 the scoped deprecation suppression preserves explicit foreground acquisition on
 newer AppKit versions where the cooperative `activate` request may leave the
-application inactive. OS refusal remains observable, with no activation retry or
+application inactive. The native Boolean result is propagated: OS refusal fails
+explicit focus immediately and skips key-window/browser entry. An accepted
+request still awaits the exact owned-window acknowledgment. There is no activation retry or
 heartbeat. Explicit window focus waits for the owned key-window/application-active
 event before browser entry, with a five-second deadline and caller cancellation.
 Initial activation is a one-time best-effort request after state and visibility are

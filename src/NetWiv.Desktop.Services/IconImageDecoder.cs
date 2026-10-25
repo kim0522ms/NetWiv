@@ -81,6 +81,7 @@ internal static class IconImageDecoder
         var maskLength = maskStride * height;
         if (payload.Length < pixelEnd || (payload.Length > pixelEnd && payload.Length - pixelEnd < maskLength))
             throw new InvalidDataException("The ICO DIB pixel rows or transparency mask are incomplete.");
+        var standardBgra = bits == 32 && red == 0xFF0000 && green == 0xFF00 && blue == 0xFF && alpha is 0 or 0xFF000000;
         var rgba = new byte[width * height * 4];
         for (var y = 0; y < height; y++) for (var x = 0; x < width; x++)
         {
@@ -88,7 +89,12 @@ internal static class IconImageDecoder
             var at = start + row * stride + x * bits / 8;
             var target = rgba.AsSpan((y * width + x) * 4, 4);
             target[3] = 255;
-            if (bits <= 8)
+            if (standardBgra)
+            {
+                target[0] = payload[at + 2]; target[1] = payload[at + 1]; target[2] = payload[at];
+                target[3] = alpha == 0 ? (byte)255 : payload[at + 3];
+            }
+            else if (bits <= 8)
             {
                 var index = indices is null ? (payload[at] >> (8 - bits - x * bits % 8)) & ((1 << bits) - 1) : indices[row * width + x];
                 if (index >= colors) throw new InvalidDataException("An ICO DIB pixel references an absent palette entry.");

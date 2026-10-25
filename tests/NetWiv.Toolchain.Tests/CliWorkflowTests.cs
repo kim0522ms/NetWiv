@@ -1,0 +1,311 @@
+using System.Diagnostics;
+using System.Text.Json;
+using NetWiv.Toolchain;
+
+internal static class CliWorkflowTests
+{
+    public static async Task<int> RunServerAsync(string url, string processFile, string childFile)
+    {
+        using var child = ProcessRunner.Start(new() { FileName = "dotnet", Arguments = [typeof(Program).Assembly.Location, "--child", "wait", childFile] }, Environment.CurrentDirectory);
+        File.WriteAllText(processFile, Environment.ProcessId.ToString());
+        await Task.Delay(250);
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, new Uri(url).Port);
+        try
+        {
+            listener.Start();
+            while (true)
+            {
+                using var client = await listener.AcceptTcpClientAsync();
+                using var stream = client.GetStream();
+                using var reader = new StreamReader(stream, leaveOpen: true);
+                while (await reader.ReadLineAsync() is { Length: > 0 }) { }
+                await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"u8.ToArray());
+            }
+        }
+        finally
+        {
+            listener.Stop();
+            if (!child.HasExited) child.Kill(entireProcessTree: true);
+            await child.WaitForExitAsync();
+        }
+    }
+
+    public static async Task<int> RunAsync(string[] args, Action<string, string, string> prepareDesktopFixture)
+    {
+        var temporary = Path.Combine(FixturePaths.TemporaryBase, "netwiv-workflows-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temporary);
+        var sdkPin = Path.Combine(RepositoryRoot(), "global.json");
+        if (File.Exists(sdkPin)) File.Copy(sdkPin, Path.Combine(temporary, "global.json"));
+        var count = 0;
+        try
+        {
+            var root = Path.Combine(temporary, "existing frontend");
+            Directory.CreateDirectory(Path.Combine(root, "dist"));
+            foreach (var name in new[] { "package.json", "README.md", ".gitignore", "NuGet.Config", "dist/index.html" })
+                File.WriteAllText(Path.Combine(root, name), "preserve " + name);
+            var original = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).ToDictionary(file => file, File.ReadAllBytes);
+            Check(await ToolchainCli.RunAsync(["init", root, "--integrate", "--assets", "dist", "--version", "0.1.0-dev", "--framework-source", RepositoryRoot()]) == 0);
+            foreach (var pair in original) Check(File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value));
+            var configuration = DesktopConfiguration.Load(root);
+            Check(configuration.Project == "src-netwiv/App.csproj" && configuration.AssetsDirectory == "dist");
+            Check(File.Exists(Path.Combine(root, "src-netwiv/frontend/netwiv-desktop/index.js")));
+            Passed("existing frontend integration preserves every original file");
+
+            foreach (var conflict in new[] { "src-netwiv", "netwiv.conf.json", "NuGet.Config" })
+            {
+                var target = Path.Combine(temporary, "conflict-" + conflict.Replace('.', '-'));
+                Directory.CreateDirectory(target);
+                File.WriteAllText(Path.Combine(target, conflict), "preserve");
+                Throws<IOException>(() => Starter.Integrate(target, "dist", "0.1.0-dev", source: "https://example.invalid/feed"));
+                Check(Directory.EnumerateFileSystemEntries(target).Count() == 1);
+            }
+            var invalid = Path.Combine(temporary, "invalid"); Directory.CreateDirectory(invalid);
+            Throws<ArgumentException>(() => Starter.Integrate(invalid, "dist", "bad-version"));
+            Throws<InvalidDataException>(() => Starter.Integrate(invalid, "../outside", "0.1.0-dev"));
+            Check(!Directory.EnumerateFileSystemEntries(invalid).Any());
+            Passed("integration conflicts and invalid inputs produce no partial host");
+
+            var configs = Path.Combine(root, "config"); Directory.CreateDirectory(configs);
+            foreach (var rid in new[] { "win-x64", "linux-x64", "osx-arm64" })
+                File.WriteAllText(Path.Combine(configs, rid + ".json"), Config(rid));
+            // This evaluation-only project needs neither packages nor platform execution.
+            File.WriteAllText(Path.Combine(root, "src-netwiv/App.csproj"), """
+                <Project>
+                  <PropertyGroup>
+                    <NetWivConfigPath>$(NetWivApplicationRoot)/config/$(RuntimeIdentifier).json</NetWivConfigPath>
+                    <NetWivConfigPath Condition="'$(Configuration)' == 'Debug'">$(NetWivApplicationRoot)/config/debug.json</NetWivConfigPath>
+                  </PropertyGroup>
+                </Project>
+                """);
+            foreach (var rid in new[] { "win-x64", "linux-x64", "osx-arm64" })
+            {
+                var selected = await ProjectConfiguration.LoadAsync(root, rid);
+                Check(selected.Application.Name == rid);
+                Check(selected.ApplicationDirectory == root);
+                Check(selected.ConfigurationPath == Path.Combine(configs, rid + ".json"));
+                Check(DesktopConfiguration.ResolveChild(root, selected.AssetsDirectory) == Path.Combine(root, "dist"));
+            }
+            var explicitFile = Path.Combine(configs, "explicit.json"); File.WriteAllText(explicitFile, Config("explicit"));
+            Check((await ProjectConfiguration.LoadAsync(root, "win-x64", "config/explicit.json")).Application.Name == "explicit");
+            File.WriteAllText(Path.Combine(configs, "debug.json"), Config("debug"));
+            Check((await ProjectConfiguration.LoadAsync(root, "win-x64", buildConfiguration: "Debug")).Application.Name == "debug");
+            Passed("RID-conditioned MSBuild selection and explicit config keep the frontend application root");
+            File.WriteAllText(explicitFile, "{\"schemaVersion\":1,\"unknown\":true}");
+            await ThrowsAsync<JsonException>(() => ProjectConfiguration.LoadAsync(root, "win-x64", explicitFile));
+            File.WriteAllText(explicitFile, "{\"schemaVersion\":1,\"application\":{\"name\":\"first\",\"name\":\"second\"}}");
+            await ThrowsAsync<InvalidDataException>(() => ProjectConfiguration.LoadAsync(root, "win-x64", explicitFile));
+            File.WriteAllText(Path.Combine(configs, "win-x64.json"), "{}");
+            await ThrowsAsync<InvalidDataException>(() => ProjectConfiguration.LoadAsync(root, "win-x64"));
+            await ThrowsAsync<InvalidDataException>(() => ProjectConfiguration.LoadAsync(root, "win-x64", "../outside.json"));
+            File.WriteAllText(explicitFile, "{\"schemaVersion\":1,\"project\":\"Other.csproj\"}");
+            File.WriteAllText(Path.Combine(root, "Other.csproj"), "<Project/>");
+            await ThrowsAsync<InvalidDataException>(() => ProjectConfiguration.LoadAsync(root, "win-x64", explicitFile));
+            Passed("invalid or escaping selected files never fall back to the default configuration");
+
+            if (args.Contains("--workflow-consumer") || args.Contains("--workflow-managed"))
+            {
+                var app = Path.Combine(temporary, "integrated consumer"); Directory.CreateDirectory(Path.Combine(app, "dist"));
+                File.WriteAllText(Path.Combine(app, "frontend-sentinel.txt"), "preserve frontend");
+                var feed = Option("--package-feed");
+                Starter.Integrate(app, "dist", Option("--package-version") ?? "0.1.0-dev", feed is null ? RepositoryRoot() : null, feed);
+                var host = Path.Combine(app, "src-netwiv");
+                foreach (var file in Directory.EnumerateFiles(Path.Combine(host, "frontend"), "*", SearchOption.AllDirectories))
+                {
+                    var target = Path.Combine(app, "dist", Path.GetRelativePath(Path.Combine(host, "frontend"), file));
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!); File.Copy(file, target);
+                }
+                prepareDesktopFixture(app, host, Path.Combine(app, "dist"));
+                Directory.CreateDirectory(Path.Combine(app, "config"));
+                var selected = Path.Combine(app, "config", "native.json");
+                File.WriteAllText(selected, "{\"schemaVersion\":1,\"project\":\"src-netwiv/App.csproj\",\"assetsDirectory\":\"dist\",\"application\":{\"name\":\"Selected integration\",\"version\":\"2.3.4\"}}");
+                foreach (var aot in args.Contains("--workflow-managed") ? new[] { false } : new[] { false, true })
+                {
+                    var arguments = new List<string> { typeof(ToolchainCli).Assembly.Location, "build", "--directory", app, "--config", selected };
+                    if (aot) arguments.Add("--aot");
+                    using var buildTimeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+                    await ConsumerProcess.RunAsync(new() { FileName = "dotnet", Arguments = arguments.ToArray() }, app, buildTimeout.Token);
+                    var output = Path.Combine(app, "artifacts", ToolchainCli.HostRid(), aot ? "aot" : "managed");
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+                    await ProcessRunner.RunAsync(new() { FileName = Path.Combine(output, OperatingSystem.IsWindows() ? "App.exe" : "App") }, app, timeout.Token);
+                    if (OperatingSystem.IsWindows())
+                    {
+                        var version = FileVersionInfo.GetVersionInfo(Path.Combine(output, "App.exe"));
+                        Check(version.ProductName == "Selected integration" && version.FileVersion == "2.3.4.0");
+                    }
+                    Check(File.ReadAllText(Path.Combine(app, "frontend-sentinel.txt")) == "preserve frontend");
+                    if (feed is not null)
+                    {
+                        using var assets = JsonDocument.Parse(File.ReadAllText(Path.Combine(host, "obj/project.assets.json")));
+                        var folders = assets.RootElement.GetProperty("packageFolders").EnumerateObject().Select(item => Path.GetFullPath(item.Name).TrimEnd(Path.DirectorySeparatorChar)).ToArray();
+                        Check(folders.Length == 1 && folders[0] == Path.Combine(app, ".netwiv/packages").Replace('/', Path.DirectorySeparatorChar));
+                    }
+                    Passed("integrated " + (aot ? "AOT" : "managed") + " consumer executes actual frontend IPC");
+                }
+            }
+            if (args.Contains("--dev-aot") || args.Contains("--dev-managed"))
+            {
+                if (Option("--package-feed") is { } feed && !args.Contains("--isolated-watcher"))
+                {
+                    var version = Option("--package-version") ?? throw new ArgumentException("Package watcher checks require --package-version.");
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(10));
+                    await ConsumerProcess.RunAsync(new() { FileName = "dotnet", Arguments = [typeof(Program).Assembly.Location, "--child", "watcher", Path.GetFullPath(feed), version, args.Contains("--dev-aot") ? "--dev-aot" : "--dev-managed"] }, temporary, timeout.Token);
+                    count += args.Contains("--dev-aot") ? 2 : 1;
+                }
+                else
+                {
+                    await WatchAsync(false);
+                    if (args.Contains("--dev-aot")) await WatchAsync(true);
+                }
+            }
+            return count;
+
+            string? Option(string key)
+            {
+                var index = Array.IndexOf(args, key); return index < 0 ? null : PathOption(index + 1);
+                string PathOption(int value) => value < args.Length ? args[value] : throw new ArgumentException(key + " requires a value.");
+            }
+            void Passed(string name) { count++; Console.WriteLine("PASS: " + name); }
+
+            async Task WatchAsync(bool aot)
+            {
+                var app = Path.Combine(temporary, aot ? "aot watcher" : "managed watcher");
+                var sdk = Path.Combine(RepositoryRoot(), "src", "NetWiv.Desktop.Sdk");
+                string Xml(string value) => System.Security.SecurityElement.Escape(value)!;
+                var feed = Option("--package-feed");
+                var version = Option("--package-version");
+                if (feed is not null)
+                {
+                    var packageVersion = version ?? throw new ArgumentException("Package watcher checks require --package-version.");
+                    Starter.Create(app, packageVersion, source: feed);
+                    File.WriteAllText(Path.Combine(app, "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net8.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings></PropertyGroup><ItemGroup><PackageReference Include=\"NetWiv.Desktop.Sdk\" Version=\"" + Xml(packageVersion) + "\" PrivateAssets=\"all\"/><PackageReference Include=\"NetWiv.Desktop\" Version=\"" + Xml(packageVersion) + "\"/></ItemGroup></Project>");
+                }
+                else
+                {
+                    Directory.CreateDirectory(Path.Combine(app, "wwwroot"));
+                    File.WriteAllText(Path.Combine(app, "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><Import Project=\"" + Xml(Path.Combine(sdk, "buildTransitive/NetWiv.Desktop.Sdk.props")) + "\"/><PropertyGroup><TargetFramework>net8.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings></PropertyGroup><ItemGroup><ProjectReference Include=\"" + Xml(Path.Combine(sdk, "NetWiv.Desktop.Sdk.csproj")) + "\" ReferenceOutputAssembly=\"false\" GlobalPropertiesToRemove=\"RuntimeIdentifier;SelfContained;PublishAot\"/><ProjectReference Include=\"" + Xml(Path.Combine(RepositoryRoot(), "src/NetWiv.Desktop/NetWiv.Desktop.csproj")) + "\"/></ItemGroup><Import Project=\"" + Xml(Path.Combine(sdk, "buildTransitive/NetWiv.Desktop.Sdk.targets")) + "\"/></Project>");
+                }
+                var reservedPort = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+                reservedPort.Start();
+                var url = "http://127.0.0.1:" + ((System.Net.IPEndPoint)reservedPort.LocalEndpoint).Port + "/";
+                reservedPort.Stop();
+                var serverPid = Path.Combine(temporary, (aot ? "aot" : "managed") + "-server.pid");
+                var serverChildPid = serverPid + ".child";
+                File.WriteAllText(Path.Combine(app, "netwiv.conf.json"), JsonSerializer.Serialize(new
+                {
+                    schemaVersion = 1,
+                    beforeBuild = new { fileName = "dotnet", arguments = new[] { typeof(Program).Assembly.Location, "--child", "assets", Path.Combine(app, "wwwroot/generated.txt") } },
+                    devServer = new { command = new { fileName = "dotnet", arguments = new[] { typeof(Program).Assembly.Location, "--child", "server", url, serverPid, serverChildPid } }, readyUrl = url }
+                }));
+                var launched = Path.Combine(temporary, aot ? "aot-launches" : "managed-launches");
+                var source = Path.Combine(app, "Program.cs");
+                var literal = JsonSerializer.Serialize(launched);
+                string Program(int generation) => "#if !DEBUG\n#error Development must use Debug semantics\n#endif\n" +
+                    "if (System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported != " + (aot ? "false" : "true") + ") return 8;\n" +
+                    "if (Environment.GetEnvironmentVariable(\"NETWIV_DESKTOP_DEV_URL\") != " + JsonSerializer.Serialize(url) + ") return 9;\n" +
+                    "File.AppendAllText(" + literal + ", \"" + generation + " \" + Environment.ProcessId + \"\\n\"); await Task.Delay(Timeout.Infinite); return 0;";
+                File.WriteAllText(source, Program(1));
+                using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+                var command = new List<string> { "dev", "--directory", app }; if (aot) command.Add("--aot");
+                var originalError = Console.Error;
+                using var errors = new BuildFailureWriter(originalError);
+                Console.SetError(errors);
+                var running = ToolchainCli.RunAsync(command.ToArray(), timeout.Token);
+                var pids = new List<int>();
+                try
+                {
+                    await WaitFor(1);
+                    await WaitUntil(() => File.Exists(serverPid) && File.Exists(serverChildPid));
+                    pids.Add(int.Parse(File.ReadAllText(serverPid))); pids.Add(int.Parse(File.ReadAllText(serverChildPid)));
+                    Directory.CreateDirectory(Path.Combine(app, ".netwiv/packages"));
+                    File.WriteAllText(Path.Combine(app, ".netwiv/packages/ignored.txt"), "ignored cache change");
+                    await Task.Delay(500, timeout.Token);
+                    Check(File.ReadAllLines(launched).Length == 1);
+                    var held = Path.Combine(app, "bin", "held.cs");
+                    File.Move(source, held);
+                    await errors.Failed.Task.WaitAsync(timeout.Token);
+                    await WaitUntil(() => !Alive(pids[0]));
+                    Check(File.ReadAllLines(launched).Length == 1);
+                    File.WriteAllText(held, Program(2));
+                    File.Move(held, source);
+                    await WaitFor(2);
+                    errors.Failed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    File.WriteAllText(source, "invalid C# source");
+                    await errors.Failed.Task.WaitAsync(timeout.Token);
+                    Check(File.ReadAllLines(launched).Length == 2);
+                    File.WriteAllText(source, Program(3));
+                    await WaitFor(3);
+                }
+                finally { timeout.Cancel(); try { await running; } finally { Console.SetError(originalError); } }
+                Check(await running == 130);
+                await WaitUntil(() => pids.All(pid => !Alive(pid)), CancellationToken.None);
+                if (feed is not null)
+                {
+                    using var assets = JsonDocument.Parse(File.ReadAllText(Path.Combine(app, "obj/project.assets.json")));
+                    var folders = assets.RootElement.GetProperty("packageFolders").EnumerateObject().Select(item => Path.GetFullPath(item.Name).TrimEnd(Path.DirectorySeparatorChar)).ToArray();
+                    Check(folders.Length == 1 && folders[0] == Path.Combine(app, ".netwiv/packages").Replace('/', Path.DirectorySeparatorChar));
+                    Check(assets.RootElement.GetProperty("libraries").GetProperty("NetWiv.Desktop.Sdk/" + version).GetProperty("type").GetString() == "package");
+                }
+                Passed((feed is null ? "source " : "packaged ") + (aot ? "AOT" : "managed") + " real watcher uses Debug/readiness, handles moves into/out of ignored output, rejects stale builds, repairs and cancels app/server/child processes");
+
+                async Task WaitFor(int generation)
+                {
+                    await WaitUntil(() =>
+                    {
+                        if (running.IsCompleted) throw new InvalidOperationException("The watcher exited before the expected generation.");
+                        if (!File.Exists(launched)) return false;
+                        string[] lines;
+                        try { lines = File.ReadAllLines(launched); }
+                        catch (IOException) { return false; }
+                        var found = false;
+                        foreach (var line in lines)
+                        {
+                            var parts = line.Split(' ');
+                            if (parts.Length != 2 || !int.TryParse(parts[1], out var pid)) continue;
+                            if (!pids.Contains(pid)) pids.Add(pid);
+                            if (parts[0] == generation.ToString()) found = true;
+                        }
+                        return found;
+                    });
+                }
+                async Task WaitUntil(Func<bool> check, CancellationToken? token = null)
+                {
+                    for (var index = 0; index < (token is null ? 1800 : 50); index++) { if (check()) return; await Task.Delay(100, token ?? timeout.Token); }
+                    throw new InvalidOperationException("The watcher did not reach its expected state.");
+                }
+            }
+        }
+        finally
+        {
+            if (Path.GetDirectoryName(temporary) != FixturePaths.TemporaryBase) throw new InvalidOperationException("Unexpected workflow fixture directory.");
+            for (var attempt = 0; ; attempt++)
+            {
+                try { Directory.Delete(temporary, recursive: true); break; }
+                catch (IOException) when (attempt < 149) { await Task.Delay(100); }
+                catch (UnauthorizedAccessException) when (attempt < 149) { await Task.Delay(100); }
+            }
+        }
+    }
+
+    private sealed class BuildFailureWriter(TextWriter inner) : TextWriter
+    {
+        public TaskCompletionSource Failed { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override System.Text.Encoding Encoding => inner.Encoding;
+        public override void WriteLine(string? value)
+        {
+            inner.WriteLine(value);
+            if (value?.Contains("Waiting for a source change.", StringComparison.Ordinal) == true) Failed.TrySetResult();
+        }
+    }
+
+    private static string Config(string name) => "{\"schemaVersion\":1,\"project\":\"src-netwiv/App.csproj\",\"assetsDirectory\":\"dist\",\"application\":{\"name\":\"" + name + "\"}}";
+    private static bool Alive(int pid) { try { using var process = Process.GetProcessById(pid); return !process.HasExited; } catch (ArgumentException) { return false; } }
+    private static void Check(bool condition) { if (!condition) throw new InvalidOperationException("CLI workflow assertion failed."); }
+    private static void Throws<T>(Action action) where T : Exception { try { action(); } catch (T) { return; } throw new InvalidOperationException("Expected " + typeof(T).Name); }
+    private static async Task ThrowsAsync<T>(Func<Task> action) where T : Exception { try { await action(); } catch (T) { return; } throw new InvalidOperationException("Expected " + typeof(T).Name); }
+    private static string RepositoryRoot()
+    {
+        var current = new DirectoryInfo(AppContext.BaseDirectory);
+        while (current is not null && !File.Exists(Path.Combine(current.FullName, "NetWiv.sln"))) current = current.Parent;
+        return current?.FullName ?? throw new InvalidOperationException("Run workflow checks from a repository build.");
+    }
+}

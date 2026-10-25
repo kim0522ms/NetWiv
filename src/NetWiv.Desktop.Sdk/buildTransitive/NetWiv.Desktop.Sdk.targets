@@ -1,0 +1,82 @@
+<Project>
+  <PropertyGroup>
+    <NetWivApplicationRoot Condition="'$(NetWivApplicationRoot)' == ''">$(MSBuildProjectDirectory)</NetWivApplicationRoot>
+    <NetWivAssetsDirectory Condition="'$(NetWivAssetsDirectory)' == ''">$(NetWivApplicationRoot)/wwwroot</NetWivAssetsDirectory>
+    <NetWivConfigPath Condition="'$(NetWivConfigPath)' == ''">$(NetWivApplicationRoot)/netwiv.conf.json</NetWivConfigPath>
+    <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+    <CompilerGeneratedFilesOutputPath>$(BaseIntermediateOutputPath)$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/netwiv-generated</CompilerGeneratedFilesOutputPath>
+    <NetWivDesktopFrontendOutput Condition="'$(NetWivDesktopFrontendOutput)' == ''">$(BaseIntermediateOutputPath)$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/netwiv-frontend</NetWivDesktopFrontendOutput>
+    <_NetWivDesktopTaskAssembly>$(MSBuildThisFileDirectory)../tools/net8.0/NetWiv.Desktop.Sdk.dll</_NetWivDesktopTaskAssembly>
+    <_NetWivDesktopTaskAssembly Condition="!Exists('$(_NetWivDesktopTaskAssembly)')">$(MSBuildThisFileDirectory)../bin/$(Configuration)/net8.0/NetWiv.Desktop.Sdk.dll</_NetWivDesktopTaskAssembly>
+  </PropertyGroup>
+  <UsingTask TaskName="NetWiv.Desktop.Sdk.StageDesktopAssets" AssemblyFile="$(_NetWivDesktopTaskAssembly)" />
+  <UsingTask TaskName="NetWiv.Desktop.Sdk.DesktopBuildMetadata" AssemblyFile="$(_NetWivDesktopTaskAssembly)" />
+  <UsingTask TaskName="NetWiv.Desktop.Sdk.ExportDesktopFrontend" AssemblyFile="$(_NetWivDesktopTaskAssembly)" />
+  <UsingTask TaskName="NetWiv.Desktop.Sdk.StageDesktopResources" AssemblyFile="$(_NetWivDesktopTaskAssembly)" />
+  <UsingTask TaskName="NetWiv.Desktop.Sdk.GenerateInstalledPlugins" AssemblyFile="$(_NetWivDesktopTaskAssembly)" />
+  <UsingTask TaskName="NetWiv.Desktop.Sdk.WriteDesktopDeploymentManifest" AssemblyFile="$(_NetWivDesktopTaskAssembly)" />
+  <UsingTask TaskName="NetWiv.Desktop.Sdk.QuoteUnixNativeLibraries" AssemblyFile="$(_NetWivDesktopTaskAssembly)" />
+  <!-- The .NET 8 Unix NativeAOT target passes NativeLibrary items directly to a shell command. -->
+  <Target Name="NetWivQuoteUnixNativeLibraries" BeforeTargets="LinkNative" Condition="'$(PublishAot)' == 'true' and '$(OS)' != 'Windows_NT'">
+    <ItemGroup><_NetWivQuotedLinkerArguments Remove="@(_NetWivQuotedLinkerArguments)" /></ItemGroup>
+    <NetWiv.Desktop.Sdk.QuoteUnixNativeLibraries Arguments="@(LinkerArg)" NativeLibraries="@(NativeLibrary)">
+      <Output TaskParameter="QuotedArguments" ItemName="_NetWivQuotedLinkerArguments" />
+    </NetWiv.Desktop.Sdk.QuoteUnixNativeLibraries>
+    <ItemGroup>
+      <LinkerArg Remove="@(LinkerArg)" />
+      <LinkerArg Include="@(_NetWivQuotedLinkerArguments)" />
+    </ItemGroup>
+  </Target>
+  <Target Name="NetWivValidateApplicationAssemblyName" BeforeTargets="PrepareForBuild" Condition="'$(NetWivApplicationAssemblyName)' != ''">
+    <Error Condition="!$([System.String]::Equals('$(AssemblyName)', '$(NetWivApplicationAssemblyName)', System.StringComparison.Ordinal))" Code="NETWIV001" Text="AssemblyName '$(AssemblyName)' conflicts with application.executableName '$(NetWivApplicationAssemblyName)'. Remove the explicit AssemblyName property or make it match application.executableName. Source references must import NetWiv.Desktop.Sdk.props before application properties." />
+  </Target>
+  <Target Name="NetWivExcludeEmittedDesktopSources" BeforeTargets="CoreCompile">
+    <PropertyGroup><_NetWivEmitterRelative>$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)', '$(CompilerGeneratedFilesOutputPath)'))</_NetWivEmitterRelative></PropertyGroup>
+    <ItemGroup><Compile Remove="obj/**/netwiv-generated/**/*.cs;$(_NetWivEmitterRelative)/**/*.cs;$(CompilerGeneratedFilesOutputPath)/**/*.cs;$(MSBuildProjectDirectory)/obj/**/netwiv-generated/**/*.cs" /></ItemGroup>
+  </Target>
+  <Target Name="NetWivResolveDesktopFrontendContract">
+    <ItemGroup><_NetWivDesktopContract Include="$(CompilerGeneratedFilesOutputPath)/**/NetWivDesktopFrontendContract.g.cs" /></ItemGroup>
+  </Target>
+  <Target Name="NetWivGenerateInstalledPlugins" BeforeTargets="CoreCompile" DependsOnTargets="NetWivExcludeEmittedDesktopSources" Condition="'$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <_NetWivInstalledPluginsDirectory>$(IntermediateOutputPath)netwiv-plugins</_NetWivInstalledPluginsDirectory>
+      <_NetWivInstalledPluginsRelative>$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)', '$(_NetWivInstalledPluginsDirectory)'))</_NetWivInstalledPluginsRelative>
+    </PropertyGroup>
+    <ItemGroup><Compile Remove="obj/**/netwiv-plugins/**/*.cs;$(MSBuildProjectDirectory)/obj/**/netwiv-plugins/**/*.cs;$(_NetWivInstalledPluginsRelative)/**/*.cs;$(_NetWivInstalledPluginsDirectory)/**/*.cs" /></ItemGroup>
+    <NetWiv.Desktop.Sdk.GenerateInstalledPlugins References="@(PackageReference);@(ProjectReference)" RuntimeReferences="@(ReferencePath)" OutputFile="$(_NetWivInstalledPluginsDirectory)/InstalledPlugins.g.cs">
+      <Output TaskParameter="GeneratedSource" ItemName="_NetWivInstalledPluginSource" />
+    </NetWiv.Desktop.Sdk.GenerateInstalledPlugins>
+    <ItemGroup><Compile Include="@(_NetWivInstalledPluginSource)" /></ItemGroup>
+  </Target>
+  <Target Name="NetWivExportDesktopFrontend" AfterTargets="CoreCompile" DependsOnTargets="NetWivResolveDesktopFrontendContract"
+          Inputs="@(_NetWivDesktopContract);$(_NetWivDesktopTaskAssembly)" Outputs="$(NetWivDesktopFrontendOutput)/endpoints.ts;$(NetWivDesktopFrontendOutput)/endpoints.schema.json"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <NetWiv.Desktop.Sdk.ExportDesktopFrontend GeneratedDirectory="$(CompilerGeneratedFilesOutputPath)" OutputDirectory="$(NetWivDesktopFrontendOutput)" />
+  </Target>
+  <Target Name="NetWivDesktopBuildMetadata" BeforeTargets="GetAssemblyVersion;_SetEmbeddedWin32ManifestProperties" DependsOnTargets="ResolveProjectReferences" Condition="'$(DesignTimeBuild)' != 'true'">
+    <NetWiv.Desktop.Sdk.DesktopBuildMetadata ConfigurationPath="$(NetWivConfigPath)" ApplicationDirectory="$(NetWivApplicationRoot)" IntermediateDirectory="$(IntermediateOutputPath)" RuntimeIdentifier="$(RuntimeIdentifier)">
+      <Output TaskParameter="Product" PropertyName="Product" />
+      <Output TaskParameter="Version" PropertyName="Version" />
+      <Output TaskParameter="Version" PropertyName="InformationalVersion" />
+      <Output TaskParameter="FileVersion" PropertyName="FileVersion" />
+      <Output TaskParameter="Company" PropertyName="Company" />
+      <Output TaskParameter="Description" PropertyName="Description" />
+      <Output TaskParameter="FrontendOutput" PropertyName="_NetWivConfiguredFrontendOutput" />
+      <Output TaskParameter="AssetsDirectory" PropertyName="NetWivAssetsDirectory" />
+      <Output TaskParameter="Manifest" PropertyName="ApplicationManifest" Condition="'$(RuntimeIdentifier)' == 'win-x64'" />
+      <Output TaskParameter="Icon" PropertyName="ApplicationIcon" Condition="'$(RuntimeIdentifier)' == 'win-x64'" />
+    </NetWiv.Desktop.Sdk.DesktopBuildMetadata>
+    <PropertyGroup><NetWivDesktopFrontendOutput Condition="'$(_NetWivConfiguredFrontendOutput)' != ''">$(_NetWivConfiguredFrontendOutput)</NetWivDesktopFrontendOutput></PropertyGroup>
+  </Target>
+  <Target Name="NetWivStageDesktopBuildAssets" AfterTargets="CopyFilesToOutputDirectory" Condition="'$(DesignTimeBuild)' != 'true' and '$(IsCrossTargetingBuild)' != 'true' and '$(NetWivGenerateFrontendOnly)' != 'true'">
+    <NetWiv.Desktop.Sdk.StageDesktopAssets SourceDirectory="$(NetWivAssetsDirectory)" DestinationDirectory="$(TargetDir)wwwroot" Condition="'$(Configuration)' != 'Debug' or '$(NetWivSkipLocalAssets)' != 'true'" />
+  </Target>
+  <Target Name="NetWivStageDesktopPublishAssets" AfterTargets="Publish" Condition="'$(DesignTimeBuild)' != 'true' and '$(IsCrossTargetingBuild)' != 'true' and '$(NetWivGenerateFrontendOnly)' != 'true'">
+    <NetWiv.Desktop.Sdk.StageDesktopAssets SourceDirectory="$(NetWivAssetsDirectory)" DestinationDirectory="$(PublishDir)wwwroot" Condition="'$(Configuration)' != 'Debug' or '$(NetWivSkipLocalAssets)' != 'true'" />
+    <NetWiv.Desktop.Sdk.StageDesktopResources ConfigurationPath="$(NetWivConfigPath)" ApplicationDirectory="$(NetWivApplicationRoot)" DestinationDirectory="$(PublishDir)" />
+    <NetWiv.Desktop.Sdk.WriteDesktopDeploymentManifest PublishDirectory="$(PublishDir)" RuntimeIdentifier="$(RuntimeIdentifier)" HostRuntimeIdentifier="$(NETCoreSdkRuntimeIdentifier)" RuntimeReferences="@(ReferencePath)" />
+  </Target>
+  <ItemGroup>
+    <Watch Include="$(NetWivAssetsDirectory)/**/*" />
+  </ItemGroup>
+</Project>

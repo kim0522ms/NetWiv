@@ -290,6 +290,8 @@ Windows의 `dotnet run --project tests/NetWiv.Toolchain.Windows.Integration.Test
 managed self-contained·NativeAOT 앱을 각각 게시하고, 현재 사용자 범위의 MSI 업그레이드·파일 복구·다운그레이드 거부와
 NSIS 업그레이드·동일 버전 재설치 복구를 검사한다. 설치한 앱의 실제 IPC와 런타임 모드, 사용자 파일 보존 및 제거를 확인한다.
 WiX와 NSIS가 필요하며 per-machine 설치나 서명 검증을 대신하지 않는다.
+새 package feed를 소비하려면 같은 명령에 `--package-feed <새-feed> --package-version <정확한-version>`을 추가한다.
+이 경우 프로젝트 참조 없이 fixture 전용 NuGet cache에서 해당 버전의 desktop·SDK·generator 패키지를 복원했는지도 확인한다.
 
 Linux에서는 Toolchain 테스트에 `--consumer --desktop-packages --linux-packages --linux-upgrade-recovery --appimage-runtime <검증한-runtime>`을
 주면 managed·AOT 앱의 격리 DEB/RPM 설치·업그레이드·재설치 복구·제거를 검사한다. AppImage는 테스트 소유 파일의 교체와

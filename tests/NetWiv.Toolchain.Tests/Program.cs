@@ -109,6 +109,7 @@ try
         return 0;
     }
     count += PermissionCommandTests.Run();
+    count += LinuxPackageMetadataTests.RunPortableChecks();
     count += await UnixLinkerTests.RunAsync(directory, packageFeed, packageVersion);
     count += await CliWorkflowTests.RunAsync(args, (root, host, assets) => PrepareDesktopPackageFixture(root, host, assets));
     if (args.Contains("--workflow-only"))

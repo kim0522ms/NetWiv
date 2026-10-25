@@ -26,8 +26,20 @@ public static partial class DesktopBundler
         var root = Path.Combine(top, "SOURCES", "root");
         StageLinux(config, directory, payload, binary, root); NormalizeUnix(root);
         var spec = Path.Combine(top, "SPECS", package + ".spec");
-        var source = Shell(root).Replace("%", "%%", StringComparison.Ordinal);
-        File.WriteAllText(spec, $$"""
+        File.WriteAllText(spec, RenderRpmSpec(config, root));
+        await Run(RequireTool("rpmbuild"), ["-bb", "--define", "_topdir " + top, spec], work, cancellation).ConfigureAwait(false);
+        var built = Directory.EnumerateFiles(Path.Combine(top, "RPMS"), "*.rpm", SearchOption.AllDirectories).SingleOrDefault()
+            ?? throw new InvalidOperationException("rpmbuild did not produce one RPM artifact.");
+        var output = Path.Combine(work, Path.GetFileName(built)); File.Move(built, output);
+        return RequireArtifact(output);
+    }
+
+    internal static string RenderRpmSpec(DesktopConfiguration config, string sourceDirectory)
+    {
+        var package = LinuxName(config);
+        var source = Shell(sourceDirectory).Replace("%", "%%", StringComparison.Ordinal);
+        // Raw literal newlines follow the C# checkout; rpmbuild executes these sections with /bin/sh.
+        return ($$"""
             Name: {{package}}
             Version: {{Version(config)}}
             Release: 1
@@ -60,12 +72,7 @@ public static partial class DesktopBundler
             /usr/share/applications/{{package}}.desktop
             {{(config.Application.Integration.FileAssociations.Length == 0 ? "" : "/usr/share/mime/packages/" + package + ".xml")}}
             {{(config.Application.LinuxIcon is null ? "" : "/usr/share/icons/hicolor/" + (config.Application.LinuxIcon.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) ? "scalable" : "256x256") + "/apps/" + package + Path.GetExtension(config.Application.LinuxIcon).ToLowerInvariant())}}
-            """ + "\n");
-        await Run(RequireTool("rpmbuild"), ["-bb", "--define", "_topdir " + top, spec], work, cancellation).ConfigureAwait(false);
-        var built = Directory.EnumerateFiles(Path.Combine(top, "RPMS"), "*.rpm", SearchOption.AllDirectories).SingleOrDefault()
-            ?? throw new InvalidOperationException("rpmbuild did not produce one RPM artifact.");
-        var output = Path.Combine(work, Path.GetFileName(built)); File.Move(built, output);
-        return RequireArtifact(output);
+            """ + "\n").Replace("\r\n", "\n", StringComparison.Ordinal);
     }
 
     private static async Task<string> BuildAppImageAsync(DesktopConfiguration config, string directory, string payload, string binary, string work, CancellationToken cancellation)

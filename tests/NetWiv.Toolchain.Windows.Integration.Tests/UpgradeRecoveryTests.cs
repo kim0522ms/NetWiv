@@ -10,21 +10,22 @@ using NetWiv.Toolchain;
 [SupportedOSPlatform("windows")]
 internal static class UpgradeRecoveryTests
 {
-    internal static async Task RunAsync(string temporary)
+    internal static async Task RunAsync(string temporary, string? packageFeed = null, string packageVersion = "0.1.0-dev")
     {
-        foreach (var mode in new[] { "managed", "aot" }) await RunModeAsync(temporary, mode);
+        foreach (var mode in new[] { "managed", "aot" }) await RunModeAsync(temporary, mode, packageFeed, packageVersion);
     }
 
-    private static async Task RunModeAsync(string temporary, string mode)
+    private static async Task RunModeAsync(string temporary, string mode, string? packageFeed, string packageVersion)
     {
         var application = Path.Combine(temporary, "upgrade-application-" + mode);
         var identity = "com.netwiv.fixture.upgrade" + Guid.NewGuid().ToString("N");
-        Starter.Create(application, "0.1.0-dev", RepositoryRoot());
+        Starter.Create(application, packageVersion, packageFeed is null ? RepositoryRoot() : null, packageFeed);
         Configure(application, identity, "2.3.4");
         PrepareNativeProbe(application, mode);
         var payload = Path.Combine(temporary, mode + "-payload");
         Require(await Run("dotnet", ["publish", "App.csproj", "--disable-build-servers", "-c", "Release", "-r", "win-x64", "--self-contained", "true",
             "-p:PublishAot=" + (mode == "aot" ? "true" : "false"), "-p:NetWivApplicationAssemblyName=Fixture", "--artifacts-path", Path.Combine(temporary, mode + "-compilation"), "-o", payload, "-m:1"], application) == 0, mode + " fixture publish");
+        if (packageFeed is not null) VerifyPackageRestore(application, Path.Combine(temporary, mode + "-compilation"), packageVersion);
         Require(File.Exists(Path.Combine(payload, "Fixture.dll")) == (mode == "managed") &&
             File.Exists(Path.Combine(payload, "coreclr.dll")) == (mode == "managed"), "published " + mode + " runtime shape");
         // BundlePublishedAsync stages configured resources in its own copy, not the publish directory.
@@ -39,6 +40,23 @@ internal static class UpgradeRecoveryTests
             var newer = (await DesktopBundler.BundlePublishedAsync(application, "win-x64", payload, Path.Combine(application, format, "newer"), format, noSign: true)).Single();
             await VerifyAsync(format, formatIdentity, application, older, newer, mode, ownedFiles);
         }
+    }
+
+    private static void VerifyPackageRestore(string application, string compilation, string version)
+    {
+        Require(!XDocument.Load(Path.Combine(application, "App.csproj")).Descendants().Any(element => element.Name.LocalName == "ProjectReference"), "package-only installer fixture has no project references");
+        var assetsPath = Directory.EnumerateFiles(compilation, "project.assets.json", SearchOption.AllDirectories).Single();
+        using var assets = JsonDocument.Parse(File.ReadAllText(assetsPath));
+        var required = new HashSet<string>(new[] { "NetWiv.Desktop", "NetWiv.Desktop.Assets", "NetWiv.Desktop.Windows", "NetWiv.Desktop.Sdk", "NetWiv.Desktop.Generators" }, StringComparer.Ordinal);
+        foreach (var library in assets.RootElement.GetProperty("libraries").EnumerateObject().Where(library => library.Name.StartsWith("NetWiv.", StringComparison.Ordinal)))
+        {
+            var parts = library.Name.Split('/');
+            Require(parts.Length == 2 && parts[1] == version && library.Value.GetProperty("type").GetString() == "package", "exact owned installer package version");
+            required.Remove(parts[0]);
+        }
+        Require(required.Count == 0, "all desktop installer framework dependencies restored from packages");
+        var folders = assets.RootElement.GetProperty("packageFolders").EnumerateObject().Select(folder => Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder.Name))).ToArray();
+        Require(folders.Length == 1 && string.Equals(folders[0], Path.Combine(application, ".netwiv", "packages"), StringComparison.OrdinalIgnoreCase), "fresh fixture-only package cache");
     }
 
     private static async Task VerifyAsync(string format, string identity, string application, string older, string newer, string mode, string[] ownedFiles)
@@ -201,6 +219,7 @@ internal static class UpgradeRecoveryTests
         var info = new ProcessStartInfo(executable) { WorkingDirectory = directory, UseShellExecute = false };
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
         info.Environment["DOTNET_PROCESSOR_COUNT"] = "2";
+        info.Environment.Remove("NUGET_PACKAGES"); // Only fixture children use the scoped NuGet.Config cache.
         using var process = Process.Start(info) ?? throw new InvalidOperationException("Cannot start the owned installer fixture process.");
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         try { await process.WaitForExitAsync(timeout.Token); }

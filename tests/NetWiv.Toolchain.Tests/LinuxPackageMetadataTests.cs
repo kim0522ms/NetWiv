@@ -5,6 +5,26 @@ using NetWiv.Toolchain;
 
 internal static class LinuxPackageMetadataTests
 {
+    internal static int RunPortableChecks()
+    {
+        var config = new DesktopConfiguration
+        {
+            Application = new()
+            {
+                Identifier = "com.netwiv.lineending", Version = "2.3.4", Description = "Literal 100% fixture",
+                Integration = new() { FileAssociations = [new() { Extension = ".nwfixture", MimeType = "application/x-netwiv-fixture" }] }
+            }
+        };
+        var spec = DesktopBundler.RenderRpmSpec(config, "/owned input/O'Brien 100%");
+        Require(!spec.Contains('\r') && spec.EndsWith('\n'), "RPM spec uses LF even when C# raw literals were compiled from a CRLF checkout");
+        Require(spec.Contains("Summary: Literal 100%% fixture\n", StringComparison.Ordinal), "RPM macro literals remain escaped");
+        Require(spec.Contains("%install\nmkdir -p \"$RPM_BUILD_ROOT\"\ncp -a '/owned input/O'\"'\"'Brien 100%%'/. \"$RPM_BUILD_ROOT/\"\n", StringComparison.Ordinal), "RPM install script preserves shell argument boundaries with Unix newlines");
+        Require(spec.Contains("%post\n/usr/bin/update-desktop-database /usr/share/applications || :\n/usr/bin/update-mime-database /usr/share/mime || :\n", StringComparison.Ordinal) &&
+            spec.Contains("%postun\n/usr/bin/update-desktop-database /usr/share/applications || :\n/usr/bin/update-mime-database /usr/share/mime || :\n", StringComparison.Ordinal), "RPM metadata scripts use Unix newlines");
+        Console.WriteLine("PASS: RPM spec shell sections use LF and preserve quoted paths and literal percent signs");
+        return 1;
+    }
+
     internal static async Task RunAsync(string directory, string appImageRuntime)
     {
         if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Linux package metadata requires Linux packaging tools.");

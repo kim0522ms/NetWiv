@@ -6,6 +6,34 @@ using Microsoft.Win32;
 using NetWiv.Toolchain;
 using NetWiv.Desktop.Integration;
 
+var options = new List<string>();
+string? packageFeed = null;
+string? packageVersion = null;
+for (var index = 0; index < args.Length; index++)
+{
+    var option = args[index];
+    if (option is "--package-feed" or "--package-version")
+    {
+        if (++index >= args.Length || string.IsNullOrWhiteSpace(args[index]) || args[index].StartsWith("--", StringComparison.Ordinal))
+            throw new ArgumentException(option + " requires a nonempty value.");
+        if (option == "--package-feed")
+        {
+            if (packageFeed is not null) throw new ArgumentException("Duplicate package feed.");
+            packageFeed = Path.GetFullPath(args[index]);
+        }
+        else
+        {
+            if (packageVersion is not null) throw new ArgumentException("Duplicate package version.");
+            packageVersion = args[index];
+        }
+    }
+    else if (option is "--nsis-lifecycle" or "--msi-lifecycle" or "--compile-installers" or "--upgrade-recovery") options.Add(option);
+    else throw new ArgumentException("Unknown installer test option.");
+}
+if (packageFeed is not null && (!Directory.Exists(packageFeed) || !options.Contains("--upgrade-recovery")))
+    throw new ArgumentException("An existing package feed requires --upgrade-recovery.");
+if (packageVersion is not null && packageFeed is null) throw new ArgumentException("--package-version requires --package-feed.");
+
 var temporary = Path.Combine(Path.GetTempPath(), "netwiv-installer-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(temporary);
 try
@@ -16,15 +44,14 @@ try
     DeploymentPayload.Write(payload, "win-x64", "none");
     foreach (var scope in new[] { "currentUser", "perMachine" }) VerifySource(scope, payload, temporary);
     Console.WriteLine("PASS: Windows installer integration render contracts (both scopes).");
-    if (args.Length > 0)
+    if (options.Count > 0)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Installer lifecycle requires Windows.");
-        if (args.Any(argument => argument is not ("--nsis-lifecycle" or "--msi-lifecycle" or "--compile-installers" or "--upgrade-recovery"))) throw new ArgumentException("Unknown installer test option.");
-        string[] formats = args.Contains("--compile-installers", StringComparer.Ordinal) ? ["nsis", "msi"]
-            : args.Where(argument => argument != "--upgrade-recovery").Select(argument => argument == "--nsis-lifecycle" ? "nsis" : "msi").Distinct().ToArray();
+        string[] formats = options.Contains("--compile-installers") ? ["nsis", "msi"]
+            : options.Where(argument => argument != "--upgrade-recovery").Select(argument => argument == "--nsis-lifecycle" ? "nsis" : "msi").Distinct().ToArray();
         foreach (var format in formats)
-            await VerifyLifecycle(format, temporary, payload, args.Contains("--" + format + "-lifecycle", StringComparer.Ordinal));
-        if (args.Contains("--upgrade-recovery", StringComparer.Ordinal)) await UpgradeRecoveryTests.RunAsync(temporary);
+            await VerifyLifecycle(format, temporary, payload, options.Contains("--" + format + "-lifecycle"));
+        if (options.Contains("--upgrade-recovery")) await UpgradeRecoveryTests.RunAsync(temporary, packageFeed, packageVersion ?? "0.1.0-dev");
     }
 }
 finally

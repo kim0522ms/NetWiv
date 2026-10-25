@@ -130,16 +130,30 @@ store enumeration or browser termination is used to force cleanup.
 
 ## Workload and measurement boundaries
 
-- Startup uses a parent stopwatch from process launch to native window creation
-  and to the guest acknowledgement of its first successfully completed authorized
-  control call. The acknowledgement endpoint proves the browser received the
-  preceding reply. The historical ready event
-  and replacement creation completion are adapter milestones; they do not prove
-  first paint. The authorized IPC milestone has the same observable meaning.
+- Startup uses a parent stopwatch from process launch to receipt of each stdout
+  marker. `startup_window_ms` is cumulative time to an adapter milestone, not
+  isolated native-constructor duration. On macOS, the historical setup callback
+  precedes its event loop, while replacement asynchronous creation and profile checks
+  run with the event loop active. Browser work can overlap these stages
+  differently. Neither milestone proves browser readiness or first paint.
+  `startup_authorized_ipc_ms` has the same observable meaning for both adapters:
+  the connected guest has completed its ready control call, then its
+  acknowledgement reaches the host. On macOS, native foreground and document
+  visibility checks precede that call. Earlier preflight IPC may already have
+  succeeded, so this is not the first authorized IPC. It does not time the
+  acknowledgement reply, first paint or a physical user interaction.
 - Both adapters load the same HTML/JavaScript workload and validate all echo
   results. IPC has 50 warmup calls per size, then 1,500 sequential 1 KiB calls and
   100 sequential 256 KiB calls. Browser-observed p50/p95/p99 and completed calls
   per second include serialization, authorization, transport and dispatch.
+  The application adapters use different managed representations: the historical
+  echo clones the argument's `JsonElement`, while the replacement uses a typed
+  `string` endpoint. The latter materializes a UTF-16 argument; a historical
+  generated typed-string command would also deserialize it. These fixtures
+  compare equal returned payloads, not equal command-side allocations. Do not
+  attribute their entire allocation difference to transport or treat it all as
+  removable overhead. A matched typed-command experiment must be reported
+  separately without silently changing the historical comparison.
 - Fast binary transfer validates every byte of 192 MiB of synthetic `0x5a` data
   in 4,096 chunks of 48 KiB, exercising repeated allocation and collection rather
   than only a short burst. The historical adapter demand-pulls a binary invoke per chunk;
@@ -178,12 +192,17 @@ store enumeration or browser termination is used to force cleanup.
   private-memory property can include large virtual reservations and is not used.
   macOS uses the current process's Mach `phys_footprint`, labelled
   `physical_footprint_bytes`; it is not private committed or private resident bytes.
+  This is a current parent-task ledger, not a peak or a sum of WebKit child
+  footprints. Resource accounting shared with the engine can still affect it.
   Each fixture declares its memory counter and the runner rejects a mismatch.
   These OS-specific memory quantities are compared only within the same OS.
-- Lifecycle creates and disposes 15 hidden native WebView windows, with host
-  private bytes at zero/five/fifteen and managed live bytes before/after a full
+- Lifecycle creates and disposes 15 hidden native WebView windows, with parent
+  memory at zero/five/fifteen and managed live bytes before/after a full
   GC. Creation completion is measured; page readiness/first paint is not.
   Short-lived growth is not a leak proof; longer soak tests are separate.
+  The main view remains alive during lifecycle samples and closes before the
+  windowless sample. Their difference can reflect view/context lifetime and
+  asynchronous release; it is not a per-child leak estimate.
 - After the unchanged three-second windowless sample, both adapters create one
   final hidden 500 by 350 native WebView with the same explicit profile. Its
   shared page awaits and validates an authorized echo reply, then acknowledges

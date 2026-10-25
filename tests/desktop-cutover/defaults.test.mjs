@@ -33,6 +33,8 @@ test('default CI and release cannot route back into the retired build', async ()
   assert.match(ci, /Focused NativeAOT policy and lifetime checks/);
   assert.match(ci, /sh tests\/NetWiv\.Desktop\.MacOS\.Smoke\/run-native-binary-tests\.sh/);
   assert.match(ci, /sh tests\/NetWiv\.Desktop\.MacOS\.Smoke\/run-native-focus-tests\.sh/);
+  assert.match(ci, /sh tests\/NetWiv\.Desktop\.MacOS\.Smoke\/run-native-navigation-tests\.sh/);
+  assert.match(ci, /sh tests\/NetWiv\.Desktop\.MacOS\.Services\.Tests\/run-native-image-tests\.sh/);
   for (const fixture of ['raw-bootstrap', 'bootstrap']) {
     assert.ok(ci.includes(`node tests/desktop-api/${fixture}.test.mjs\n          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`)
       || ci.includes(`node tests/desktop-api/${fixture}.test.mjs\r\n          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`),
@@ -73,12 +75,18 @@ test('native IPC, restart, close, history, cursors and About gates execute publi
     assert.match(block, /Join-Path \(Resolve-Path \$output\)/);
   }
   assert.match(native, /\$project -eq 'NetWiv\.Desktop\.Windows\.Smoke'/);
+  assert.match(native, /\$project -eq 'NetWiv\.Desktop\.Linux\.Smoke'/);
+  assert.match(native, /bash scripts\/run-desktop-x11\.sh \$binary --navigation-failures\r?\n\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}/);
+  assert.match(native, /bash scripts\/run-desktop-x11\.sh \$binary --child-views\r?\n\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}/);
+  assert.match(native, /bash scripts\/run-desktop-x11\.sh \$binary --devtools\r?\n\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}/);
+  assert.match(native, /& \$binary --window-state-persistence\r?\n\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}/);
+  assert.match(native, /& \$binary --devtools-policy\r?\n\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}/);
   assert.match(native, /& \$binary --restart-check\r?\n\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}/);
   assert.match(native, /& \$binary --history-zoom\r?\n\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}/);
   assert.match(native, /& \$binary --engine-options\r?\n\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}/);
   assert.match(native, /& \$binary --native-cursors\r?\n\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}/);
   const mac = native.slice(native.indexOf("if ($project -eq 'NetWiv.Desktop.MacOS.Smoke')"));
-  for (const flag of ['--binary-replies', '--request-policy', '--ipc-checks', '--restart', '--close-policy']) {
+  for (const flag of ['--navigation-failures', '--history-zoom', '--binary-replies', '--request-policy', '--ipc-checks', '--restart', '--close-policy']) {
     assert.ok(mac.includes(`& $binary ${flag}\n                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`)
       || mac.includes(`& $binary ${flag}\r\n                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`),
     `Published Mac smoke must check ${flag} and propagate failure`);
@@ -95,6 +103,7 @@ test('native IPC, restart, close, history, cursors and About gates execute publi
     previousGate = position;
   }
   assert.match(services, /@\('--native', '--dialogs'\)/);
+  assert.match(services, /if \(!\$IsLinux\) \{\r?\n\s+& \$binary --images\r?\n\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}/);
   assert.match(services, /if \(\$IsWindows\) \{\r?\n\s+& \$binary --about\r?\n\s+if \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}/);
   const release = await read('.github/workflows/release.yml');
   assert.match(release, /validate:\r?\n\s+needs: version\r?\n\s+uses: \.\/\.github\/workflows\/ci\.yml/);

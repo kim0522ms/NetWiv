@@ -74,12 +74,14 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           bash native/netwiv-apple/build.sh
-      - name: Apple native callback teardown and focus policy
+      - name: Apple native callbacks, navigation, focus and image layouts
         if: runner.os == 'macOS'
         shell: bash
         run: |
           sh tests/NetWiv.Desktop.MacOS.Smoke/run-native-binary-tests.sh
           sh tests/NetWiv.Desktop.MacOS.Smoke/run-native-focus-tests.sh
+          sh tests/NetWiv.Desktop.MacOS.Smoke/run-native-navigation-tests.sh
+          sh tests/NetWiv.Desktop.MacOS.Services.Tests/run-native-image-tests.sh
       - name: Ensure Windows WebView2
         if: runner.os == 'Windows'
         run: ./scripts/ensure-webview2.ps1
@@ -116,8 +118,20 @@ jobs:
               $binary = Join-Path (Resolve-Path $output) "$project${{ matrix.exe }}"
               if ($IsLinux) { bash scripts/run-desktop-x11.sh $binary } else { & $binary }
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              if ($project -eq 'NetWiv.Desktop.Linux.Smoke') {
+                bash scripts/run-desktop-x11.sh $binary --navigation-failures
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                bash scripts/run-desktop-x11.sh $binary --child-views
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                bash scripts/run-desktop-x11.sh $binary --devtools
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              }
               if ($project -eq 'NetWiv.Desktop.Windows.Smoke') {
                 & $binary --restart-check
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                & $binary --window-state-persistence
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                & $binary --devtools-policy
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                 & $binary --history-zoom
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -127,6 +141,10 @@ jobs:
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               }
               if ($project -eq 'NetWiv.Desktop.MacOS.Smoke') {
+                & $binary --navigation-failures
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                & $binary --history-zoom
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                 & $binary --binary-replies
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                 & $binary --request-policy
@@ -161,6 +179,10 @@ jobs:
             if ($IsLinux) { bash scripts/run-desktop-x11.sh env NETWIV_TEST_PRIVATE_DBUS_CHILD=1 $binary }
             else { & $binary @arguments }
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if (!$IsLinux) {
+              & $binary --images
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
             if ($IsWindows) {
               & $binary --about
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

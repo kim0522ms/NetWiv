@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/NetWiv.Desktop.MacOS/NetWiv.Desktop.MacOS.csproj" />
+    <ProjectReference Include="../../src/NetWiv.Desktop.Assets/NetWiv.Desktop.Assets.csproj" />
+    <ProjectReference Include="../../src/NetWiv.Desktop.Bindings/NetWiv.Desktop.Bindings.csproj" />
+    <EmbeddedResource Include="../../src/NetWiv.Toolchain/Resources/netwiv-desktop.js" LogicalName="NetWiv.Desktop.SDK" />
+    <EmbeddedResource Include="../../src/NetWiv.Toolchain/Resources/Frontend/*.js" LogicalName="NetWiv.Desktop.SDK.%(Filename).js" />
+    <ProjectReference Include="../../src/NetWiv.Desktop.Integration/NetWiv.Desktop.Integration.csproj" />
+  </ItemGroup>
+</Project>

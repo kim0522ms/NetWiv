@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Typed shared menus and direct Windows tray, clipboard and hotkey services for NetWiv.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../NetWiv.Desktop/NetWiv.Desktop.csproj" />
+    <InternalsVisibleTo Include="NetWiv.Desktop.Services.Tests" />
+    <InternalsVisibleTo Include="NetWiv.Desktop.Linux.Services.Tests" />
+    <InternalsVisibleTo Include="NetWiv.Desktop.MacOS.Services.Tests" />
+    <InternalsVisibleTo Include="NetWiv.Desktop.Bindings.Tests" />
+  </ItemGroup>
+</Project>

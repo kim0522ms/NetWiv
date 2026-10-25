@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Owned, explicitly authorized desktop guest bindings with document-scoped resources.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../NetWiv.Desktop/NetWiv.Desktop.csproj" />
+    <ProjectReference Include="../NetWiv.Desktop.Services/NetWiv.Desktop.Services.csproj" />
+  </ItemGroup>
+</Project>

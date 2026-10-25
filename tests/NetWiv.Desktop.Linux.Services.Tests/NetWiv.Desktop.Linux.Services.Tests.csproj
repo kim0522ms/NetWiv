@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><IsAotCompatible>true</IsAotCompatible><AllowUnsafeBlocks>true</AllowUnsafeBlocks><IsPackable>false</IsPackable></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/NetWiv.Desktop.Linux/NetWiv.Desktop.Linux.csproj" />
+    <ProjectReference Include="../../src/NetWiv.Desktop.Services/NetWiv.Desktop.Services.csproj" />
+    <ProjectReference Include="../../src/NetWiv.Desktop.Bindings/NetWiv.Desktop.Bindings.csproj" />
+    <EmbeddedResource Include="../../src/NetWiv.Toolchain/Resources/netwiv-desktop.js" LogicalName="NetWiv.Desktop.SDK" />
+    <EmbeddedResource Include="../../src/NetWiv.Toolchain/Resources/Frontend/*.js" LogicalName="NetWiv.Desktop.SDK.%(Filename).js" />
+  </ItemGroup>
+</Project>

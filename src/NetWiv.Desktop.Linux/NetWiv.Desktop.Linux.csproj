@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Direct GTK3 and WebKitGTK desktop backend for NetWiv.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../NetWiv.Desktop/NetWiv.Desktop.csproj" />
+    <InternalsVisibleTo Include="NetWiv.Desktop.Linux.Smoke" />
+    <InternalsVisibleTo Include="NetWiv.Desktop.Linux.Services.Tests" />
+  </ItemGroup>
+</Project>

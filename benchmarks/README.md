@@ -168,6 +168,9 @@ store enumeration or browser termination is used to force cleanup.
   is occluded. Slow throughput includes one extra IPC per consumed chunk; the
   separate fast transfer has no artificial delay or delay IPC. Initial and slow
   stage document visibility are printed for diagnosing engine policy differences.
+  The macOS runner rejects missing or hidden values at either existing document
+  visibility checkpoint. These two samples do not prove continuous foreground
+  ownership throughout the workload; a detected change invalidates the run.
   It measures sustained throughput, allocation and backpressure under that
   slow workload. The baseline generator reads nothing until the next pull.
 - Allocation is `GC.GetTotalAllocatedBytes` across the .NET host during a stage.

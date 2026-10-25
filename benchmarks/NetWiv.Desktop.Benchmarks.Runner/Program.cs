@@ -174,6 +174,7 @@ internal static class Program
             result.Add("startup_authorized_ipc_ms", ready.Value);
             result.Add("shutdown_after_result_ms", watch.Elapsed.TotalMilliseconds - resultReceived!.Value);
             result.Add("published_bytes_excluding_symbols", publishedBytes);
+            if (OperatingSystem.IsMacOS()) ValidateMacVisibility(result);
             return result;
         }
         catch (Exception error) { runFailure = error; throw; }
@@ -268,6 +269,13 @@ internal static class Program
         }
     }
 
+    private static void ValidateMacVisibility(Dictionary<string, double> metrics)
+    {
+        foreach (var key in new[] { "document_visible", "slow_document_visible" })
+            if (!metrics.TryGetValue(key, out var visible) || visible != 1)
+                throw new InvalidOperationException("The macOS benchmark did not retain a visible main document at " + key + "; this run is invalid.");
+    }
+
     private static void ValidateTailDiagnostics(Dictionary<string, double> metrics)
     {
         if (!metrics.TryGetValue("diagnostic_binary_block16_count", out var blocks) || blocks != 256
@@ -301,6 +309,25 @@ internal static class Program
 
     private static int SelfTest()
     {
+        ValidateMacVisibility(new() { ["document_visible"] = 1, ["slow_document_visible"] = 1 });
+        foreach (var key in new[] { "document_visible", "slow_document_visible" })
+        {
+            foreach (var invalid in new[] { 0d, 2d, double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+            {
+                var visibility = new Dictionary<string, double> { ["document_visible"] = 1, ["slow_document_visible"] = 1 };
+                visibility[key] = invalid;
+                var rejected = false;
+                try { ValidateMacVisibility(visibility); }
+                catch (InvalidOperationException) { rejected = true; }
+                if (!rejected) throw new InvalidOperationException("Invalid macOS document visibility was accepted: " + key);
+            }
+            var missing = new Dictionary<string, double> { ["document_visible"] = 1, ["slow_document_visible"] = 1 };
+            missing.Remove(key);
+            var missingRejected = false;
+            try { ValidateMacVisibility(missing); }
+            catch (InvalidOperationException) { missingRejected = true; }
+            if (!missingRejected) throw new InvalidOperationException("Missing macOS document visibility was accepted: " + key);
+        }
         var missingDiagnosticRejected = false;
         try { ValidateTailDiagnostics(new()); }
         catch (InvalidOperationException) { missingDiagnosticRejected = true; }
@@ -355,7 +382,7 @@ internal static class Program
         if (Severe("parent_idle_private_bytes", [10*mib,10*mib,10*mib,10*mib,10*mib], [30*mib,30*mib,30*mib,30*mib,30*mib])) throw new InvalidOperationException("Memory absolute floor failed.");
         if (!Severe("parent_idle_private_bytes", [10*mib,10*mib,10*mib,10*mib,10*mib], [50*mib,50*mib,50*mib,50*mib,50*mib])) throw new InvalidOperationException("Memory regression missed.");
         if (!Severe("parent_idle_physical_footprint_bytes", [10*mib,10*mib,10*mib,10*mib,10*mib], [50*mib,50*mib,50*mib,50*mib,50*mib])) throw new InvalidOperationException("Physical-footprint regression missed.");
-        Console.WriteLine("PASS benchmark allocation denominators, cleanup failure, median, numerical boundaries, repeatability, live-window shutdown and regression-floor checks.");
+        Console.WriteLine("PASS benchmark macOS visibility, allocation denominators, cleanup failure, median, numerical boundaries, repeatability, live-window shutdown and regression-floor checks.");
         return 0;
     }
 }

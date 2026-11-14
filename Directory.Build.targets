@@ -1,0 +1,6 @@
+<Project>
+  <!-- Older SDKs can otherwise restore a vulnerable .NET 8 NativeAOT compiler. -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0' and '$(PublishAot)' == 'true'">
+    <RuntimeFrameworkVersion Condition="'$(RuntimeFrameworkVersion)' == ''">8.0.34</RuntimeFrameworkVersion>
+  </PropertyGroup>
+</Project>

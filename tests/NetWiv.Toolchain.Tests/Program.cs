@@ -134,6 +134,26 @@ try
         Assert(!Directory.Exists(output));
     });
     count += PluginCommandTests.Run(directory);
+    await TestAsync("NativeAOT defaults to patched .NET 8 without changing managed, newer targets or explicit versions", async () =>
+    {
+        var app = Path.Combine(directory, "aot runtime selection"); Directory.CreateDirectory(app);
+        var sdkTargets = System.Security.SecurityElement.Escape(Path.Combine(RepositoryRoot(), "src", "NetWiv.Desktop.Sdk", "buildTransitive", "NetWiv.Desktop.Sdk.targets"));
+        File.WriteAllText(Path.Combine(app, "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><Import Project=\"" + sdkTargets + "\"/></Project>");
+        foreach (var project in new[] { Path.Combine(app, "App.csproj"), Path.Combine(RepositoryRoot(), "tests", "NetWiv.Desktop.Windows.Smoke", "NetWiv.Desktop.Windows.Smoke.csproj") })
+        {
+            foreach (var test in new (string Framework, string[] Properties, string Expected)[]
+            {
+                ("net8.0", ["-p:PublishAot=true"], "8.0.34"),
+                ("net8.0", ["-p:PublishAot=true", "-p:RuntimeFrameworkVersion=8.0.35"], "8.0.35"),
+                ("net8.0", ["-p:PublishAot=false"], ""),
+                ("net10.0", ["-p:PublishAot=true"], "")
+            })
+            {
+                var result = await CaptureDotNetAsync(app, ["msbuild", project, "-nologo", "-getProperty:RuntimeFrameworkVersion", "-p:TargetFramework=" + test.Framework, ..test.Properties]);
+                Assert(result.ExitCode == 0 && result.Output.Trim() == test.Expected);
+            }
+        }
+    });
     if (args.Contains("--plugin-install-consumer"))
         await TestAsync("installed plugin source/package lifecycle and removal", () => PluginCommandTests.RunConsumerAsync(directory, RepositoryRoot(), packageFeed, packageVersion, args.Contains("--aot-consumer")));
     await TestAsync("permission CLI authors and compiles explicit grants", async () =>

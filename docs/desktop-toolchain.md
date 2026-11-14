@@ -9,6 +9,8 @@
 보존한다. 기존 Core/Platform/CLI, Rust 소스와 이전 frontend는 참조 자료이며 새
 제품의 fallback이 아니다. 전환은 개발 preview이며 전체 플랫폼 acceptance 선언이 아니다.
 
+남은 작업 순서는 [구현 우선순위](dotnet-toolchain-design/12-implementation-priorities.ko.md)를 따른다.
+
 이것은 [대체 설계](dotnet-toolchain-design/README.md)를 구현하는 독립 개발 경로다.
 기존 API·설정·프로필·Stronghold 파일 형식과 호환되지 않는다. 이전 데이터를
 자동으로 열거나 변환하지 않는다. 미구현 기능을 기존 Rust 코드로 우회하지 않는다.
@@ -64,6 +66,9 @@ dotnet run --project src/NetWiv.Toolchain -- build --directory artifacts/Desktop
 `build` 기본값은 managed self-contained publish다. `--aot`와
 `--framework-dependent`는 함께 사용할 수 없다. RID는 `win-x64`, `linux-x64`,
 `osx-arm64`다. NativeAOT와 네이티브 ABI shim은 대상 OS에서 빌드·실행하여 검증한다.
+.NET 8 NativeAOT는 저장소와 소비자 SDK에서 기본 `RuntimeFrameworkVersion`을
+`8.0.34`로 지정해 이전 SDK의 취약한 compiler/runtime pack 선택을 피한다.
+명시한 버전과 다른 대상 프레임워크는 덮어쓰지 않으며 NuGet 보안 검사는 유지한다.
 `build`는 앱 publish다. `bundle`은 선언한 형식의 installer 또는 앱 번들을 만든다.
 플랫폼별 외부 packaging/signing 도구가 필요하며, 생성 성공과 실제 설치·실행·제거
 검증은 별개다. `bundle --publish-directory <directory>`는 이미 publish한 앱을 사용한다.

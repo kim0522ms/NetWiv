@@ -45,7 +45,7 @@ function fixture(t, script) {
         ok: true,
         arrayBuffer: async () => { throw new TypeError('terminated', { cause: { code: 'UND_ERR_SOCKET' } }) },
       }
-      if (typeof failure === 'number') return new Response('download unavailable', { status: failure })
+      if (typeof failure === 'number') return { ok: false, status: failure, body: { cancel: async () => {} } }
       return new Response(readFileSync('download.bin'), { status: Number(process.env.TEST_STATUS || 200) })
     }
   `)
@@ -96,6 +96,52 @@ for (const [label, env, expected] of [
     const result = f.run([], { TEST_PLATFORM: 'darwin', TEST_ARCH: 'arm64', ...env })
     assert.notEqual(result.status, 0)
     assert.match(result.stderr, expected)
+  })
+}
+
+for (const failures of [[618], ['timeout', 503], ['body'], [429]]) {
+  test(`minisign recovers transient downloads with a fresh release URL: ${failures.join(', ')}`, t => {
+    const f = fixture(t, 'prepare-test-tools.mjs')
+    const bytes = 'verified minisign archive fixture'
+    f.write('download.bin', bytes)
+    f.write('packages/cli/native-tools.json', JSON.stringify({ minisign: { archives: { linux: hash(bytes) } } }))
+    const envFile = path.join(f.directory, 'github-env')
+    const result = f.run([], { TEST_PLATFORM: 'linux', TEST_ARCH: 'x64', GITHUB_ENV: envFile,
+      TEST_FETCH_FAILURES: JSON.stringify(failures) })
+    assert.equal(result.status, 0, result.stderr)
+    const urls = readFileSync(path.join(f.directory, 'downloads.log'), 'utf8').trim().split('\n').map(value => new URL(value))
+    assert.equal(urls.length, failures.length + 1)
+    assert.equal(new Set(urls.map(url => url.href)).size, urls.length, 'Retries must not reuse a cached expired redirect')
+    for (const url of urls) {
+      assert.equal(url.origin, 'https://github.com')
+      assert.equal(url.pathname, '/jedisct1/minisign/releases/download/0.12/minisign-0.12-linux.tar.gz')
+    }
+    assert.equal(readFileSync(path.join(f.directory, 'artifacts/tools/minisign-0.12/minisign-0.12-linux.tar.gz'), 'utf8'), bytes)
+    assert.match(readFileSync(envFile, 'utf8'), /NETWIV_MINISIGN_PATH=/)
+    assert.deepEqual(readFileSync(path.join(f.directory, 'commands.jsonl'), 'utf8').trim().split('\n').map(JSON.parse).at(-1)[1], ['-v'])
+  })
+}
+
+for (const [label, failures, attempts, tamper] of [
+  ['persistent expired redirects', [618, 618, 618], 3, false],
+  ['persistent server failure', [503, 503, 503], 3, false],
+  ['HTTP 404', [404], 1, false],
+  ['TLS verification failure', ['tls'], 1, false],
+  ['corrupt archive after refreshing the redirect', [618], 2, true],
+]) {
+  test(`minisign fails closed for ${label}`, t => {
+    const f = fixture(t, 'prepare-test-tools.mjs')
+    const bytes = 'verified minisign archive fixture'
+    f.write('download.bin', tamper ? 'corrupt archive' : bytes)
+    f.write('packages/cli/native-tools.json', JSON.stringify({ minisign: { archives: { linux: hash(bytes) } } }))
+    const envFile = path.join(f.directory, 'github-env')
+    const result = f.run([], { TEST_PLATFORM: 'linux', TEST_ARCH: 'x64', GITHUB_ENV: envFile,
+      TEST_FETCH_FAILURES: JSON.stringify(failures) })
+    assert.notEqual(result.status, 0)
+    assert.equal(readFileSync(path.join(f.directory, 'downloads.log'), 'utf8').trim().split('\n').length, attempts)
+    assert.throws(() => readFileSync(envFile), { code: 'ENOENT' })
+    assert.throws(() => readFileSync(path.join(f.directory, 'commands.jsonl')), { code: 'ENOENT' })
+    if (tamper) assert.match(result.stderr, /SHA-256 mismatch/)
   })
 }
 

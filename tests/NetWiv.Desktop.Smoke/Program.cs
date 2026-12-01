@@ -34,6 +34,8 @@ internal static class Program
     {
         try { _expectedBackend = BackendExpectation.Parse(Environment.GetEnvironmentVariable("NETWIV_EXPECT_BACKEND")); }
         catch (ArgumentException error) { Console.Error.WriteLine($"FAIL {error.Message}"); return 2; }
+        if (args is ["--command-interop-smoke"]) return CommandInteropSmoke.Run(false);
+        if (args is ["--command-interop-isolation-smoke"]) return CommandInteropSmoke.Run(true);
         if (args is ["--effects-smoke"]) return MacOsEffectsProbe.Run();
         if (args is ["--data-store-smoke"]) return MacOsDataStoreProbe.Run();
         if (args is ["--webview-options-smoke"]) return MacOsWebviewOptionsProbe.Run();

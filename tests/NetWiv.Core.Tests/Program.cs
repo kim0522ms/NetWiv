@@ -23,6 +23,9 @@ GeneratedCommandRegistry.Register("generated_selected", static registry =>
 
 var tests = new List<(string Name, Func<Task> Run)>
 {
+    ("command interop cancellation owns individual calls and rejects stale tickets", CommandInteropTests.Cancellation),
+    ("command interop isolated binary survives protocol and fallback and rejects tampering", CommandInteropTests.IsolatedBinary),
+    ("command interop binary metadata and 12 MiB body survive protocol and fallback", CommandInteropTests.Binary),
     ("backend invocation selects immutable capabilities and preserves application denies", BackendAuthorizationTests.SelectedCapabilitiesAndApplicationDenies),
     ("backend invocation scoped context rejects guest channels and native forwarding", BackendAuthorizationTests.BackendContextAndNativeForwardingGuard),
     ("backend invocation merges permission and capability scopes", BackendAuthorizationTests.PermissionAndCapabilityScopesCombine),
@@ -375,7 +378,10 @@ static async Task GeneratedCommandSelection()
     Assert.Contains("runCallback(2,\"Command generated_selected not found\")", await missingRuntime.NextScript());
     Assert.Equal<string?>(null, missingRuntime.LastCommand);
     Send(missingRuntime, "plugin:not-a-command", "{}", new Uri("tauri://localhost"));
-    Assert.Contains("runCallback(2,\"Command plugin:not-a-command not allowed by ACL\")", await missingRuntime.NextScript());
+    var rejection = await missingRuntime.NextScript();
+    Assert.Contains("runCallback(2,", rejection);
+    Assert.Contains(missing.Handle.DebugAssertions ? "not allowed. Plugin not found"
+        : "Command plugin:not-a-command not allowed by ACL", rejection);
     Assert.Equal<string?>(null, missingRuntime.LastCommand);
 }
 

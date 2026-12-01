@@ -105,9 +105,17 @@ project's version.
 | `netwiv_capabilities` | Inline capabilities, capability files and recursive application permission files |
 | `netwiv_commands` | The commands of the last built application as generated TypeScript declarations and, where enabled, the typed C# client |
 
-The project tools accept an optional `directory`, relative to the server's
-working directory. `netwiv_project_info` reports when the project's NetWiv
-package version differs from the CLI serving the guides.
+Start `netwiv mcp --directory /path/to/project` to set the server's default
+project directory explicitly. A relative path resolves against the launch working
+directory; a nonexistent directory fails before the stdio server starts. Without
+this option, the launch working directory remains the default. This does not change
+how `dotnet tool run` locates a local tool manifest. Configure the launcher working
+directory as well when using a project-local tool.
+
+The project tools accept an optional `directory`, relative to this default
+directory. Each call can select another project without changing the server default.
+`netwiv_project_info` reports when the project's NetWiv package version differs
+from the CLI serving the guides.
 
 Use this server only with projects and MCP clients you trust. The `directory`
 argument and configuration references follow local CLI path rules; the working

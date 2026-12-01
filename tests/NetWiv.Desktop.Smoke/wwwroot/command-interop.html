@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Command interoperability</title>
+<p id="status">Running command checks…</p>
+<script type="module">
+import { invoke, invokeBinary, Channel } from './core.js';
+let stage = 'integer keys';
+try {
+  const keys = await invoke('interop_keys', { values: { '-2': true, '9223372036854775807': false } });
+  if (keys['-2'] !== true || keys['9223372036854775807'] !== false) throw new Error('Key precision changed');
+  stage = '12 MiB binary and Unicode metadata';
+  const body = new Uint8Array(12 * 1024 * 1024).fill(173);
+  const length = await invokeBinary('interop_upload', { metadata: { name: '검사 이미지 😀.png' } }, body);
+  if (length !== body.length) throw new Error('Length changed');
+  stage = 'independent cancellable channels';
+  const first = new AbortController(), second = new AbortController();
+  const start = (key, controller) => {
+    const channel = new Channel();
+    let ready;
+    const started = new Promise(resolve => { ready = resolve; });
+    channel.onmessage = value => { if (value === 'started') ready(); };
+    const completion = invoke('interop_stream', { key, channel }, { signal: controller.signal })
+      .then(() => { throw new Error('Stream completed without cancellation'); }, error => {
+        if (error.name !== 'AbortError') throw error;
+      });
+    return { started, completion };
+  };
+  const a = start('first', first), b = start('second', second);
+  await Promise.all([a.started, b.started]);
+  first.abort(); await a.completion;
+  await invoke('interop_wait', { key: 'first', other: 'second' });
+  second.abort(); await b.completion;
+  stage = 'command error';
+  let failed = false;
+  try { await invoke('interop_failure'); } catch (error) { failed = error === 'expected stream failure'; }
+  if (!failed) throw new Error('Missing command failure');
+  document.querySelector('#status').textContent = 'Passed';
+  await invoke('interop_result', { passed: true, stage });
+} catch (error) {
+  document.querySelector('#status').textContent = String(error);
+  await invoke('interop_result', { passed: false, stage: stage + ': ' + String(error) });
+}
+</script>

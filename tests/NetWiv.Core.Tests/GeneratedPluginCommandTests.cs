@@ -61,7 +61,8 @@ internal static class GeneratedPluginCommandTests
             app.Run();
             var denied = await GuestIpc.Invoke(runtime, "plugin:generated-first|get_status", "{\"step\":2}");
             Assert.Equal("error", denied.Headers!["Tauri-Response"]);
-            Assert.Contains("not allowed", GuestIpc.Body(denied));
+            Assert.Contains(app.Handle.DebugAssertions && permissions.Length > 0 ? "explicitly denied" : "not allowed", GuestIpc.Body(denied));
+            if (app.Handle.DebugAssertions && permissions.Length > 0) Assert.Contains("permission: generated-first:deny", GuestIpc.Body(denied));
             Assert.Equal(0, state.Calls);
         }
     }

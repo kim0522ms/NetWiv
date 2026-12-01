@@ -47,6 +47,7 @@ public sealed partial class AppHandle
             pending = _invocations.Keys.ToArray();
         }
         foreach (var lifetime in pending) _ = CancelInvocation(lifetime);
+        ClearGuestCancellations();
         CancelScriptEvaluations(closeAdmission: closeAdmission);
     }
 
@@ -84,6 +85,7 @@ public sealed partial class AppHandle
         }
         foreach (var lifetime in stale) _ = CancelInvocation(lifetime);
         CancelScriptEvaluations(change.WebviewLabel, change.Closed ? 0 : change.DocumentId);
+        ClearGuestCancellations(change.WebviewLabel, change.Closed ? 0 : change.DocumentId);
         Resources.CloseDocument(change);
     }
 

@@ -67,6 +67,11 @@ dotnet publish tests/NetWiv.Desktop.Smoke -c Release -r win-x64
 # On Linux, use -r linux-x64; on macOS, use -r osx-arm64.
 ```
 
+Repository .NET 8 NativeAOT executables default to the patched 8.0.34 compiler
+and runtime through `Directory.Build.targets`, including the CLI and smoke hosts.
+Explicit `RuntimeFrameworkVersion` selections and other target frameworks retain
+their own versions. NuGet vulnerability auditing remains enabled.
+
 On macOS, keep `App.Run()` on the process's original main thread and use a
 logged-in desktop session with an awake display. A sleeping display may be online
 while CoreGraphics reports no active monitors, causing the desktop smoke's
@@ -94,6 +99,15 @@ It covers UTF-8/UTF-16 text and lines, empty files, omitted write options,
 binary preservation, append/exclusive creation, generated command error messages
 and typed backend events with exact large-integer payloads.
 The fixture uses synthetic files and removes its owned temporary directory.
+
+Run `NetWiv.Desktop.Smoke --command-interop-smoke` and
+`--command-interop-isolation-smoke` from both managed and NativeAOT outputs.
+These checks use the shipped frontend SDK and generated C# handlers to verify
+integer dictionary keys, 12 MiB binary requests with Unicode metadata, two
+independent cancellable channels and command errors through the real WebView.
+The second mode enables the encrypted isolation transport. Headless checks are
+available with `dotnet run --project tests/NetWiv.Core.Tests -- --filter "command interop"`;
+they also cover malformed frames, ownership, permissions and message fallback.
 
 On Windows, `NetWiv.Desktop.Smoke --file-path-smoke` checks `core.getFilePath`
 through the shipped frontend and WebView2 AdditionalObjects bridge in managed

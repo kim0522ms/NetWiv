@@ -40,7 +40,14 @@ internal static class McpTests
     // or an installed tool shim. No transcripts or environment inventories persist.
     internal static async Task Stdio()
     {
-        var root = Directory.CreateTempSubdirectory("netwiv-mcp-stdio-").FullName;
+        using (var output = new StringWriter())
+        using (var error = new StringWriter())
+        {
+            var code = await CliApp.RunAsync(["mcp", "--directory", "missing-" + Guid.NewGuid().ToString("N")], output, error, Path.GetTempPath(), CancellationToken.None);
+            Check(code != 0 && error.ToString().Contains("Directory does not exist", StringComparison.Ordinal), "missing default directory fails before stdio starts");
+        }
+        var workspace = Directory.CreateTempSubdirectory("netwiv-mcp-stdio-").FullName;
+        var root = Directory.CreateDirectory(Path.Combine(workspace, "app")).FullName;
         using var process = new Process();
         var started = false;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -56,7 +63,7 @@ internal static class McpTests
             var executable = Environment.GetEnvironmentVariable("NETWIV_MCP_TEST_EXECUTABLE");
             process.StartInfo = new ProcessStartInfo(executable ?? "dotnet")
             {
-                WorkingDirectory = root, UseShellExecute = false,
+                WorkingDirectory = workspace, UseShellExecute = false,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 CreateNoWindow = true,
             };
@@ -70,6 +77,8 @@ internal static class McpTests
                 process.StartInfo.ArgumentList.Add(typeof(CliApp).Assembly.Location);
             }
             process.StartInfo.ArgumentList.Add("mcp");
+            process.StartInfo.ArgumentList.Add("--directory");
+            process.StartInfo.ArgumentList.Add("app");
             started = process.Start();
             Check(started, "stdio process starts");
             var errors = process.StandardError.ReadToEndAsync(timeout.Token);
@@ -112,6 +121,12 @@ internal static class McpTests
                 if (name == "netwiv_commands") Check(result.ToString().Contains("mcpProbe", StringComparison.Ordinal), "stdio reads actual generated command metadata");
                 if (name == "netwiv_commands") Check(result.ToString().Contains("Renamed.dll", StringComparison.Ordinal), "stdio selects the newer mainBinaryName output instead of stale bin metadata");
             }
+            var sibling = Directory.CreateDirectory(Path.Combine(workspace, "sibling")).FullName;
+            File.WriteAllText(Path.Combine(sibling, "netwiv.conf.json"), """{"identifier":"dev.netwiv.sibling"}""");
+            var overrideResult = await Request("tools/call", new { name = "netwiv_project_info", arguments = new { directory = "../sibling" } });
+            Check(overrideResult.ToString().Contains("dev.netwiv.sibling", StringComparison.Ordinal), "per-call directory resolves against the selected default");
+            var defaultResult = await Request("tools/call", new { name = "netwiv_project_info", arguments = new { } });
+            Check(defaultResult.ToString().Contains("dev.netwiv.mcp", StringComparison.Ordinal), "per-call override does not change the default");
             File.WriteAllText(Path.Combine(root, "netwiv.conf.json"), """{"identifier":"dev.netwiv.mcp"}""");
             File.WriteAllText(Path.Combine(root, "Probe.csproj"), """
                 <Project Sdk="Microsoft.NET.Sdk">
@@ -130,7 +145,7 @@ internal static class McpTests
         finally
         {
             if (started && !process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); }
-            Directory.Delete(root, true);
+            Directory.Delete(workspace, true);
         }
     }
 

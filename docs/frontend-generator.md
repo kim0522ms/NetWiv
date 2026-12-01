@@ -327,12 +327,53 @@ of old names such as `Dto17Output` with the corresponding named interface. Do no
 edit generated files. Callers that infer results from `commands` need no naming
 change. JavaScript command names, argument keys and JSON wire shapes are unchanged.
 
+## Integer dictionary keys and binary requests
+
+Dictionaries keyed by `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`
+or `ulong` export as `Record<string, TValue>`. JSON object keys are strings;
+keep them as strings in JavaScript to preserve large integer keys. System.Text.Json
+validates their range and syntax when binding C# arguments. Floating-point and enum
+keys remain unsupported by the frontend generator (`DTOXGEN009`).
+
+Use `[Body] ReadOnlyMemory<byte>` for one binary request body alongside ordinary
+JSON parameters:
+
+```csharp
+[Command("upload")]
+public static int Upload(string name, [Body] ReadOnlyMemory<byte> content)
+    => content.Length;
+```
+
+```ts
+const length = await commands.upload(
+  { name: file.name }, await file.arrayBuffer(), { signal: controller.signal });
+```
+
+The generated signature takes `(args, body, options?)`, including an empty `{}`
+argument object for commands with only a body. The body accepts `ArrayBuffer`
+or `Uint8Array`; convert a `Blob` explicitly with `arrayBuffer()`. Only one body
+is allowed, its C# type must be `ReadOnlyMemory<byte>`, and it cannot also use
+service injection. JSON-only requests to a body command are rejected.
+
+Generated factories containing body commands require a second binary invocation
+delegate: `createCommands(invoke, invokeBinary)`. Supply both functions from
+`@netwiv/api/core` for desktop use. The generated C# frontend client
+currently skips body commands with a diagnostic comment; its JSON bridge does not
+carry binary bodies. Binary response typing is outside this addition.
+
+These calls retain command registration, capabilities and document-lifetime
+checks. They use a binary frame for protocol IPC and base64 for message fallback
+and encrypted isolation envelopes, avoiding JSON number arrays for the body.
+Buffer allocation and copying remain; this is not a zero-copy or chunked upload API.
+Existing `byte[]` command serialization is unchanged. Update the runtime, generator
+and frontend SDK together before using this feature.
+
 ## Serialization and current boundaries
 
 - Command injection parameters (AppHandle, State, InvokeContext, cancellation)
   do not appear in JS arguments. Channel inputs use the official Channel type.
 - Primitive values, standard date/time/Guid/Uri strings, nullable values,
-  arrays, supported generic collections, string-keyed dictionaries and ordinary
+  arrays, supported generic collections, string/integer-keyed dictionaries and ordinary
   DTO properties have frontend shapes. Void commands resolve to JSON null.
 - Input/output DTO declarations are distinct. JSON names honor the default or
   all six built-in context naming policies and JsonPropertyName. JsonIgnore

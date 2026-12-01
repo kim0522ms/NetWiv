@@ -97,8 +97,14 @@ public sealed partial class CommandGenerator
                 return false;
             }
 
+            var body = parameter.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() == "NetWiv.BodyAttribute");
+            if (body && (service is not null || parameter.Type.ToDisplayString() != "System.ReadOnlyMemory<byte>"))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(InvalidBodyParameter, parameter.Locations.FirstOrDefault(), parameter.Name));
+                return false;
+            }
             // A service attribute takes precedence over type-based injection.
-            var injection = service is not null ? "Service:" + parameter.Name : GetInjection(parameter.Type);
+            var injection = body ? "Body" : service is not null ? "Service:" + parameter.Name : GetInjection(parameter.Type);
             if (injection is not null && !injectionKinds.Add(injection))
             {
                 context.ReportDiagnostic(Diagnostic.Create(

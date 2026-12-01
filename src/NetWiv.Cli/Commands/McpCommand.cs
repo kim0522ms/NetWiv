@@ -25,7 +25,7 @@ internal static class McpCommand
         if (arguments.TakeFlag("--help", "-h"))
         {
             await output.WriteLineAsync("""
-                Usage: netwiv mcp
+                Usage: netwiv mcp [--directory <project-directory>]
 
                 Runs a Model Context Protocol server on stdin/stdout for coding agents.
                 Register it in the agent, for example in .mcp.json:
@@ -35,7 +35,14 @@ internal static class McpCommand
                 """);
             return 0;
         }
+        var directory = arguments.TakeOption("--directory");
         arguments.EnsureEmpty();
+        if (directory is not null)
+        {
+            workingDirectory = Path.GetFullPath(directory, workingDirectory);
+            if (!System.IO.Directory.Exists(workingDirectory))
+                throw new ArgumentException($"Directory does not exist: {workingDirectory}");
+        }
         // stdout carries protocol messages only; nothing else may write to it from here on.
         await using var server = McpServer.Create(new StdioServerTransport("netwiv"), CreateOptions(workingDirectory, McpDocs.Load(DocsDirectory)));
         await server.RunAsync(token);

@@ -13,6 +13,8 @@
     <ProjectReference Include="../../src/NetWiv.Plugin.Stronghold/NetWiv.Plugin.Stronghold.csproj" />
     <ProjectReference Include="../../src/NetWiv.Plugin.GlobalShortcut/NetWiv.Plugin.GlobalShortcut.csproj" />
     <ProjectReference Include="../../src/NetWiv.Plugin.DeepLink/NetWiv.Plugin.DeepLink.csproj" />
+    <EmbeddedResource Include="interop-isolation.json" LogicalName="interop-isolation.json" />
+    <EmbeddedResource Include="../NetWiv.Core.Tests/fixtures/isolation/*" LogicalName="netwiv.isolation.%(Filename)%(Extension)" />
     <EmbeddedResource Include="asset-config.json" LogicalName="netwiv.config.json" />
     <EmbeddedResource Include="../../templates/react-app/src-netwiv/icons/icon.png" LogicalName="netwiv.default-icon" />
     <EmbeddedResource Include="../NetWiv.Core.Tests/fixtures/no-windows.json" LogicalName="netwiv.no-windows.json" />

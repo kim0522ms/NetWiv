@@ -144,6 +144,59 @@ public sealed class FrontendBindingsTests
         Assert.Contains(invalid.Errors, diagnostic => diagnostic.Id == "DTOXGEN009");
     }
 
+    [Theory]
+    [InlineData("byte")] [InlineData("sbyte")] [InlineData("short")] [InlineData("ushort")]
+    [InlineData("int")] [InlineData("uint")] [InlineData("long")] [InlineData("ulong")]
+    public void IntegerDictionaryKeysKeepTheirJsonStringRepresentation(string key)
+    {
+        var result = Generate(Preamble + "public static class Commands { [Command] public static System.Collections.Generic.Dictionary<" + key +
+            ", bool> Echo(System.Collections.Generic.Dictionary<" + key + ", bool> values) => values; }");
+        Assert.Empty(result.Errors);
+        var types = Read(result.Compilation).TypeScript;
+        Assert.Contains("\"values\": Record<string, boolean>", types);
+        Assert.Contains("Promise<Record<string, boolean>>", types);
+    }
+
+    [Theory]
+    [InlineData("double")] [InlineData("System.DayOfWeek")]
+    public void UnmappedDictionaryKeysRemainDiagnosed(string key)
+    {
+        var result = Generate(Preamble + "public static class Commands { [Command] public static System.Collections.Generic.Dictionary<" + key +
+            ", bool> Echo(System.Collections.Generic.Dictionary<" + key + ", bool> values) => values; }");
+        Assert.Contains(result.Errors, diagnostic => diagnostic.Id == "DTOXGEN009");
+    }
+
+    [Fact]
+    public void BinaryBodyIsSeparateFromJsonArgumentsInGeneratedBindings()
+    {
+        var result = Generate(Preamble + "public static class Commands { [Command] public static int Upload(string name, [Body] ReadOnlyMemory<byte> content) => content.Length; }");
+        Assert.Empty(result.Errors);
+        var bindings = Read(result.Compilation);
+        Assert.Contains("\"name\": string", bindings.TypeScript);
+        Assert.DoesNotContain("\"content\":", bindings.TypeScript);
+        Assert.Contains("body: ArrayBuffer | Uint8Array", bindings.TypeScript);
+        Assert.Contains("invokeBinary(\"upload\", args, body, options)", bindings.FactoryJavaScript!);
+        Assert.Contains("createCommands(invoke, invokeBinary)", bindings.JavaScript);
+    }
+
+    [Fact]
+    public void BodyOnlyCommandNeedsNoJsonContextAndStillRequiresArgumentsObject()
+    {
+        var result = Generate("using NetWiv; using System; [assembly: GenerateFrontendBindings] public static class Commands { [Command] public static void Upload([Body] ReadOnlyMemory<byte> bytes) {} }");
+        Assert.Empty(result.Errors);
+        Assert.Contains("(args: Record<string, never>, body: ArrayBuffer | Uint8Array", Read(result.Compilation).TypeScript);
+    }
+
+    [Theory]
+    [InlineData("[Body] byte[] bytes", "DTOXGEN014")]
+    [InlineData("[Body, FromServices] ReadOnlyMemory<byte> bytes", "DTOXGEN014")]
+    [InlineData("[Body] ReadOnlyMemory<byte> first, [Body] ReadOnlyMemory<byte> second", "DTOXGEN007")]
+    public void InvalidBinaryBodyParametersAreDiagnosed(string parameters, string diagnostic)
+    {
+        var result = Generate(Preamble + "public static class Commands { [Command] public static void Upload(" + parameters + ") {} }");
+        Assert.Contains(result.Errors, error => error.Id == diagnostic);
+    }
+
     private const string Preamble = """
         using System;
         using System.Text.Json.Serialization;

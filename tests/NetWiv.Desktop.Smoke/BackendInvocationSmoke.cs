@@ -6,6 +6,7 @@ using NetWiv.Platform.Desktop;
 [assembly: CommandJsonContext(typeof(BackendInvocationSmokeJson))]
 
 [JsonSerializable(typeof(string))]
+[JsonSerializable(typeof(Dictionary<long, bool>))]
 internal partial class BackendInvocationSmokeJson : JsonSerializerContext;
 
 internal static class BackendInvocationSmoke

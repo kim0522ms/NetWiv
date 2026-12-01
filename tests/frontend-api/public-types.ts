@@ -12,7 +12,13 @@ import * as window from '@netwiv/api/window';
 import * as webview from '@netwiv/api/webview';
 import * as webviewWindow from '@netwiv/api/webviewWindow';
 const result: Promise<string> = core.invoke<string>('greet', { name: 'fixture' });
-const options: core.InvokeOptions = { headers: { 'x-fixture': 'value' } };
+const options: core.InvokeOptions = { headers: { 'x-fixture': 'value' }, signal: new AbortController().signal };
+const binaryResult: Promise<number> = core.invokeBinary<number>('upload', { name: 'fixture' }, new Uint8Array(3), options);
+void binaryResult;
+// @ts-expect-error Blob must be explicitly converted to an ArrayBuffer
+core.invokeBinary('upload', {}, new Blob());
+// @ts-expect-error binary bodies do not accept JSON number arrays
+core.invokeBinary('upload', {}, [1, 2, 3]);
 const jsonResult: Promise<string> = core.invokeJson('echo', '{"value":9007199254740993}', options);
 void jsonResult;
 const filePath: Promise<string> = core.getFilePath(new File([], 'fixture.txt'));

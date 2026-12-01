@@ -60,6 +60,12 @@ internal static class InitializationScript
             }
             return value;
           };
+          const encodeBinary = value => {
+            const bytes = ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : new Uint8Array(value);
+            let text = '';
+            for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+            return btoa(text);
+          };
           let protocolIpcFailed = false;
           const sendToNative = message => {
             // Isolation can finish preparing a message after its document retired.
@@ -71,10 +77,11 @@ internal static class InitializationScript
               if (!protocolIpcFailed) {
                 const generation = clientGeneration;
                 const headers = new Headers(message.options?.headers || {});
-                headers.set('Content-Type', binary ? 'application/octet-stream' : 'application/json');
+                headers.set('Content-Type', binary ? (message.options?.__netwivBinary ? 'application/x-netwiv-binary' : 'application/octet-stream') : 'application/json');
                 headers.set('Tauri-Callback', message.callback);
                 headers.set('Tauri-Error', message.error);
                 headers.set('Tauri-Invoke-Key', '{{invokeKey}}');
+                if (message.options?.__netwivInvocation) headers.set('NetWiv-Invocation', message.options.__netwivInvocation);
                 (bridge.fetchIpc || fetch)(window.__TAURI_INTERNALS__.convertFileSrc(message.cmd, 'ipc'), {
                   method: 'POST', body: binary ? payload : JSON.stringify(payload, ipcReplacer), headers
                 }).then(async response => {
@@ -94,6 +101,7 @@ internal static class InitializationScript
                 });
               } else {
                 bridge.postMessage(JSON.stringify({ ...message,
+                  payload: binary && message.options?.__netwivBinary ? encodeBinary(payload) : payload,
                   options: { ...message.options, customProtocolIpcBlocked: true },
                   __NETWIV_INVOKE_KEY__: '{{invokeKey}}'
                 }, ipcReplacer));
@@ -103,7 +111,8 @@ internal static class InitializationScript
             if (message.options && message.options.headers) message = {
               ...message, options: { ...message.options, headers: Object.fromEntries(new Headers(message.options.headers)) }
             };
-            if (binary) payload = Array.from(ArrayBuffer.isView(payload)
+            if (binary && message.options?.__netwivBinary) payload = encodeBinary(payload);
+            else if (binary) payload = Array.from(ArrayBuffer.isView(payload)
               ? new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength) : new Uint8Array(payload));
             bridge.postMessage(JSON.stringify({
               ...message, payload, __NETWIV_BODY_TYPE__: binary ? 'application/octet-stream' : 'application/json',
@@ -112,21 +121,69 @@ internal static class InitializationScript
           };
           let sendIpc = sendToNative;
           {{(isolationScheme is null ? string.Empty : IsolationPattern.TransportScript(isolationScheme))}}
-          const invokeWithCallbacks = send => new Promise((resolve, reject) => {
+          const abortError = () => new DOMException('The command was aborted.', 'AbortError');
+          const invokeWithCallbacks = (send, signal) => new Promise((resolve, reject) => {
             if (!documentActive) { reject(documentHiddenError()); return; }
+            if (signal?.aborted) { reject(abortError()); return; }
             let callback;
             let error;
-            callback = transformCallback(value => { callbacks.delete(error); pendingInvocations.delete(error); resolve(value); }, true);
-            error = transformCallback(value => { callbacks.delete(callback); pendingInvocations.delete(error); reject(value); }, true);
-            pendingInvocations.set(error, reject);
-            try {
-              send(callback, error);
-            } catch (exception) {
-              callbacks.delete(callback); callbacks.delete(error); pendingInvocations.delete(error); reject(exception);
-            }
+            const clean = () => {
+              callbacks.delete(callback); callbacks.delete(error); pendingInvocations.delete(error);
+              signal?.removeEventListener('abort', abort);
+            };
+            const fail = value => { clean(); reject(value); };
+            const abort = () => fail(abortError());
+            callback = transformCallback(value => { clean(); resolve(value); }, true);
+            error = transformCallback(fail, true);
+            pendingInvocations.set(error, fail);
+            signal?.addEventListener('abort', abort, { once: true });
+            try { send(callback, error); }
+            catch (exception) { fail(exception); }
           });
-          const invoke = (cmd, args = {}, options, json = false) => invokeWithCallbacks((callback, error) =>
-            sendIpc({ cmd, callback, error, payload: args, options, __NETWIV_JSON__: json, __NETWIV_CLIENT_GENERATION__: clientGeneration }));
+          const controlInvocation = (operation, ticket) => invokeWithCallbacks((callback, error) =>
+            bridge.postMessage(JSON.stringify({ callback, error, __NETWIV_CONTROL__: { operation, ticket },
+              __NETWIV_INVOKE_KEY__: '{{invokeKey}}' })));
+          const invoke = (cmd, args = {}, options, json = false) => {
+            const send = (wireOptions, signal) => invokeWithCallbacks((callback, error) =>
+              sendIpc({ cmd, callback, error, payload: args, options: wireOptions, __NETWIV_JSON__: json, __NETWIV_CLIENT_GENERATION__: clientGeneration }), signal);
+            if (!options?.signal) return send(options);
+            const { signal, ...wireOptions } = options;
+            if (signal.aborted) return Promise.reject(abortError());
+            return new Promise((resolve, reject) => {
+              let ticket;
+              const abort = () => {
+                reject(abortError());
+                if (ticket) void controlInvocation('cancel', ticket).catch(() => {});
+              };
+              signal.addEventListener('abort', abort, { once: true });
+              void (async () => {
+                try {
+                  ticket = await controlInvocation('prepare');
+                  if (signal.aborted) { reject(abortError()); return; }
+                  resolve(await send({ ...wireOptions, __netwivInvocation: ticket }, signal));
+                } catch (error) { reject(error); }
+                finally {
+                  signal.removeEventListener('abort', abort);
+                  if (ticket) void controlInvocation('release', ticket).catch(() => {});
+                }
+              })();
+            });
+          };
+          const invokeBinary = (cmd, args, body, options) => {
+            if (!(body instanceof ArrayBuffer) && !(body instanceof Uint8Array))
+              return Promise.reject(new TypeError('Binary body must be an ArrayBuffer or Uint8Array'));
+            if (!args || typeof args !== 'object' || Array.isArray(args))
+              return Promise.reject(new TypeError('Binary invocation arguments must be an object'));
+            if (options?.signal?.aborted) return Promise.reject(abortError());
+            try {
+              const metadata = new TextEncoder().encode(JSON.stringify(args, ipcReplacer));
+              const bytes = body instanceof Uint8Array ? body : new Uint8Array(body);
+              const frame = new Uint8Array(4 + metadata.length + bytes.length);
+              new DataView(frame.buffer).setUint32(0, metadata.length, true);
+              frame.set(metadata, 4); frame.set(bytes, 4 + metadata.length);
+              return invoke(cmd, frame, { ...options, __netwivBinary: true });
+            } catch (error) { return Promise.reject(error); }
+          };
           const getFilePath = async file => {
             if (bridge.os !== 'windows' || typeof bridge.postFileMessage !== 'function' || isolatedDocument || window.top !== window)
               throw new Error('FilePathNotSupported');
@@ -168,6 +225,8 @@ internal static class InitializationScript
             runCallback,
             runFileCallback,
             invoke,
+            invokeCancellable: invoke,
+            invokeBinary,
             getFilePath,
             invokeJson: (cmd, args = '{}', options) => {
               if (typeof args !== 'string') return Promise.reject(new TypeError('invokeJson requires JSON text'));

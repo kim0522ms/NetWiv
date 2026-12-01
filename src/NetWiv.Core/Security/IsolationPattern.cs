@@ -75,23 +75,35 @@ internal sealed class IsolationPattern : IDisposable
 
     internal JsonElement Decrypt(JsonElement envelope)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        var nonce = ReadBytes(envelope.GetProperty("nonce"));
-        if (nonce.Length != 12) throw new InvokeException("Nonce: could not convert slice to array");
-        var encrypted = ReadBytes(envelope.GetProperty("payload"));
-        if (encrypted.Length < 16) throw new InvokeException("AES-GCM");
-        var plaintext = new byte[encrypted.Length - 16];
+        var plaintext = DecryptBytes(envelope);
         try
         {
-            using var cipher = new AesGcm(_key, 16);
-            try { cipher.Decrypt(nonce, encrypted.AsSpan(0, plaintext.Length), encrypted.AsSpan(plaintext.Length), plaintext); }
-            catch (CryptographicException) { throw new InvokeException("AES-GCM"); }
             if (envelope.GetProperty("contentType").GetString() == "application/octet-stream")
                 return JsonValue.Write(writer => { writer.WriteStartArray(); foreach (var value in plaintext) writer.WriteNumberValue(value); writer.WriteEndArray(); });
             using var document = JsonDocument.Parse(plaintext);
             return document.RootElement.Clone();
         }
         finally { CryptographicOperations.ZeroMemory(plaintext); }
+    }
+
+    internal byte[] DecryptBytes(JsonElement envelope)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var nonce = ReadBytes(envelope.GetProperty("nonce"));
+        if (nonce.Length != 12) throw new InvokeException("Nonce: could not convert slice to array");
+        var encrypted = envelope.GetProperty("contentType").GetString() == BinaryInvocation.ContentType
+            ? Convert.FromBase64String(envelope.GetProperty("payload").GetString()!)
+            : ReadBytes(envelope.GetProperty("payload"));
+        if (encrypted.Length < 16) throw new InvokeException("AES-GCM");
+        var plaintext = new byte[encrypted.Length - 16];
+        using var cipher = new AesGcm(_key, 16);
+        try { cipher.Decrypt(nonce, encrypted.AsSpan(0, plaintext.Length), encrypted.AsSpan(plaintext.Length), plaintext); }
+        catch (CryptographicException)
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
+            throw new InvokeException("AES-GCM");
+        }
+        return plaintext;
     }
 
     private static byte[] ReadBytes(JsonElement value) => value.EnumerateArray().Select(static item => item.GetByte()).ToArray();

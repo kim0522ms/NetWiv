@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0' and '$(PublishAot)' == 'true'">
+    <!-- Keep repository AOT executables on the CLI's patched servicing baseline.
+         Project PublishAot settings are available here, after project evaluation. -->
+    <RuntimeFrameworkVersion Condition="'$(RuntimeFrameworkVersion)' == ''">8.0.34</RuntimeFrameworkVersion>
+  </PropertyGroup>
+</Project>

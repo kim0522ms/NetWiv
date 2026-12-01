@@ -11,6 +11,19 @@ namespace NetWiv.Generators.Tests;
 public sealed class GeneratedCommandIntegrationTests
 {
     [Fact]
+    public async Task IntegerDictionaryCommandsPreserveSparseKeysAndRejectInvalidKeys()
+    {
+        using var app = new Builder().UseRuntime(new RecordingRuntime()).InvokeHandler("integer_dictionary").Build();
+        var value = await app.Handle.InvokeAsync("integer_dictionary", JsonValue.Parse("""{"values":{"-2":true,"9223372036854775807":false}}"""));
+        Assert.True(value.GetProperty("-2").GetBoolean());
+        Assert.False(value.GetProperty("9223372036854775807").GetBoolean());
+        Assert.Equal(2, value.EnumerateObject().Count());
+        foreach (var key in new[] { "abc", "1.5", "9223372036854775808" })
+            await Assert.ThrowsAsync<InvokeException>(() => app.Handle.InvokeAsync("integer_dictionary",
+                JsonValue.Parse("{\"values\":{\"" + key + "\":true}}")).AsTask());
+    }
+
+    [Fact]
     public async Task AnnotatedCommandsAreUnavailableUntilSelected()
     {
         var runtime = new RecordingRuntime();
@@ -225,6 +238,7 @@ public static class IntegrationCommands
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     PropertyNameCaseInsensitive = false)]
+[JsonSerializable(typeof(Dictionary<long, bool>))]
 [JsonSerializable(typeof(ComplexRequest))]
 [JsonSerializable(typeof(ComplexResponse))]
 [JsonSerializable(typeof(ProgressMessage))]
@@ -258,4 +272,10 @@ public sealed class RecordingRuntime : IDesktopRuntime
         Task.FromException<JsonElement>(new NotSupportedException(command));
     public void EvaluateScript(string webviewLabel, string script) => LastScript = script;
     public void Exit(int exitCode = 0) { }
+}
+
+public static class IntegerDictionaryCommands
+{
+    [Command("integer_dictionary")]
+    public static Dictionary<long, bool> Echo(Dictionary<long, bool> values) => values;
 }

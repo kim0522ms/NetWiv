@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { webcrypto } from 'node:crypto';
 import vm from 'node:vm';
 import test from 'node:test';
-import { getFilePath, invokeJson } from '../../packages/api/lib/core.js';
+import { getFilePath, invokeJson, invoke, invokeBinary } from '../../packages/api/lib/core.js';
 
 const read = file => readFile(new URL(file, import.meta.url), 'utf8');
 const initialization = await read('../../src/NetWiv.Core/Ipc/InitializationScript.cs');
@@ -102,7 +102,7 @@ function filePathRuntime({ os = 'windows', isolated = false, topFrame = true, fi
     else value.fill(3);
     return value;
   } } : webcrypto;
-  vm.runInNewContext(script(isolated), { window, crypto, ArrayBuffer, Uint8Array, Uint32Array, File });
+  vm.runInNewContext(script(isolated), { window, crypto, ArrayBuffer, Uint8Array, Uint32Array, File, Headers, DOMException, TextEncoder, DataView, btoa });
   return { api: window.__TAURI_INTERNALS__, bridge, events, messages, transfers, File };
 }
 
@@ -541,5 +541,106 @@ for (const ready of [false, true]) {
     api.runCallback(messages[0].callback, 'fresh result');
     assert.equal(await fresh, 'fresh result');
     assert.equal(api.callbacks.size, 0);
+  });
+}
+
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test('cancellable calls reject before dispatch, isolate aborts and retire callbacks after abort', async () => {
+  const r = filePathRuntime();
+  const stopped = new AbortController(); stopped.abort();
+  await assert.rejects(r.api.invoke('never', {}, { signal: stopped.signal }), { name: 'AbortError' });
+  assert.equal(r.messages.length, 0);
+  const controller = new AbortController();
+  globalThis.window = { __TAURI_INTERNALS__: r.api };
+  let pending;
+  try { pending = invoke('waiting', {}, { signal: controller.signal }); }
+  finally { delete globalThis.window; }
+  const rejected = assert.rejects(pending, { name: 'AbortError' });
+  const prepare = r.messages.shift();
+  assert.equal(prepare.__NETWIV_CONTROL__.operation, 'prepare');
+  r.api.runCallback(prepare.callback, 'ticket');
+  await tick();
+  const command = r.messages.shift();
+  assert.equal(command.options.__netwivInvocation, 'ticket');
+  assert.equal('signal' in command.options, false);
+  const other = r.api.invoke('other');
+  const otherMessage = r.messages.shift();
+  controller.abort();
+  await rejected; await tick();
+  const controls = r.messages.splice(0);
+  assert.deepEqual(controls.map(x => x.__NETWIV_CONTROL__.operation), ['cancel', 'release']);
+  for (const control of controls) r.api.runCallback(control.callback, null);
+  assert.equal(r.api.callbacks.size, 2, 'Only the independent call retains callbacks');
+  r.api.runCallback(command.callback, 'late result');
+  r.api.runCallback(otherMessage.callback, 'independent result');
+  assert.equal(await other, 'independent result');
+  assert.equal(r.api.callbacks.size, 0);
+});
+
+for (const outcome of ['abort', 'error', 'success', 'pagehide']) {
+  test(`cancellable preparation and completion cleanup: ${outcome}`, async () => {
+    const r = filePathRuntime();
+    const controller = new AbortController();
+    const pending = r.api.invoke('work', {}, { signal: controller.signal });
+    const expected = outcome === 'success' ? pending : assert.rejects(pending);
+    const prepare = r.messages.shift();
+    if (outcome === 'abort') controller.abort();
+    if (outcome === 'pagehide') r.events.pagehide();
+    r.api.runCallback(prepare.callback, 'ticket');
+    await tick();
+    if (outcome === 'success' || outcome === 'error') {
+      const command = r.messages.shift();
+      r.api.runCallback(outcome === 'success' ? command.callback : command.error, outcome);
+    }
+    await expected; await tick();
+    assert.equal(r.messages.some(x => x.cmd), false);
+    for (const control of r.messages.splice(0)) r.api.runCallback(control.callback, null);
+    assert.equal(r.api.callbacks.size, 0);
+    controller.abort();
+    assert.equal(r.messages.length, 0, 'Completed calls removed their abort listener');
+  });
+}
+
+test('public extended APIs fail explicitly on an older runtime', async () => {
+  globalThis.window = { __TAURI_INTERNALS__: {} };
+  try {
+    await assert.rejects(invoke('work', {}, { signal: new AbortController().signal }), /does not support cancellable/);
+    await assert.rejects(invokeBinary('upload', {}, new Uint8Array()), /does not support typed binary/);
+    globalThis.window.__TAURI_INTERNALS__.invokeJson = () => assert.fail('An old runtime must not silently ignore the signal');
+    await assert.rejects(invokeJson('work', '{}', { signal: new AbortController().signal }), /does not support cancellable/);
+  } finally { delete globalThis.window; }
+});
+
+for (const mode of ['message', 'protocol', 'fallback']) {
+  test(`binary metadata and view offsets survive ${mode} transport without number arrays`, async () => {
+    const r = filePathRuntime({ protocolIpc: mode !== 'message' });
+    let frame;
+    r.bridge.fetchIpc = async (_url, init) => {
+      if (mode === 'fallback') throw new Error('protocol unavailable');
+      assert.equal(init.headers.get('content-type'), 'application/x-netwiv-binary');
+      frame = Buffer.from(init.body);
+      return { headers: new Headers({ 'Tauri-Response': 'ok', 'content-type': 'application/json' }), json: async () => 3 };
+    };
+    if (mode === 'fallback') await assert.rejects(r.api.invoke('probe'));
+    const backing = new Uint8Array([99, 0, 128, 255, 88]);
+    globalThis.window = { __TAURI_INTERNALS__: r.api };
+    let pending;
+    try { pending = invokeBinary('upload', { name: '검사 😀.png' }, backing.subarray(1, 4)); }
+    finally { delete globalThis.window; }
+    if (mode !== 'protocol') {
+      const message = r.messages.shift();
+      assert.equal(typeof message.payload, 'string');
+      frame = Buffer.from(message.payload, 'base64');
+      r.api.runCallback(message.callback, 3);
+    }
+    assert.equal(await pending, 3);
+    const length = frame.readUInt32LE(0);
+    assert.deepEqual(JSON.parse(frame.subarray(4, 4 + length).toString()), { name: '검사 😀.png' });
+    assert.deepEqual([...frame.subarray(4 + length)], [0, 128, 255]);
+    assert.equal(r.api.callbacks.size, 0);
+    await assert.rejects(r.api.invokeBinary('upload', {}, [1, 2]), /ArrayBuffer/);
+    await assert.rejects(r.api.invokeBinary('upload', [], new Uint8Array()), /object/);
   });
 }

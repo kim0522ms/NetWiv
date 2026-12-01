@@ -61,7 +61,11 @@ internal static class FilePathPermissionTests
             .Build();
         denied.Run();
         Send(deniedRuntime);
-        Assert.Contains("not allowed", await deniedRuntime.NextScript());
+        var rejection = await deniedRuntime.NextScript();
+        Assert.Contains("runCallback(2,", rejection);
+        Assert.Contains(denied.Handle.DebugAssertions ? "webview.get_file_path explicitly denied"
+            : "Command plugin:webview|get_file_path not allowed by ACL", rejection);
+        if (denied.Handle.DebugAssertions) Assert.Contains("permission: core:webview:deny-get-file-path", rejection);
         Assert.Equal<string?>(null, deniedRuntime.LastCommand);
     }
 

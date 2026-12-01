@@ -40,7 +40,10 @@ public sealed class ReferencedFrontendBindingsTests
                 public void Initialize(PluginContext context) { }
                 [Command("item.fetch")] public static Item Fetch(Item request, AppHandle app) => request;
             }
-            public static class Commands { [Command("app.external")] public static Item Echo(Item value) => value; }
+            public static class Commands {
+                [Command("app.external")] public static Item Echo(Item value) => value;
+                [Command("app.upload")] public static int Upload([Body] ReadOnlyMemory<byte> bytes) => bytes.Length;
+            }
             """), referenceAssembly);
         var consumer = Generate("Consumer", "using NetWiv; [assembly: GenerateFrontendBindings]", producer);
         Assert.Empty(consumer.Errors);
@@ -54,6 +57,7 @@ public sealed class ReferencedFrontendBindingsTests
         Assert.Contains("\"input_only\"?: string;", bindings.TypeScript);
         Assert.Contains("\"output_only\": string;", bindings.TypeScript);
         Assert.DoesNotContain("\"app\":", bindings.TypeScript);
+        Assert.Contains("\"app.upload\": (args: Record<string, never>, body: ArrayBuffer | Uint8Array", bindings.TypeScript);
         Assert.DoesNotContain("NetWiv.Commands.g.cs", consumer.Sources);
         var input = bindings.TypeScript.Split("export interface ItemInput")[1].Split("}")[0];
         var output = bindings.TypeScript.Split("export interface ItemOutput")[1].Split("}")[0];

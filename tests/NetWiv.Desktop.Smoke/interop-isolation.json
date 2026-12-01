@@ -1,0 +1,8 @@
+{
+  "app": {
+    "security": {
+      "pattern": { "use": "isolation", "options": { "dir": "isolation" } },
+      "csp": "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost"
+    }
+  }
+}

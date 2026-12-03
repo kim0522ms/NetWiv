@@ -27,13 +27,18 @@ for (const name of templates) {
     assert.equal(manifest.dependencies['@tauri-apps/api'], undefined);
     manifest.scripts.build = manifest.scripts.build.replace(/^(?:node scripts\/generate-bindings\.mjs|npm run bindings) && /, '');
     await writeFile(packagePath, JSON.stringify(manifest, null, 2) + '\n');
-    for (const args of [['ci', '--no-audit', '--no-fund'], ['run', 'build']]) {
+    const checks = [['ci', '--no-audit', '--no-fund'], ['run', 'build']];
+    if (name === 'angular') {
+      checks[0].push('--engine-strict');
+      checks.splice(1, 0, ['audit', '--audit-level=moderate']);
+    }
+    for (const args of checks) {
       const command = process.platform === 'win32' ? 'cmd.exe' : 'npm';
       const commandArgs = process.platform === 'win32' ? ['/d', '/s', '/c', `npm ${args.join(' ')}`] : args;
       const result = spawnSync(command, commandArgs, { cwd: temporary, encoding: 'utf8', windowsHide: true });
       if (result.status !== 0) throw Error(`${name}: npm ${args.join(' ')} failed:\n${result.stdout}\n${result.stderr}\nSource copy: ${temporary}`);
     }
-    process.stdout.write(`PASS ${name}: npm ci and frontend build\n`);
+    process.stdout.write(`PASS ${name}: npm ci${name === 'angular' ? ', audit' : ''} and frontend build\n`);
     passed = true;
   } finally {
     // The only recursive removal is the unique temporary directory just created above.

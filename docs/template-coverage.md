@@ -19,6 +19,13 @@ only `dotnet`. Default npm projects include lockfiles; other package managers
 create their own lockfiles on first installation. No starter requires Rust or
 Cargo.
 
+The Angular starter uses Angular 22 and TypeScript 6.0. Development and builds
+require Node.js `^22.22.3 || ^24.15.0 || >=26.0.0`; the installed desktop app does
+not require Node.js. Existing Angular 21 projects should follow the
+[Angular update guide](https://angular.dev/update-guide?v=21.0-22.0&l=1), upgrade
+Node.js, and refresh their package-manager lockfile. Angular 22 removes the old
+CLI archive tooling; forcing tar 8 into Angular 21 breaks package extraction.
+
 All starters default to `net10.0`; select `net8.0`, `net9.0` or `net10.0` with
 `--framework`. Coding agents confirm the frontend and .NET versions before
 creation; see [bootstrap version choices](coding-agents.md#bootstrap-version-choices).

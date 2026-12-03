@@ -622,6 +622,7 @@ ${fileMap('svelte', '        ')}
 await save(path.join(root, 'angular'), {
   'package.json': JSON.stringify({
     name: 'netwiv-angular-example', version: '0.1.0', private: true,
+    engines: { node: '^22.22.3 || ^24.15.0 || >=26.0.0' },
     scripts: {
       bindings: 'node scripts/generate-bindings.mjs',
       dev: 'ng serve --host 127.0.0.1 --port 5173',
@@ -629,10 +630,8 @@ await save(path.join(root, 'angular'), {
       'desktop:dev': 'dotnet tool restore && dotnet tool run netwiv -- dev -- --dev',
       'desktop:build': 'dotnet tool restore && dotnet tool run netwiv -- build --no-bundle',
     },
-    dependencies: { ...api, '@angular/common': '21.2.25', '@angular/compiler': '21.2.25', '@angular/core': '21.2.25', '@angular/forms': '21.2.25', '@angular/platform-browser': '21.2.25', rxjs: '7.8.2', tslib: '2.8.1' },
-    devDependencies: { '@angular/build': '21.2.29', '@angular/cli': '21.2.29', '@angular/compiler-cli': '21.2.25', typescript: '5.9.3' },
-    // The Angular tooling still resolves minimatch 10 through transitive dependencies.
-    overrides: { minimatch: '11.0.1' },
+    dependencies: { ...api, '@angular/common': '22.3.2', '@angular/compiler': '22.3.2', '@angular/core': '22.3.2', '@angular/forms': '22.3.2', '@angular/platform-browser': '22.3.2', rxjs: '7.8.2', tslib: '2.8.1' },
+    devDependencies: { '@angular/build': '22.3.0', '@angular/cli': '22.3.0', '@angular/compiler-cli': '22.3.2', typescript: '6.0.3' },
   }, null, 2),
   'angular.json': JSON.stringify({
     $schema: './node_modules/@angular/cli/lib/config/schema.json', version: 1,

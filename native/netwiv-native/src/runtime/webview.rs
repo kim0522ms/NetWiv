@@ -110,7 +110,8 @@ impl LocalRuntime {
         let shared_page = self.shared.clone();
         let page_label = config.label.clone();
         let page_doc = doc.clone();
-        let page_started = AtomicBool::new(false);
+        let initial_load_started = Arc::new(AtomicBool::new(false));
+        let page_started = initial_load_started.clone();
         #[cfg(target_os = "windows")]
         let page_file_path_tickets = self.file_path_tickets.clone();
         #[cfg(target_os = "linux")]
@@ -531,6 +532,7 @@ impl LocalRuntime {
                 native,
                 window_label: window.label.clone(),
                 document_id: doc,
+                initial_load_started,
                 auto_resize,
                 context_key,
             },

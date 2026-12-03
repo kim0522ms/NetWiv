@@ -127,6 +127,9 @@ Callback kinds:
    IDs change on document
    replacement. IPC replies and callbacks use eval with their captured ID; stale
    IDs must never evaluate in a newer document. ID 0 explicitly targets current.
+   The initial identity permits asset routing before browser commit; it is not
+   a JavaScript-readiness signal. Result-bearing evaluations submitted before
+   the first document starts are canceled so callers can retry after commit.
 7. Fatal: `{error:string}`. The runtime stops cleanly and run fails.
 8. Ready: `{backend:"windows"|"x11"|"wayland"|"macos"}` once on the UI thread when the initial native objects exist and
    the event proxy accepts work. Core runs plugin and application Setup here.

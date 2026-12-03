@@ -45,6 +45,16 @@ impl LocalRuntime {
     pub(super) fn begin_script_evaluation(&mut self, submission: &Submission, request_id: u64) -> Result<(), String> {
         if !submission.is_backend { return Err("Script results are available only to the managed backend".into()); }
         if submission.document_id == 0 { return Err("Script results require a live document".into()); }
+        // Initial asset requests already have an identity, but the browser may
+        // still be constructing its first document. WebKitGTK can lose an eval
+        // callback submitted during this transition. Let callers retry after
+        // commit instead of leaving a pending evaluation without a completion.
+        if !self.webviews.get(&submission.webview_label)
+            .is_some_and(|view| view.initial_load_started.load(Ordering::Acquire)) {
+            self.shared.callback(CALLBACK_COMPLETION, request_id,
+                &json!({"ok":false,"cancelled":true,"error":"The initial document has not committed"}), &[]);
+            return Ok(());
+        }
         if self.pending_evaluations.len() >= 64 { return Err("Too many pending script evaluations".into()); }
         let script = submission.args.get("script").and_then(Value::as_str).ok_or("script must be a string")?;
         let mut bytes = [0u8; 32];

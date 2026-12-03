@@ -200,8 +200,12 @@ use `UseServiceProvider` with a caller-owned provider. Direct adapter usage is
 extension for an application: it also registers the private origin with
 NetWiv's normal IPC policy.
 
-`WebviewLabel` must identify one existing initial webview. The adapter selects
-its bundled URL, leaving other webviews available for ordinary frontend use.
+Each registered `WebviewLabel` may identify zero or one initial webview. The
+adapter selects its bundled URL, leaving unregistered webviews available for
+ordinary frontend use. A label with no initial webview is reserved for later
+creation. This intentionally relaxes the earlier startup error for a missing
+initial webview; check label spelling when migrating. Duplicate registrations
+and multiple initial webviews with the same registered label are rejected.
 `AppBaseUri` is the browser-facing private origin selected for the current
 platform. Use this value when creating the Hybrid window rather than copying a
 URL from another platform. The adapter does not start an HTTP server. A
@@ -216,6 +220,49 @@ The Windows HTTP-shaped origin is Wry's mapping for the same private custom
 protocol. The native scheme is registered on Linux and macOS before the
 webview is created. An application must use the selected URI for navigation,
 resource URLs and origin comparisons.
+
+### Multiple windows and runtime creation
+
+Register every Hybrid label before building the app. Both `UseBlazor` and
+`BlazorDesktopRuntime` accept several `BlazorWebViewOptions`; the existing
+single-options signatures remain available. Options and root component
+parameters are snapshotted at registration. Registration does not create a window.
+
+```csharp
+var main = new BlazorWebViewOptions { WebviewLabel = "main", HostPage = "wwwroot/index.html" };
+main.RootComponents.Add<App>("#app");
+var tool = new BlazorWebViewOptions { WebviewLabel = "tool", HostPage = "wwwroot/tool.html" };
+tool.RootComponents.Add<ToolApp>("#app");
+
+builder.Desktop.UseBlazor(new DesktopRuntime(), main, tool)
+    .Window("main", "Main", main.AppBaseUri.AbsoluteUri, 1280, 800);
+
+// Later, from backend code with the running AppHandle:
+await new WebviewWindowBuilder(appHandle, "tool")
+    .Url(tool.AppBaseUri.AbsoluteUri).Title("Tool").BuildAsync();
+```
+
+Every registered webview has its own renderer, dispatcher, root components and
+page scope. They share the application's root provider and its singletons.
+Singleton services must support concurrent access from different renderers;
+marshal component updates through their own `InvokeAsync`. Closing or reloading
+one webview retires only its page. Recreating its label starts a fresh scope.
+Application shutdown awaits cleanup of all pages. An unexpected renderer or
+cleanup failure retains the existing application-failure policy.
+
+All pages use the same private origin. Asset requests select the registered
+file provider and host page by the native requesting webview label; renderer
+messages also require its current document identity. An unregistered label
+cannot attach a Hybrid renderer or fetch Hybrid assets. This routing is not a
+browser security boundary between mutually untrusted windows: browser storage
+and other same-origin behavior still follow the WebView profile configuration.
+Do not expose private files through a provider shared with an untrusted page.
+
+Backend `WebviewWindowBuilder` calls use the trusted C# path and need no frontend
+capability. A frontend request to create a window still requires the normal
+capability. The experimental AOT host uses the same registration and lifetime
+rules, and still requires explicit registration of all component types. Dynamic
+registration of previously unknown labels is not supported.
 
 `HostPage` resolves relative to `AppContext.BaseDirectory`. Copy the host page
 and local assets into the build and publish outputs. Its minimum structure is:
@@ -301,7 +348,7 @@ The application owns its root DI provider. A Hybrid page gets its own async
 scope; command invocations continue to have their separate NetWiv scopes.
 Reload replaces the UI scope while root singletons survive. Document retirement
 immediately prevents old renderer messages from reaching a replacement page.
-Incoming messages must match the selected webview, actual browser origin and
+Incoming messages must match a registered webview, actual browser origin and
 current document ID. Ordinary NetWiv messages continue through the normal IPC
 policy.
 

@@ -121,10 +121,15 @@ Callback kinds:
    after command completion; the native loop must stay unblocked. Labels and
    document IDs come from the Wry WebView ID lookup, never request JSON.
    Late completion after runtime shutdown is discarded, with no callback.
-6. Document: `{webviewLabel,documentId,closed:false}` on navigation, or
-   `{webviewLabel,documentId,closed:true}` on destruction. IDs change on document
+6. Document: `{webviewLabel,documentId,closed:false}` before initial WebView
+   construction can request assets, and on subsequent document navigation, or
+   `{webviewLabel,documentId,closed:true}` on destruction or failed construction.
+   IDs change on document
    replacement. IPC replies and callbacks use eval with their captured ID; stale
    IDs must never evaluate in a newer document. ID 0 explicitly targets current.
+   The initial identity permits asset routing before browser commit; it is not
+   a JavaScript-readiness signal. Result-bearing evaluations submitted before
+   the first document starts are canceled so callers can retry after commit.
 7. Fatal: `{error:string}`. The runtime stops cleanly and run fails.
 8. Ready: `{backend:"windows"|"x11"|"wayland"|"macos"}` once on the UI thread when the initial native objects exist and
    the event proxy accepts work. Core runs plugin and application Setup here.

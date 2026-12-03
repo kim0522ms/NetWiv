@@ -15,19 +15,20 @@ public sealed class BlazorDesktopRuntime : IDesktopRuntime
     private static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(5);
     private readonly IDesktopRuntime _runtime;
     private readonly IServiceProvider _services;
-    private readonly BlazorWebViewOptions _options;
+    private readonly Dictionary<string, ViewState> _views;
     private readonly BlazorAotOptions? _aotOptions;
     private readonly object _gate = new();
     private readonly HashSet<Task> _pending = [];
-    private Session? _session;
     private Exception? _failure;
     private bool _started;
     private bool _nativeRunning;
     private bool _accepting;
-    private ulong _documentId;
-    private bool _documentClosed;
 
     public BlazorDesktopRuntime(IDesktopRuntime runtime, IServiceProvider services, BlazorWebViewOptions options)
+        : this(runtime, services, [options]) { }
+
+    /// <summary>Registers independently hosted pages, including webviews created after startup.</summary>
+    public BlazorDesktopRuntime(IDesktopRuntime runtime, IServiceProvider services, params BlazorWebViewOptions[] options)
     {
         ArgumentNullException.ThrowIfNull(runtime);
         ArgumentNullException.ThrowIfNull(services);
@@ -37,10 +38,9 @@ public sealed class BlazorDesktopRuntime : IDesktopRuntime
             throw new PlatformNotSupportedException("NativeAOT Hybrid requires AddNetWivBlazorHybridAot with explicit component and interop registration.");
         BlazorWebViewManager.EnsureSupportedFrameworkVersion();
         if (_aotOptions is not null) AotFrameworkVersion.EnsureSupported();
-        options.Validate();
+        _views = SnapshotOptions(options).ToDictionary(option => option.WebviewLabel, option => new ViewState(option), StringComparer.Ordinal);
         _runtime = runtime;
         _services = services;
-        _options = options.Snapshot();
     }
 
     public void Run(RuntimeContext context)
@@ -62,7 +62,8 @@ public sealed class BlazorDesktopRuntime : IDesktopRuntime
         {
             var windows = ConfigureWindows(context.Windows);
             // Native window creation can request assets before OnReady.
-            GetSession(0)!.Prepared.GetAwaiter().GetResult();
+            foreach (var view in _views.Values.Where(view => view.Initial))
+                GetSession(view, 0)!.Prepared.GetAwaiter().GetResult();
             var wrapped = context with
             {
                 Windows = windows,
@@ -79,7 +80,7 @@ public sealed class BlazorDesktopRuntime : IDesktopRuntime
                 },
                 OnDocumentChanged = change =>
                 {
-                    if (change.WebviewLabel == _options.WebviewLabel) ChangeDocument(change);
+                    if (_views.TryGetValue(change.WebviewLabel, out var view)) ChangeDocument(view, change);
                     context.OnDocumentChanged?.Invoke(change);
                 },
                 ResolveUriScheme = request => ResolveAssetAsync(request, context.ResolveUriScheme, context.ApplyAssetPolicy)
@@ -106,50 +107,57 @@ public sealed class BlazorDesktopRuntime : IDesktopRuntime
         if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
-    private IReadOnlyList<WindowOptions> ConfigureWindows(IReadOnlyList<WindowOptions> windows)
+    internal static BlazorWebViewOptions[] SnapshotOptions(BlazorWebViewOptions[] options)
     {
-        var found = 0;
-        var result = windows.Select(window =>
+        ArgumentNullException.ThrowIfNull(options);
+        if (options.Length == 0) throw new ArgumentException("Register at least one Blazor webview.", nameof(options));
+        var labels = new HashSet<string>(StringComparer.Ordinal);
+        return options.Select(option =>
         {
-            if (window.Webviews is null)
-            {
-                if (window.Label != _options.WebviewLabel) return window;
-                found++;
-                return window with { Url = _options.AppBaseUri.AbsoluteUri };
-            }
-            return window with
-            {
-                Webviews = window.Webviews.Select(view =>
-                {
-                    if (view.Label != _options.WebviewLabel) return view;
-                    found++;
-                    return view with { Url = _options.AppBaseUri.AbsoluteUri };
-                }).ToArray()
-            };
+            ArgumentNullException.ThrowIfNull(option);
+            var snapshot = option.Snapshot();
+            if (!labels.Add(snapshot.WebviewLabel))
+                throw new ArgumentException("Blazor webview labels must be unique.", nameof(options));
+            if (snapshot.AppBaseUri != options[0].AppBaseUri)
+                throw new ArgumentException("Blazor webviews must share the application origin.", nameof(options));
+            return snapshot;
         }).ToArray();
-        if (found != 1) throw new InvalidOperationException("The configured Blazor webview label must identify exactly one initial webview.");
-        return result;
     }
 
-    private string CreateInitializationScript() => BlazorBridge.GetInitializationScript(_options.WebviewLabel, _options.AppBaseUri);
+    private IReadOnlyList<WindowOptions> ConfigureWindows(IReadOnlyList<WindowOptions> windows)
+    {
+        string Configure(string label, string url)
+        {
+            if (!_views.TryGetValue(label, out var view)) return url;
+            if (view.Initial) throw new InvalidOperationException("A configured Blazor label identifies more than one initial webview.");
+            view.Initial = true;
+            return view.Options.AppBaseUri.AbsoluteUri;
+        }
+        return windows.Select(window => window.Webviews is null
+            ? window with { Url = Configure(window.Label, window.Url) }
+            : window with { Webviews = window.Webviews.Select(view => view with { Url = Configure(view.Label, view.Url) }).ToArray() }
+        ).ToArray();
+    }
 
-    private Session? GetSession(ulong documentId)
+    private string CreateInitializationScript() => BlazorBridge.GetInitializationScript(_views.Keys.ToArray(), _views.Values.First().Options.AppBaseUri);
+
+    private Session? GetSession(ViewState view, ulong documentId)
     {
         lock (_gate)
         {
-            if (!_accepting || _documentClosed || _documentId != documentId) return null;
-            if (_session is { } current) return current.DocumentId == documentId ? current : null;
-            var session = new Session(documentId);
+            if (!_accepting || view.DocumentClosed || view.DocumentId != documentId) return null;
+            if (view.Session is { } current) return current.DocumentId == documentId ? current : null;
+            var session = new Session(view, documentId);
             session.Dispatcher.OperationStarted = operation => Observe(operation, session);
-            _session = session;
+            view.Session = session;
             session.Prepared = session.Dispatcher.InvokeAsync(async () =>
             {
                 IBlazorPageHost manager;
                 if (_aotOptions is not null)
-                    manager = new AotBlazorPageHost(_services, session.Dispatcher, _options, _aotOptions,
+                    manager = new AotBlazorPageHost(_services, session.Dispatcher, view.Options, _aotOptions,
                         message => SendMessage(session, message), error => Observe(Task.FromException(error), session));
                 else if (RuntimeFeature.IsDynamicCodeSupported)
-                    manager = new ManagedBlazorPageHost(_services, session.Dispatcher, _options,
+                    manager = new ManagedBlazorPageHost(_services, session.Dispatcher, view.Options,
                         uri => Navigate(session, uri), message => SendMessage(session, message), task => Observe(task, session));
                 else
                     throw new PlatformNotSupportedException("NativeAOT Hybrid requires AddNetWivBlazorHybridAot.");
@@ -170,34 +178,35 @@ public sealed class BlazorDesktopRuntime : IDesktopRuntime
         }
     }
 
-    private void ChangeDocument(RuntimeDocumentChange change)
+    private void ChangeDocument(ViewState view, RuntimeDocumentChange change)
     {
         Session? previous;
         lock (_gate)
         {
-            if (!_accepting || change.DocumentId < _documentId ||
-                change.Closed && change.DocumentId != _documentId) return;
-            if (!change.Closed && change.DocumentId == _documentId) return;
-            _documentId = change.DocumentId;
-            _documentClosed = change.Closed;
-            previous = _session;
-            _session = null;
+            if (!_accepting || change.DocumentId < view.DocumentId ||
+                change.Closed && change.DocumentId != view.DocumentId) return;
+            if (!change.Closed && change.DocumentId == view.DocumentId) return;
+            view.DocumentId = change.DocumentId;
+            view.DocumentClosed = change.Closed;
+            previous = view.Session;
+            view.Session = null;
             if (previous is not null)
             {
                 previous.Active = false;
                 previous.Host?.Retire();
             }
-            if (!change.Closed) GetSession(change.DocumentId);
+            if (!change.Closed) GetSession(view, change.DocumentId);
             if (previous is not null) Retire(previous);
         }
     }
 
     private void ReceiveMessage(RuntimeMessage message)
     {
-        if (message.WebviewLabel != _options.WebviewLabel || message.DocumentId == 0 || !IsAppUri(message.Source)) return;
+        if (!_views.TryGetValue(message.WebviewLabel, out var view) || message.DocumentId == 0 ||
+            !BlazorAppOrigin.Matches(message.Source, view.Options.AppBaseUri)) return;
         Session? session;
         lock (_gate)
-            session = _accepting && _session is { Active: true } current && current.DocumentId == message.DocumentId ? current : null;
+            session = _accepting && view.Session is { Active: true } current && current.DocumentId == message.DocumentId ? current : null;
         if (session is null) return;
         _ = session.Dispatcher.InvokeAsync(async () =>
         {
@@ -213,13 +222,14 @@ public sealed class BlazorDesktopRuntime : IDesktopRuntime
     private async ValueTask<AssetResponse?> ResolveAssetAsync(AssetRequest request,
         Func<AssetRequest, ValueTask<AssetResponse?>>? fallback, Func<AssetRequest, AssetResponse, AssetResponse>? policy)
     {
+        var origin = _views.Values.First().Options.AppBaseUri;
         var uri = request.Uri;
         if (BlazorAppOrigin.Matches(uri, BlazorAppOrigin.Native))
             // Concatenation preserves root paths beginning with // and escaped path/query bytes.
-            uri = new Uri(_options.AppBaseUri.GetLeftPart(UriPartial.Authority) + uri.PathAndQuery);
-        if (!IsAppUri(uri)) return fallback is null ? null : await fallback(request);
-        if (request.WebviewLabel != _options.WebviewLabel) return new AssetResponse(403, "text/plain", "Forbidden"u8.ToArray());
-        var session = GetSession(request.DocumentId);
+            uri = new Uri(origin.GetLeftPart(UriPartial.Authority) + uri.PathAndQuery);
+        if (!BlazorAppOrigin.Matches(uri, origin)) return fallback is null ? null : await fallback(request);
+        if (request.WebviewLabel is null || !_views.TryGetValue(request.WebviewLabel, out var view)) return new AssetResponse(403, "text/plain", "Forbidden"u8.ToArray());
+        var session = GetSession(view, request.DocumentId);
         if (session is null) return new AssetResponse(410, "text/plain", "Document closed"u8.ToArray());
         return await session.Dispatcher.InvokeAsync(async () =>
         {
@@ -231,43 +241,41 @@ public sealed class BlazorDesktopRuntime : IDesktopRuntime
         });
     }
 
-    private bool IsAppUri(Uri uri) => BlazorAppOrigin.Matches(uri, _options.AppBaseUri);
-
     private bool IsCurrent(Session session)
     {
-        lock (_gate) return _accepting && session.Active && ReferenceEquals(_session, session);
+        lock (_gate) return _accepting && session.Active && ReferenceEquals(session.View.Session, session);
     }
 
     private void SendMessage(Session session, string message)
     {
         if (IsCurrent(session) && session.DocumentId != 0)
-            _runtime.EvaluateScript(_options.WebviewLabel, BlazorBridge.GetReceiveScript(message), session.DocumentId);
+            _runtime.EvaluateScript(session.View.Options.WebviewLabel, BlazorBridge.GetReceiveScript(message), session.DocumentId);
     }
 
     private void Navigate(Session session, Uri uri)
     {
         if (!IsCurrent(session)) return;
-        var args = JsonSerializer.SerializeToElement(new BlazorNavigationRequest(_options.WebviewLabel, uri.AbsoluteUri),
+        var args = JsonSerializer.SerializeToElement(new BlazorNavigationRequest(session.View.Options.WebviewLabel, uri.AbsoluteUri),
             BlazorJsonContext.Default.BlazorNavigationRequest);
         Observe(_runtime.InvokeAsync("webview.navigate", args,
-            new RuntimeCommandContext(_options.WebviewLabel, _options.AppBaseUri, true,
+            new RuntimeCommandContext(session.View.Options.WebviewLabel, session.View.Options.AppBaseUri, true,
                 DocumentId: session.DocumentId, IsBackend: true)), session);
     }
 
     private void RetireCurrent()
     {
-        Session? session;
         lock (_gate)
         {
             _accepting = false;
-            session = _session;
-            _session = null;
-            if (session is not null)
+            foreach (var view in _views.Values)
             {
+                var session = view.Session;
+                view.Session = null;
+                if (session is null) continue;
                 session.Active = false;
                 session.Host?.Retire();
+                Retire(session);
             }
-            if (session is not null) Retire(session);
         }
     }
 
@@ -348,8 +356,18 @@ public sealed class BlazorDesktopRuntime : IDesktopRuntime
         _runtime.Exit(exitCode);
     }
 
-    private sealed class Session(ulong documentId)
+    private sealed class ViewState(BlazorWebViewOptions options)
     {
+        internal BlazorWebViewOptions Options { get; } = options;
+        internal bool Initial { get; set; }
+        internal ulong DocumentId { get; set; }
+        internal bool DocumentClosed { get; set; }
+        internal Session? Session { get; set; }
+    }
+
+    private sealed class Session(ViewState view, ulong documentId)
+    {
+        internal ViewState View { get; } = view;
         internal ulong DocumentId { get; } = documentId;
         internal BlazorDispatcher Dispatcher { get; } = new();
         internal IBlazorPageHost? Host { get; set; }

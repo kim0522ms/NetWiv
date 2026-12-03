@@ -10,6 +10,15 @@ dynamic code disabled. `--managed` runs that same static host under the managed
 runtime for development. `--managed-host --native-webview` instead tests the
 default Microsoft managed host, with dynamic code and JSON reflection enabled.
 
+`--multi-webview` tests two Hybrid windows with different host pages and
+same-URL assets. It creates the tool window through `WebviewWindowBuilder`,
+clicks actual DOM buttons, checks shared singleton updates in both windows,
+closes and recreates the tool label, and checks independent asynchronous scope
+disposal. Use `--managed-host --multi-webview` with the managed publication,
+and `--multi-webview` with the NativeAOT publication. CI runs both modes on all
+three supported desktop targets. No arbitrary timing delay is used to assert
+render completion; the test waits for renderer acknowledgements and DOM changes.
+
 ## Native execution
 
 Publishing alone does not pass the execution gate:

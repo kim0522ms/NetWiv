@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[cfg(target_os = "windows")]
 use std::time::Instant;
 use serde_json::{Value, json};
@@ -67,7 +67,9 @@ impl LocalRuntime {
             optional_bool(&config.extra_config, "useHttpsScheme")?.unwrap_or(false);
         let resolved_url = resolve_url(&config.url, use_https_scheme);
         let window_origin = webview_origin(&resolved_url, use_https_scheme);
-        let doc = Arc::new(AtomicU64::new(0));
+        // A recreated label needs a fresh identity before the browser requests
+        // its initial host page, which can precede PageLoadEvent::Started.
+        let doc = Arc::new(AtomicU64::new(self.shared.next_document_id()));
         #[cfg(target_os = "linux")]
         let ipc = Arc::new(std::sync::Mutex::new(super::ipc::DocumentIpc::default()));
         let bounds = if implicit_root {
@@ -108,6 +110,8 @@ impl LocalRuntime {
         let shared_page = self.shared.clone();
         let page_label = config.label.clone();
         let page_doc = doc.clone();
+        let initial_load_started = Arc::new(AtomicBool::new(false));
+        let page_started = initial_load_started.clone();
         #[cfg(target_os = "windows")]
         let page_file_path_tickets = self.file_path_tickets.clone();
         #[cfg(target_os = "linux")]
@@ -188,7 +192,12 @@ impl LocalRuntime {
             })
             .with_on_page_load_handler(move |event, _url| {
                 if matches!(event, PageLoadEvent::Started) {
-                    let id = shared_page.next_document_id(); page_doc.store(id, Ordering::Release);
+                    let first = !page_started.swap(true, Ordering::AcqRel);
+                    let id = if first { page_doc.load(Ordering::Acquire) } else {
+                        let id = shared_page.next_document_id();
+                        page_doc.store(id, Ordering::Release);
+                        id
+                    };
                     #[cfg(target_os = "windows")]
                     if let Ok(mut tickets) = page_file_path_tickets.lock() {
                         tickets.clear_webview(&page_label);
@@ -205,7 +214,9 @@ impl LocalRuntime {
                     }
                     #[cfg(target_os = "linux")]
                     let _ = shared_page.enqueue(super::UserEvent::DialogDocumentChanged { webview_label: page_label.clone(), document_id: id });
-                    shared_page.callback(CALLBACK_DOCUMENT, 0, &json!({"webviewLabel":page_label,"documentId":id,"closed":false}), &[]);
+                    if !first {
+                        shared_page.callback(CALLBACK_DOCUMENT, 0, &json!({"webviewLabel":page_label,"documentId":id,"closed":false}), &[]);
+                    }
                 }
             });
         if register_uri_scheme_protocols {
@@ -408,6 +419,8 @@ impl LocalRuntime {
             #[cfg(target_os = "linux")]
             ipc.clone(),
         )?;
+        self.shared.callback(CALLBACK_DOCUMENT, 0,
+            &json!({"webviewLabel":config.label,"documentId":doc.load(Ordering::Acquire),"closed":false}), &[]);
         #[cfg(target_os = "linux")]
         let native = {
             use tao::platform::unix::WindowExtUnix;
@@ -423,6 +436,8 @@ impl LocalRuntime {
         let native =
             native.map_err(|e| format!("failed to create webview '{}': {e}", config.label));
         if native.is_err() {
+            self.shared.callback(CALLBACK_DOCUMENT, 0,
+                &json!({"webviewLabel":config.label,"documentId":doc.load(Ordering::Acquire),"closed":true}), &[]);
             self.shared.remove_webview_origin(&config.label);
         }
         let context_is_unused = native.is_err() && context.webviews.is_empty();
@@ -517,6 +532,7 @@ impl LocalRuntime {
                 native,
                 window_label: window.label.clone(),
                 document_id: doc,
+                initial_load_started,
                 auto_resize,
                 context_key,
             },

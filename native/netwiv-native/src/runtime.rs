@@ -196,6 +196,7 @@ struct WebviewState {
     native: WebView,
     window_label: String,
     document_id: Arc<AtomicU64>,
+    initial_load_started: Arc<std::sync::atomic::AtomicBool>,
     auto_resize: Option<RelativeBounds>,
     context_key: Option<PathBuf>,
 }

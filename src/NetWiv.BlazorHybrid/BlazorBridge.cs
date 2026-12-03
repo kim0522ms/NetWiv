@@ -29,12 +29,12 @@ internal static class BlazorBridge
     internal static string GetReceiveScript(string message) =>
         $"window.__netwivBlazorReceiveMessage({JsonSerializer.Serialize(message, BlazorJsonContext.Default.String)});";
 
-    internal static string GetInitializationScript(string webviewLabel, Uri appBaseUri)
+    internal static string GetInitializationScript(string[] webviewLabels, Uri appBaseUri)
     {
         static string Json(string value) => JsonSerializer.Serialize(value, BlazorJsonContext.Default.String);
         // Custom schemes can have the opaque origin "null" in WebKit. Compare URL components;
         // the native transport separately authenticates the main-frame URI and document identity.
-        return "(()=>{const source=new URL(location.href);if(window===window.top&&window.__NETWIV_IPC__?.webviewLabel===" + Json(webviewLabel) +
+        return "(()=>{const source=new URL(location.href);if(window===window.top&&[" + string.Join(",", webviewLabels.Select(Json)) + "].includes(window.__NETWIV_IPC__?.webviewLabel)" +
             "&&source.protocol===" + Json(appBaseUri.Scheme + ":") +
             "&&source.hostname===" + Json(appBaseUri.IdnHost) +
             "&&source.port===" + Json(appBaseUri.IsDefaultPort ? "" : appBaseUri.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)) +

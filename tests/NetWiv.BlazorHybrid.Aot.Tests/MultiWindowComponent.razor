@@ -1,0 +1,6 @@
+@namespace NetWiv.BlazorHybrid.Aot.Tests
+@using Microsoft.AspNetCore.Components.Web
+<h1 id="identity">@Label</h1>
+<p id="scope">@Scope.Id</p>
+<p id="value">@Shared.Value</p>
+<button id="increment" @onclick="Shared.Increment">Increment shared value</button>

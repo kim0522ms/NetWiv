@@ -121,8 +121,10 @@ Callback kinds:
    after command completion; the native loop must stay unblocked. Labels and
    document IDs come from the Wry WebView ID lookup, never request JSON.
    Late completion after runtime shutdown is discarded, with no callback.
-6. Document: `{webviewLabel,documentId,closed:false}` on navigation, or
-   `{webviewLabel,documentId,closed:true}` on destruction. IDs change on document
+6. Document: `{webviewLabel,documentId,closed:false}` before initial WebView
+   construction can request assets, and on subsequent document navigation, or
+   `{webviewLabel,documentId,closed:true}` on destruction or failed construction.
+   IDs change on document
    replacement. IPC replies and callbacks use eval with their captured ID; stale
    IDs must never evaluate in a newer document. ID 0 explicitly targets current.
 7. Fatal: `{error:string}`. The runtime stops cleanly and run fails.

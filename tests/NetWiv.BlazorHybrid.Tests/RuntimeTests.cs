@@ -8,6 +8,22 @@ using NetWiv.Runtime;
 
 internal static class RuntimeTests
 {
+    internal static Task DeferredRegistration()
+    {
+        using var services = new ServiceCollection().AddLogging().AddNetWivBlazorHybrid().BuildServiceProvider();
+        using var files = new PhysicalFileProvider(Path.Combine(AppContext.BaseDirectory, "fixtures"));
+        var options = new BlazorWebViewOptions { WebviewLabel = "tool", HostPage = "index.html", FileProvider = files };
+        options.RootComponents.Add<EmptyRoot>("#app");
+        var native = new FakeRuntime();
+        native.Return.Set();
+        new BlazorDesktopRuntime(native, services, options).Run(new RuntimeContext(
+            [new("main", "Main", "ordinary.html", 100, 100, default)], "", _ => { }, _ => { }, _ => null));
+        Check.Equal("ordinary.html", native.Context!.Windows.Single().Url);
+        Check.True(native.Context.UriSchemeProtocols!.Contains("netwiv-blazor"), "Deferred Hybrid protocol was not registered.");
+        native.Return.Dispose();
+        return Task.CompletedTask;
+    }
+
     internal static async Task TransportBoundaries()
     {
         foreach (var origin in new[] { BlazorAppOrigin.Windows, BlazorAppOrigin.Native })
@@ -223,7 +239,7 @@ internal sealed class FakeRuntime : IDesktopRuntime
     internal TaskCompletionSource<(string Script, ulong Document)> ScriptReady { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal TaskCompletionSource<int> Exited { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal ManualResetEventSlim Return { get; } = new();
-    internal ConcurrentQueue<(string Script, ulong Document)> Scripts { get; } = new();
+    internal ConcurrentQueue<(string Label, string Script, ulong Document)> Scripts { get; } = new();
     internal ConcurrentQueue<int> ExitCodes { get; } = new();
     internal Action<string, ulong>? ScriptEvaluated { get; set; }
     public void Run(RuntimeContext context)
@@ -238,7 +254,7 @@ internal sealed class FakeRuntime : IDesktopRuntime
     public void EvaluateScript(string webviewLabel, string script) => EvaluateScript(webviewLabel, script, 0);
     public void EvaluateScript(string webviewLabel, string script, ulong documentId)
     {
-        Scripts.Enqueue((script, documentId));
+        Scripts.Enqueue((webviewLabel, script, documentId));
         ScriptReady.TrySetResult((script, documentId));
         ScriptEvaluated?.Invoke(script, documentId);
     }

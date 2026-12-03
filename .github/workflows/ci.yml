@@ -239,12 +239,14 @@ jobs:
           executable="$PWD/artifacts/ci/blazor-managed/NetWiv.BlazorHybrid.Aot.Tests${{ matrix.exe }}"
           if [[ "$RUNNER_OS" == Linux ]]; then
             xvfb-run -a -s '-screen 0 1280x800x24' bash scripts/run-linux-smoke-desktop.sh "$executable" x11 --managed-host --native-webview --back-forward
+            xvfb-run -a -s '-screen 0 1280x800x24' bash scripts/run-linux-smoke-desktop.sh "$executable" x11 --managed-host --multi-webview
             xvfb-run -a -s '-screen 0 1280x800x24' bash scripts/run-linux-smoke-desktop.sh "$executable" x11 --managed-rcl --native-webview
             xvfb-run -a -s '-screen 0 1280x800x24' bash scripts/run-linux-smoke-desktop.sh "$executable" x11 --transport-navigation
             xvfb-run -a -s '-screen 0 1280x800x24' bash scripts/run-linux-smoke-desktop.sh "$executable" x11 --registered-ipc
             xvfb-run -a -s '-screen 0 1280x800x24' bash scripts/run-linux-smoke-desktop.sh "$executable" x11 --hostless-ipc
           else
             "$executable" --managed-host --native-webview --back-forward
+            "$executable" --managed-host --multi-webview
             "$executable" --managed-rcl --native-webview
             "$executable" --registered-ipc
           fi
@@ -257,10 +259,12 @@ jobs:
           "$executable"
           if [[ "$RUNNER_OS" == Linux ]]; then
             xvfb-run -a -s '-screen 0 1280x800x24' bash scripts/run-linux-smoke-desktop.sh "$executable" x11 --native-webview --back-forward
+            xvfb-run -a -s '-screen 0 1280x800x24' bash scripts/run-linux-smoke-desktop.sh "$executable" x11 --multi-webview
             xvfb-run -a -s '-screen 0 1280x800x24' bash scripts/run-linux-smoke-desktop.sh "$executable" x11 --registered-ipc
             xvfb-run -a -s '-screen 0 1280x800x24' bash scripts/run-linux-smoke-desktop.sh "$executable" x11 --hostless-ipc
           else
             "$executable" --native-webview --back-forward
+            "$executable" --multi-webview
             "$executable" --registered-ipc
           fi
 

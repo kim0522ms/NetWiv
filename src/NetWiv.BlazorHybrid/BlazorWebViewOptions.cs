@@ -14,7 +14,7 @@ public sealed class BlazorWebViewOptions
     /// <summary>The host HTML file. Relative paths are resolved from the application directory.</summary>
     public string HostPage { get; set; } = "wwwroot/index.html";
 
-    /// <summary>The existing webview label that will host Razor components.</summary>
+    /// <summary>The initial or runtime-created webview label that will host Razor components.</summary>
     public string WebviewLabel { get; set; } = "main";
 
     /// <summary>The browser-facing origin of the private NetWiv Blazor protocol on the current platform.</summary>

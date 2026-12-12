@@ -1,8 +1,7 @@
 # Independent desktop Blazor host
 
 `NetWiv.Desktop.Blazor` connects Microsoft's managed Razor renderer to
-`NetWiv.Desktop`. It has no Rust, Tauri guest, `NetWiv.Core` or legacy platform
-dependency. Register services with `AddNetWivDesktopBlazor()`, construct
+`NetWiv.Desktop`. Register services with `AddNetWivDesktopBlazor()`, construct
 `BlazorDesktopHost(builder, services)` before `builder.Build()`, and call
 `host.CreateWindowAsync(session, windowOptions, blazorOptions)`.
 

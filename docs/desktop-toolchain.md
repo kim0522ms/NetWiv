@@ -2,7 +2,6 @@
 
 이 작업 경로는 `NetWiv.sln`과 `netwiv`이다. C#이 이벤트 수명,
 디스패치, IPC 권한, 자산, 도구를 소유하며 Windows/GTK/AppKit ABI를 직접 사용한다.
-기존 Rust 어댑터, `NetWiv.Core`, Tauri 프런트엔드 구현을 호출하는 fallback은 없다.
 
 이 구현이 저장소의 기본 제품 경로다. 루트의 유일한 `NetWiv.sln`은 독립 프로젝트만
 빌드한다. 이전 솔루션과 workflow는 `compatibility/legacy`에 실행되지 않는 텍스트로
@@ -74,7 +73,7 @@ NetWiv 패키지 버전을 정한다.
 | `NetWiv.Desktop.Blazor` | 공식 Razor renderer를 사용하는 managed·untrimmed WebView hosting |
 | `NetWiv.Security.Vault` | libsodium C ABI를 사용하는 독립 비밀 저장소 |
 | `NetWiv.Toolchain` / `NetWiv.Desktop.Sdk` | 앱 생성·개발 실행·publish·MSBuild 자산 배치 |
-| `@netwiv/desktop` | Tauri 의존성이 없는 새 TypeScript IPC client |
+| `@netwiv/desktop` | C# 엔드포인트를 호출하는 TypeScript IPC 클라이언트 |
 
 일반 .NET 빌드는 Node나 Cargo를 실행하지 않는다. TypeScript SDK 자체를 수정하는
 유지보수 작업에는 Node/npm이 필요하다. 그 결과는 starter의 생성된 JavaScript

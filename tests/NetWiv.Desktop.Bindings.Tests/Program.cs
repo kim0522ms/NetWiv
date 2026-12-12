@@ -124,8 +124,12 @@ Run(true, false, async (backend, services) =>
     await backend.OpenStream("main", "desktop.tray.events", Resource(second.GetProperty("value").GetProperty("token").GetString()!));
     await Until(() => services.Last().Tray.HandlerCount == 1);
     await backend.Activate("main");
-    await Until(() => services.Last().Tray.HandlerCount == 0);
-    Check(services.All(service => service.Disposed), "Navigation did not dispose the event resource owner.");
+    // Stream cancellation can detach the handler before the UI processes document revocation.
+    await backend.OnUi(() =>
+    {
+        Check(services.Last().Tray.HandlerCount == 0, "Navigation retained native tray handlers.");
+        Check(services.All(service => service.Disposed), "Navigation did not dispose the event resource owner.");
+    });
 });
 Console.WriteLine("PASS cancelled and revoked event streams detach native handlers");
 

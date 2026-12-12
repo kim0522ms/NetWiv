@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   NUGET_PACKAGES: ${{ github.workspace }}/.packages
@@ -103,9 +104,7 @@ jobs:
         run: Expand-Archive "artifacts/release/NetWiv-$env:RELEASE_VERSION-packages.zip" artifacts/consumer-feed
       - name: Linux engine and package dependencies
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang zlib1g-dev libgtk-3-0t64 libwebkit2gtk-4.1-0 libayatana-appindicator3-1 xvfb dbus-x11 xfwm4 x11-utils desktop-file-utils shared-mime-info
+        run: bash scripts/desktop-ci-linux.sh release
       - name: Windows engine and installer tools
         if: runner.os == 'Windows'
         shell: pwsh
@@ -120,7 +119,7 @@ jobs:
         shell: pwsh
         run: |
           $arguments = @('run', '--project', 'tests/NetWiv.Toolchain.Tests', '-c', 'Release', '--', '--package-feed', 'artifacts/consumer-feed/packages', '--package-version', $env:RELEASE_VERSION, '--publish', '--aot-consumer', '--desktop-packages', '--workflow-consumer', '--dev-aot', '--installed-init-consumer')
-          if ($IsLinux) { bash scripts/run-desktop-x11.sh dotnet @arguments } else { dotnet @arguments }
+          if ($IsLinux) { bash scripts/run-desktop-x11.sh dotnet @arguments | ./scripts/format-watcher-output.ps1 } else { dotnet @arguments | ./scripts/format-watcher-output.ps1 }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   draft:

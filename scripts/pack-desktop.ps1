@@ -52,17 +52,26 @@ if ($SodiumNativeAssetsDirectory) {
 $projects.Add('NetWiv.Toolchain')
 $projects.Add('NetWiv.Desktop.Sdk')
 
-foreach ($project in $projects) {
-    $arguments = @('pack', (Join-Path $repository "src/$project/$project.csproj"), '-c', 'Release', '--disable-build-servers', "-p:Version=$Version", '-o', $output)
-    if ($project -eq 'NetWiv.Desktop.MacOS') { $arguments += "-p:NetWivAppleLibraryPath=$AppleLibraryPath" }
-    if ($project -eq 'NetWiv.Security.Vault') {
-        if ($SodiumNativeAssetsDirectory) { $arguments += "-p:NetWivSodiumNativeAssetsDirectory=$SodiumNativeAssetsDirectory" }
-        else {
-            $rid = switch ($Platform) { 'windows' { 'win-x64' } 'linux' { 'linux-x64' } 'macos' { 'osx-arm64' } }
-            $arguments += @("-p:NetWivSodiumLibraryPath=$SodiumLibraryPath", "-p:NetWivSodiumRuntimeIdentifier=$rid")
-        }
+# A single solution filter lets MSBuild share project references across packages.
+$filter = Join-Path ([IO.Path]::GetTempPath()) ("netwiv-" + [guid]::NewGuid() + ".slnf")
+try {
+    $solution = @{
+        path = Join-Path $repository 'NetWiv.sln'
+        projects = @($projects | ForEach-Object { "src\$_\$_.csproj" })
+    }
+    @{ solution = $solution } | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $filter
+    $arguments = @('pack', $filter, '-c', 'Release', '--disable-build-servers', "-p:Version=$Version", "-p:PackageOutputPath=$output")
+    if ($Platform -in @('macos', 'all')) { $arguments += "-p:NetWivAppleLibraryPath=$AppleLibraryPath" }
+    if ($SodiumNativeAssetsDirectory) { $arguments += "-p:NetWivSodiumNativeAssetsDirectory=$SodiumNativeAssetsDirectory" }
+    if ($SodiumLibraryPath) {
+        $rid = switch ($Platform) { 'windows' { 'win-x64' } 'linux' { 'linux-x64' } 'macos' { 'osx-arm64' } }
+        $arguments += @("-p:NetWivSodiumLibraryPath=$SodiumLibraryPath", "-p:NetWivSodiumRuntimeIdentifier=$rid")
     }
     & dotnet @arguments
-    if ($LASTEXITCODE -ne 0) { throw "Packing $project failed." }
+    if ($LASTEXITCODE -ne 0) { throw "Packing the selected desktop projects failed." }
+    foreach ($project in $projects) {
+        if (!(Test-Path -LiteralPath (Join-Path $output "$project.$Version.nupkg"))) { throw "Missing package for $project." }
+    }
 }
+finally { Remove-Item -LiteralPath $filter -ErrorAction SilentlyContinue }
 Write-Host 'Packed the selected independent desktop components. Nothing was published.'

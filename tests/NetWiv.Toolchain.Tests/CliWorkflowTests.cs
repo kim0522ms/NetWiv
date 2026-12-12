@@ -39,94 +39,96 @@ internal static class CliWorkflowTests
         var count = 0;
         try
         {
-            var root = Path.Combine(temporary, "existing frontend");
-            var blazor = Path.Combine(temporary, "razor starter");
-            Check(await ToolchainCli.RunAsync(["init", blazor, "--blazor", "--framework", "net10.0", "--framework-source", RepositoryRoot()]) == 0);
-            var project = File.ReadAllText(Path.Combine(blazor, "App.csproj"));
-            Check(project.Contains("<TargetFramework>net10.0</TargetFramework>") && project.Contains("<OutputType>WinExe</OutputType>")
-                && project.Contains("Microsoft.NET.Sdk.Razor") && File.Exists(Path.Combine(blazor, "Counter.razor")));
-            Check(await ToolchainCli.RunAsync(["dev", "--hot-reload", "--no-watch"]) == 1);
-            Check(await ToolchainCli.RunAsync(["dev", "--hot-reload", "--aot"]) == 1);
-            Passed("managed Blazor starter, target framework, WinExe and conflicting hot reload flags");
-            Check(ProjectTools.ReadProject(temporary, "razor starter", "netwiv_project_info").Contains("App.csproj"));
-            Throws<InvalidDataException>(() => ProjectTools.ReadProject(blazor, "..", "netwiv_project_info"));
-            var contract = Path.Combine(blazor, "obj", "Release", "net10.0", "netwiv-frontend");
-            Directory.CreateDirectory(contract);
-            var schema = Path.Combine(contract, "endpoints.schema.json");
-            File.WriteAllText(schema, "{}");
-            Throws<InvalidDataException>(() => ProjectTools.ReadProject(blazor, null, "netwiv_commands"));
-            File.WriteAllText(schema, """{"endpoints":[],"events":{"ready":"boolean"}}""");
-            Check(ProjectTools.ReadProject(blazor, ".", "netwiv_commands") == File.ReadAllText(schema));
-            Passed("read-only MCP project selection, contract validation and root containment");
-            var verifier = Path.Combine(AppContext.BaseDirectory, "NetWiv.Toolchain.Tests" + (OperatingSystem.IsWindows() ? ".exe" : ""));
-            await DesktopBundler.VerifyDmgAsync(verifier, "fixture-busy.dmg", temporary, default);
-            await ThrowsAsync<InvalidOperationException>(() => DesktopBundler.VerifyDmgAsync(verifier, "fixture-invalid.dmg", temporary, default));
-            Passed("disk image verification retries temporary contention and fails immediately on checksum errors");
+            if (!args.Contains("--selected-consumers") && !args.Contains("--isolated-watcher"))
+            {
+                var root = Path.Combine(temporary, "existing frontend");
+                var blazor = Path.Combine(temporary, "razor starter");
+                Check(await ToolchainCli.RunAsync(["init", blazor, "--blazor", "--framework", "net10.0", "--framework-source", RepositoryRoot()]) == 0);
+                var project = File.ReadAllText(Path.Combine(blazor, "App.csproj"));
+                Check(project.Contains("<TargetFramework>net10.0</TargetFramework>") && project.Contains("<OutputType>WinExe</OutputType>")
+                    && project.Contains("Microsoft.NET.Sdk.Razor") && File.Exists(Path.Combine(blazor, "Counter.razor")));
+                Check(await ToolchainCli.RunAsync(["dev", "--hot-reload", "--no-watch"]) == 1);
+                Check(await ToolchainCli.RunAsync(["dev", "--hot-reload", "--aot"]) == 1);
+                Passed("managed Blazor starter, target framework, WinExe and conflicting hot reload flags");
+                Check(ProjectTools.ReadProject(temporary, "razor starter", "netwiv_project_info").Contains("App.csproj"));
+                Throws<InvalidDataException>(() => ProjectTools.ReadProject(blazor, "..", "netwiv_project_info"));
+                var contract = Path.Combine(blazor, "obj", "Release", "net10.0", "netwiv-frontend");
+                Directory.CreateDirectory(contract);
+                var schema = Path.Combine(contract, "endpoints.schema.json");
+                File.WriteAllText(schema, "{}");
+                Throws<InvalidDataException>(() => ProjectTools.ReadProject(blazor, null, "netwiv_commands"));
+                File.WriteAllText(schema, """{"endpoints":[],"events":{"ready":"boolean"}}""");
+                Check(ProjectTools.ReadProject(blazor, ".", "netwiv_commands") == File.ReadAllText(schema));
+                Passed("read-only MCP project selection, contract validation and root containment");
+                var verifier = Path.Combine(AppContext.BaseDirectory, "NetWiv.Toolchain.Tests" + (OperatingSystem.IsWindows() ? ".exe" : ""));
+                await DesktopBundler.VerifyDmgAsync(verifier, "fixture-busy.dmg", temporary, default);
+                await ThrowsAsync<InvalidOperationException>(() => DesktopBundler.VerifyDmgAsync(verifier, "fixture-invalid.dmg", temporary, default));
+                Passed("disk image verification retries temporary contention and fails immediately on checksum errors");
+                Directory.CreateDirectory(Path.Combine(root, "dist"));
+                foreach (var name in new[] { "package.json", "README.md", ".gitignore", "NuGet.Config", "dist/index.html" })
+                    File.WriteAllText(Path.Combine(root, name), "preserve " + name);
+                var original = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).ToDictionary(file => file, File.ReadAllBytes);
+                Check(await ToolchainCli.RunAsync(["init", root, "--yes", "--integrate", "--assets", "dist", "--version", "0.1.0-dev", "--framework-source", RepositoryRoot()]) == 0);
+                foreach (var pair in original) Check(File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value));
+                Check(!File.Exists(Path.Combine(root, "dotnet-tools.json")));
+                var configuration = DesktopConfiguration.Load(root);
+                Check(configuration.Project == "src-netwiv/App.csproj" && configuration.AssetsDirectory == "dist");
+                Check(File.Exists(Path.Combine(root, "src-netwiv/frontend/netwiv-desktop/index.js")));
+                Passed("existing frontend integration preserves every original file");
+
+                foreach (var conflict in new[] { "src-netwiv", "netwiv.conf.json", "NuGet.Config", "dotnet-tools.json", ".config/dotnet-tools.json" })
+                {
+                    var target = Path.Combine(temporary, "conflict-" + conflict.Replace('.', '-').Replace('/', '-'));
+                    Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(target, conflict))!);
+                    File.WriteAllText(Path.Combine(target, conflict), "preserve");
+                    Throws<IOException>(() => Starter.Integrate(target, "dist", "0.1.0-dev", source: "https://example.invalid/feed"));
+                    Check(File.ReadAllText(Path.Combine(target, conflict)) == "preserve");
+                    Check(Directory.EnumerateFileSystemEntries(target).Count() == 1);
+                }
+                var invalid = Path.Combine(temporary, "invalid"); Directory.CreateDirectory(invalid);
+                Throws<ArgumentException>(() => Starter.Integrate(invalid, "dist", "bad-version"));
+                Throws<InvalidDataException>(() => Starter.Integrate(invalid, "../outside", "0.1.0-dev"));
+                Check(!Directory.EnumerateFileSystemEntries(invalid).Any());
+                Passed("integration conflicts and invalid inputs produce no partial host");
+
+                var configs = Path.Combine(root, "config"); Directory.CreateDirectory(configs);
+                foreach (var rid in new[] { "win-x64", "linux-x64", "osx-arm64" })
+                    File.WriteAllText(Path.Combine(configs, rid + ".json"), Config(rid));
+                // This evaluation-only project needs neither packages nor platform execution.
+                File.WriteAllText(Path.Combine(root, "src-netwiv/App.csproj"), """
+                    <Project>
+                      <PropertyGroup>
+                        <NetWivConfigPath>$(NetWivApplicationRoot)/config/$(RuntimeIdentifier).json</NetWivConfigPath>
+                        <NetWivConfigPath Condition="'$(Configuration)' == 'Debug'">$(NetWivApplicationRoot)/config/debug.json</NetWivConfigPath>
+                      </PropertyGroup>
+                    </Project>
+                    """);
+                foreach (var rid in new[] { "win-x64", "linux-x64", "osx-arm64" })
+                {
+                    var selected = await ProjectConfiguration.LoadAsync(root, rid);
+                    Check(selected.Application.Name == rid);
+                    Check(selected.ApplicationDirectory == root);
+                    Check(selected.ConfigurationPath == Path.Combine(configs, rid + ".json"));
+                    Check(DesktopConfiguration.ResolveChild(root, selected.AssetsDirectory) == Path.Combine(root, "dist"));
+                }
+                var explicitFile = Path.Combine(configs, "explicit.json"); File.WriteAllText(explicitFile, Config("explicit"));
+                Check((await ProjectConfiguration.LoadAsync(root, "win-x64", "config/explicit.json")).Application.Name == "explicit");
+                File.WriteAllText(Path.Combine(configs, "debug.json"), Config("debug"));
+                Check((await ProjectConfiguration.LoadAsync(root, "win-x64", buildConfiguration: "Debug")).Application.Name == "debug");
+                Passed("RID-conditioned MSBuild selection and explicit config keep the frontend application root");
+                File.WriteAllText(explicitFile, "{\"schemaVersion\":1,\"unknown\":true}");
+                await ThrowsAsync<JsonException>(() => ProjectConfiguration.LoadAsync(root, "win-x64", explicitFile));
+                File.WriteAllText(explicitFile, "{\"schemaVersion\":1,\"application\":{\"name\":\"first\",\"name\":\"second\"}}");
+                await ThrowsAsync<InvalidDataException>(() => ProjectConfiguration.LoadAsync(root, "win-x64", explicitFile));
+                File.WriteAllText(Path.Combine(configs, "win-x64.json"), "{}");
+                await ThrowsAsync<InvalidDataException>(() => ProjectConfiguration.LoadAsync(root, "win-x64"));
+                await ThrowsAsync<InvalidDataException>(() => ProjectConfiguration.LoadAsync(root, "win-x64", "../outside.json"));
+                File.WriteAllText(explicitFile, "{\"schemaVersion\":1,\"project\":\"Other.csproj\"}");
+                File.WriteAllText(Path.Combine(root, "Other.csproj"), "<Project/>");
+                await ThrowsAsync<InvalidDataException>(() => ProjectConfiguration.LoadAsync(root, "win-x64", explicitFile));
+                Passed("invalid or escaping selected files never fall back to the default configuration");
+            }
             if (args.Contains("--hot-reload")) await HotReloadAsync();
-            Directory.CreateDirectory(Path.Combine(root, "dist"));
-            foreach (var name in new[] { "package.json", "README.md", ".gitignore", "NuGet.Config", "dist/index.html" })
-                File.WriteAllText(Path.Combine(root, name), "preserve " + name);
-            var original = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).ToDictionary(file => file, File.ReadAllBytes);
-            Check(await ToolchainCli.RunAsync(["init", root, "--yes", "--integrate", "--assets", "dist", "--version", "0.1.0-dev", "--framework-source", RepositoryRoot()]) == 0);
-            foreach (var pair in original) Check(File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value));
-            Check(!File.Exists(Path.Combine(root, "dotnet-tools.json")));
-            var configuration = DesktopConfiguration.Load(root);
-            Check(configuration.Project == "src-netwiv/App.csproj" && configuration.AssetsDirectory == "dist");
-            Check(File.Exists(Path.Combine(root, "src-netwiv/frontend/netwiv-desktop/index.js")));
-            Passed("existing frontend integration preserves every original file");
-
-            foreach (var conflict in new[] { "src-netwiv", "netwiv.conf.json", "NuGet.Config", "dotnet-tools.json", ".config/dotnet-tools.json" })
-            {
-                var target = Path.Combine(temporary, "conflict-" + conflict.Replace('.', '-').Replace('/', '-'));
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(target, conflict))!);
-                File.WriteAllText(Path.Combine(target, conflict), "preserve");
-                Throws<IOException>(() => Starter.Integrate(target, "dist", "0.1.0-dev", source: "https://example.invalid/feed"));
-                Check(File.ReadAllText(Path.Combine(target, conflict)) == "preserve");
-                Check(Directory.EnumerateFileSystemEntries(target).Count() == 1);
-            }
-            var invalid = Path.Combine(temporary, "invalid"); Directory.CreateDirectory(invalid);
-            Throws<ArgumentException>(() => Starter.Integrate(invalid, "dist", "bad-version"));
-            Throws<InvalidDataException>(() => Starter.Integrate(invalid, "../outside", "0.1.0-dev"));
-            Check(!Directory.EnumerateFileSystemEntries(invalid).Any());
-            Passed("integration conflicts and invalid inputs produce no partial host");
-
-            var configs = Path.Combine(root, "config"); Directory.CreateDirectory(configs);
-            foreach (var rid in new[] { "win-x64", "linux-x64", "osx-arm64" })
-                File.WriteAllText(Path.Combine(configs, rid + ".json"), Config(rid));
-            // This evaluation-only project needs neither packages nor platform execution.
-            File.WriteAllText(Path.Combine(root, "src-netwiv/App.csproj"), """
-                <Project>
-                  <PropertyGroup>
-                    <NetWivConfigPath>$(NetWivApplicationRoot)/config/$(RuntimeIdentifier).json</NetWivConfigPath>
-                    <NetWivConfigPath Condition="'$(Configuration)' == 'Debug'">$(NetWivApplicationRoot)/config/debug.json</NetWivConfigPath>
-                  </PropertyGroup>
-                </Project>
-                """);
-            foreach (var rid in new[] { "win-x64", "linux-x64", "osx-arm64" })
-            {
-                var selected = await ProjectConfiguration.LoadAsync(root, rid);
-                Check(selected.Application.Name == rid);
-                Check(selected.ApplicationDirectory == root);
-                Check(selected.ConfigurationPath == Path.Combine(configs, rid + ".json"));
-                Check(DesktopConfiguration.ResolveChild(root, selected.AssetsDirectory) == Path.Combine(root, "dist"));
-            }
-            var explicitFile = Path.Combine(configs, "explicit.json"); File.WriteAllText(explicitFile, Config("explicit"));
-            Check((await ProjectConfiguration.LoadAsync(root, "win-x64", "config/explicit.json")).Application.Name == "explicit");
-            File.WriteAllText(Path.Combine(configs, "debug.json"), Config("debug"));
-            Check((await ProjectConfiguration.LoadAsync(root, "win-x64", buildConfiguration: "Debug")).Application.Name == "debug");
-            Passed("RID-conditioned MSBuild selection and explicit config keep the frontend application root");
-            File.WriteAllText(explicitFile, "{\"schemaVersion\":1,\"unknown\":true}");
-            await ThrowsAsync<JsonException>(() => ProjectConfiguration.LoadAsync(root, "win-x64", explicitFile));
-            File.WriteAllText(explicitFile, "{\"schemaVersion\":1,\"application\":{\"name\":\"first\",\"name\":\"second\"}}");
-            await ThrowsAsync<InvalidDataException>(() => ProjectConfiguration.LoadAsync(root, "win-x64", explicitFile));
-            File.WriteAllText(Path.Combine(configs, "win-x64.json"), "{}");
-            await ThrowsAsync<InvalidDataException>(() => ProjectConfiguration.LoadAsync(root, "win-x64"));
-            await ThrowsAsync<InvalidDataException>(() => ProjectConfiguration.LoadAsync(root, "win-x64", "../outside.json"));
-            File.WriteAllText(explicitFile, "{\"schemaVersion\":1,\"project\":\"Other.csproj\"}");
-            File.WriteAllText(Path.Combine(root, "Other.csproj"), "<Project/>");
-            await ThrowsAsync<InvalidDataException>(() => ProjectConfiguration.LoadAsync(root, "win-x64", explicitFile));
-            Passed("invalid or escaping selected files never fall back to the default configuration");
-
             if (args.Contains("--workflow-consumer") || args.Contains("--workflow-managed"))
             {
                 var app = Path.Combine(temporary, "integrated consumer"); Directory.CreateDirectory(Path.Combine(app, "dist"));
@@ -171,7 +173,7 @@ internal static class CliWorkflowTests
             {
                 if (Option("--package-feed") is { } feed && !args.Contains("--isolated-watcher"))
                 {
-                    var version = Option("--package-version") ?? throw new ArgumentException("Package watcher checks require --package-version.");
+                    var version = Option("--package-version") ?? ToolchainCli.CurrentPackageVersion;
                     using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(10));
                     await ConsumerProcess.RunAsync(new() { FileName = "dotnet", Arguments = [typeof(Program).Assembly.Location, "--child", "watcher", Path.GetFullPath(feed), version, args.Contains("--dev-aot") ? "--dev-aot" : "--dev-managed"] }, temporary, timeout.Token);
                     count += args.Contains("--dev-aot") ? 2 : 1;

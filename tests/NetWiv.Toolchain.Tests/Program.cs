@@ -76,7 +76,7 @@ if (args.Contains("--linux-upgrade-recovery") && (!OperatingSystem.IsLinux() || 
     args.Any(argument => argument is "--cli-utilities-only" or "--linux-metadata-only" or "--workflow-only")))
     throw new ArgumentException("--linux-upgrade-recovery requires the Linux --desktop-packages --linux-packages fixture.");
 
-var directory = Path.Combine(FixturePaths.TemporaryBase, "netwiv-toolchain-tests-" + Guid.NewGuid().ToString("N"));
+var directory = Path.Combine(FixturePaths.TemporaryBase, "nw-tests-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(directory);
 var count = 0;
 var completed = false;
@@ -118,9 +118,16 @@ try
         completed = true;
         return 0;
     }
-    count += PermissionCommandTests.Run();
-    count += LinuxPackageMetadataTests.RunPortableChecks();
-    count += await UnixLinkerTests.RunAsync(directory, packageFeed, packageVersion);
+    var selected = args.Contains("--selected-consumers");
+    if (selected && !args.Contains("--workflow-consumer") && !args.Contains("--dev-aot"))
+        throw new ArgumentException("--selected-consumers requires --workflow-consumer or --dev-aot.");
+    if (!selected)
+    {
+        count += PermissionCommandTests.Run();
+        count += LinuxPackageMetadataTests.RunPortableChecks();
+    }
+    if (!selected || packageFeed is not null)
+        count += await UnixLinkerTests.RunAsync(directory, packageFeed, packageVersion);
     count += await CliWorkflowTests.RunAsync(args, (root, host, assets) => PrepareDesktopPackageFixture(root, host, assets));
     if (args.Contains("--workflow-only"))
     {
@@ -128,82 +135,88 @@ try
         Console.WriteLine($"PASS {count}: focused CLI workflow checks");
         return 0;
     }
-    count += DeploymentResourceTests.Run(directory);
-    count += DeploymentPayloadTests.Run(directory);
-    await TestAsync("white-label publishing remaps SDK paths without changing source files or hashes", () =>
+    if (!selected)
     {
-        var app = Path.Combine(directory, "white label starter");
-        Starter.Create(app, packageVersion);
-        var config = Path.Combine(app, "netwiv.conf.json");
-        Assert(!DesktopConfiguration.Load(app).Deployment.WhiteLabel);
-        File.WriteAllText(config, """{"schemaVersion":1,"deployment":{"whiteLabel":true}}""");
-        Assert(DesktopConfiguration.Load(app).Application.Name == "App");
-        File.WriteAllText(config, """{"schemaVersion":1,"application":{"executableName":"MyNetWiv"},"deployment":{"whiteLabel":true}}""");
-        Throws<InvalidDataException>(() => DesktopConfiguration.Load(app));
-        var source = Path.Combine(app, "wwwroot");
-        var target = Path.Combine(app, "out", "wwwroot");
-        AssetPipeline.Stage(source, target, true);
-        AssetPipeline.Stage(source, target, true);
-        var sdk = File.ReadAllBytes(Path.Combine(source, "netwiv-desktop.js"));
-        Assert(sdk.SequenceEqual(File.ReadAllBytes(Path.Combine(target, "_desktop-bridge.js"))));
-        var manifest = JsonSerializer.Deserialize<AssetManifest>(File.ReadAllText(Path.Combine(app, "out", "app.assets.json")), ConfigurationJsonContext.Default.AssetManifest)!;
-        Assert(manifest.Assets.SequenceEqual(AssetPipeline.Inspect(target).Assets));
-        File.WriteAllText(Path.Combine(source, "_desktop-bridge.js"), "user file");
-        Throws<InvalidDataException>(() => AssetPipeline.Stage(source, target, true));
-        Assert(sdk.SequenceEqual(File.ReadAllBytes(Path.Combine(target, "_desktop-bridge.js"))));
-        File.Delete(Path.Combine(source, "_desktop-bridge.js"));
-        File.WriteAllText(Path.Combine(source, "my-NetWiv-data.txt"), "user data");
-        Throws<InvalidDataException>(() => AssetPipeline.Stage(source, target, true));
-        Assert(File.ReadAllText(Path.Combine(source, "my-NetWiv-data.txt")) == "user data");
-        return Task.CompletedTask;
-    });
-    count += MacImageTests.Run(directory);
-    await TestAsync("undeclared payload fails before creating bundle output", async () =>
-    {
-        var app = Path.Combine(directory, "undeclared bundle");
-        Directory.CreateDirectory(Path.Combine(app, "wwwroot"));
-        File.WriteAllText(Path.Combine(app, "App.csproj"), "<Project/>");
-        File.WriteAllText(Path.Combine(app, "netwiv.conf.json"), "{\"schemaVersion\":1}");
-        var publish = Path.Combine(app, "published"); Directory.CreateDirectory(publish);
-        var output = Path.Combine(app, "bundles");
-        try { await DesktopBundler.BundlePublishedAsync(app, ToolchainCli.HostRid(), publish, output); throw new InvalidOperationException("Expected missing deployment metadata to fail."); }
-        catch (InvalidDataException exception) when (exception.Message.Contains(DeploymentPayload.ManifestFileName, StringComparison.Ordinal)) { }
-        Assert(!Directory.Exists(output));
-    });
-    count += PluginCommandTests.Run(directory);
-    await TestAsync("NativeAOT defaults respect repository and consumer targets, managed builds and explicit versions", async () =>
-    {
-        var app = Path.Combine(directory, "aot runtime selection");
-        Starter.Create(app, packageVersion);
-        var consumer = Path.Combine(app, "App.csproj");
-        foreach (var project in new[] { consumer, Path.Combine(RepositoryRoot(), "tests", "NetWiv.Desktop.Windows.Smoke", "NetWiv.Desktop.Windows.Smoke.csproj") })
+        count += DeploymentResourceTests.Run(directory);
+        count += DeploymentPayloadTests.Run(directory);
+        await TestAsync("white-label publishing remaps SDK paths without changing source files or hashes", () =>
         {
-            foreach (var test in new (string Framework, string[] Properties, string Expected)[]
+            var app = Path.Combine(directory, "white label starter");
+            Starter.Create(app, packageVersion);
+            var config = Path.Combine(app, "netwiv.conf.json");
+            Assert(!DesktopConfiguration.Load(app).Deployment.WhiteLabel);
+            File.WriteAllText(config, """{"schemaVersion":1,"deployment":{"whiteLabel":true}}""");
+            Assert(DesktopConfiguration.Load(app).Application.Name == "App");
+            File.WriteAllText(config, """{"schemaVersion":1,"application":{"executableName":"MyNetWiv"},"deployment":{"whiteLabel":true}}""");
+            Throws<InvalidDataException>(() => DesktopConfiguration.Load(app));
+            var source = Path.Combine(app, "wwwroot");
+            var target = Path.Combine(app, "out", "wwwroot");
+            AssetPipeline.Stage(source, target, true);
+            AssetPipeline.Stage(source, target, true);
+            var sdk = File.ReadAllBytes(Path.Combine(source, "netwiv-desktop.js"));
+            Assert(sdk.SequenceEqual(File.ReadAllBytes(Path.Combine(target, "_desktop-bridge.js"))));
+            var manifest = JsonSerializer.Deserialize<AssetManifest>(File.ReadAllText(Path.Combine(app, "out", "app.assets.json")), ConfigurationJsonContext.Default.AssetManifest)!;
+            Assert(manifest.Assets.SequenceEqual(AssetPipeline.Inspect(target).Assets));
+            File.WriteAllText(Path.Combine(source, "_desktop-bridge.js"), "user file");
+            Throws<InvalidDataException>(() => AssetPipeline.Stage(source, target, true));
+            Assert(sdk.SequenceEqual(File.ReadAllBytes(Path.Combine(target, "_desktop-bridge.js"))));
+            File.Delete(Path.Combine(source, "_desktop-bridge.js"));
+            File.WriteAllText(Path.Combine(source, "my-NetWiv-data.txt"), "user data");
+            Throws<InvalidDataException>(() => AssetPipeline.Stage(source, target, true));
+            Assert(File.ReadAllText(Path.Combine(source, "my-NetWiv-data.txt")) == "user data");
+            return Task.CompletedTask;
+        });
+        count += MacImageTests.Run(directory);
+        await TestAsync("undeclared payload fails before creating bundle output", async () =>
+        {
+            var app = Path.Combine(directory, "undeclared bundle");
+            Directory.CreateDirectory(Path.Combine(app, "wwwroot"));
+            File.WriteAllText(Path.Combine(app, "App.csproj"), "<Project/>");
+            File.WriteAllText(Path.Combine(app, "netwiv.conf.json"), "{\"schemaVersion\":1}");
+            var publish = Path.Combine(app, "published"); Directory.CreateDirectory(publish);
+            var output = Path.Combine(app, "bundles");
+            try { await DesktopBundler.BundlePublishedAsync(app, ToolchainCli.HostRid(), publish, output); throw new InvalidOperationException("Expected missing deployment metadata to fail."); }
+            catch (InvalidDataException exception) when (exception.Message.Contains(DeploymentPayload.ManifestFileName, StringComparison.Ordinal)) { }
+            Assert(!Directory.Exists(output));
+        });
+        count += PluginCommandTests.Run(directory);
+        await TestAsync("NativeAOT defaults respect repository and consumer targets, managed builds and explicit versions", async () =>
+        {
+            var app = Path.Combine(directory, "aot runtime selection");
+            Starter.Create(app, packageVersion);
+            var consumer = Path.Combine(app, "App.csproj");
+            foreach (var project in new[] { consumer, Path.Combine(RepositoryRoot(), "tests", "NetWiv.Desktop.Windows.Smoke", "NetWiv.Desktop.Windows.Smoke.csproj") })
             {
-                ("net8.0", ["-p:PublishAot=true"], "8.0.34"),
-                ("net8.0", ["-p:PublishAot=true", "-p:RuntimeFrameworkVersion=8.0.35"], "8.0.35"),
-                ("net8.0", ["-p:PublishAot=false"], ""),
-                ("net9.0", ["-p:PublishAot=true"], project == consumer ? "" : "9.0.22"),
-                ("net10.0", ["-p:PublishAot=true"], project == consumer ? "" : "10.0.14")
-            })
-            {
-                var result = await CaptureDotNetAsync(app, ["msbuild", project, "-nologo", "-getProperty:RuntimeFrameworkVersion",
-                    "-p:ExcludeRestorePackageImports=true", "-p:TargetFramework=" + test.Framework, ..test.Properties]);
-                if (result.ExitCode != 0 || result.Output.Trim() != test.Expected)
-                    throw new InvalidOperationException($"Incorrect restore-time runtime version for {Path.GetFileName(project)} ({test.Framework}). Expected '{test.Expected}'.");
+                foreach (var test in new (string Framework, string[] Properties, string Expected)[]
+                {
+                    ("net8.0", ["-p:PublishAot=true"], "8.0.34"),
+                    ("net8.0", ["-p:PublishAot=true", "-p:RuntimeFrameworkVersion=8.0.35"], "8.0.35"),
+                    ("net8.0", ["-p:PublishAot=false"], ""),
+                    ("net9.0", ["-p:PublishAot=true"], project == consumer ? "" : "9.0.22"),
+                    ("net10.0", ["-p:PublishAot=true"], project == consumer ? "" : "10.0.14")
+                })
+                {
+                    var result = await CaptureDotNetAsync(app, ["msbuild", project, "-nologo", "-getProperty:RuntimeFrameworkVersion",
+                        "-p:ExcludeRestorePackageImports=true", "-p:TargetFramework=" + test.Framework, ..test.Properties]);
+                    if (result.ExitCode != 0 || result.Output.Trim() != test.Expected)
+                        throw new InvalidOperationException($"Incorrect restore-time runtime version for {Path.GetFileName(project)} ({test.Framework}). Expected '{test.Expected}'.");
+                }
             }
-        }
-    });
+        });
+    }
     if (args.Contains("--plugin-install-consumer"))
         await TestAsync("installed plugin source/package lifecycle and removal", () => PluginCommandTests.RunConsumerAsync(directory, RepositoryRoot(), packageFeed, packageVersion, args.Contains("--aot-consumer")));
-    await TestAsync("permission CLI authors and compiles explicit grants", async () =>
+    if (!selected)
     {
-        var policy = Path.Combine(directory, "permissions.json");
-        Assert(await ToolchainCli.RunAsync(["permissions", "author", "--endpoint", "greet", "--effect", "allow", "--output", policy]) == 0);
-        var source = Path.Combine(directory, "ApplicationPermissions.g.cs");
-        Assert(await ToolchainCli.RunAsync(["permissions", "compile", policy, "--output", source]) == 0);
-        Assert(File.ReadAllText(source).Contains("permissions.AllowLocal(\"greet\")", StringComparison.Ordinal));
-    });
+        await TestAsync("permission CLI authors and compiles explicit grants", async () =>
+        {
+            var policy = Path.Combine(directory, "permissions.json");
+            Assert(await ToolchainCli.RunAsync(["permissions", "author", "--endpoint", "greet", "--effect", "allow", "--output", policy]) == 0);
+            var source = Path.Combine(directory, "ApplicationPermissions.g.cs");
+            Assert(await ToolchainCli.RunAsync(["permissions", "compile", policy, "--output", source]) == 0);
+            Assert(File.ReadAllText(source).Contains("permissions.AllowLocal(\"greet\")", StringComparison.Ordinal));
+        });
+    }
     if (args.Contains("--permissions-consumer"))
         await TestAsync("compiled permission source enforces real runtime dispatch", async () =>
         {
@@ -235,280 +248,289 @@ try
         Console.WriteLine($"PASS {count}: headless permission, plugin and selected dev consumers");
         return 0;
     }
-    Test("explicit schema and unknown fields", () =>
+    if (!selected)
     {
-        File.WriteAllText(Path.Combine(directory, "App.csproj"), "<Project />");
-        Directory.CreateDirectory(Path.Combine(directory, "wwwroot"));
-        WriteConfig("{\"schemaVersion\":1}");
-        Assert(DesktopConfiguration.Load(directory).Project == "App.csproj");
-        WriteConfig("{\"schemaVersion\":2}"); Throws<InvalidDataException>(() => DesktopConfiguration.Load(directory));
-        WriteConfig("{\"schemaVersion\":1,\"tauri\":{}}"); Throws<JsonException>(() => DesktopConfiguration.Load(directory));
-        File.Delete(Path.Combine(directory, "netwiv.conf.json"));
-        Directory.CreateDirectory(Path.Combine(directory, "src-tauri"));
-        File.WriteAllText(Path.Combine(directory, "src-tauri", "tauri.conf.json"), "{}");
-        Throws<FileNotFoundException>(() => DesktopConfiguration.Load(directory));
-    });
-    Test("configuration rejects path escapes and remote dev origins", () =>
-    {
-        foreach (var path in new[] { "../App.csproj", "../outside/wwwroot", "C:/outside", "." })
-            Throws<InvalidDataException>(() => DesktopConfiguration.ResolveChild(directory, path));
-        WriteConfig("{\"schemaVersion\":1,\"devServer\":{\"command\":{\"fileName\":\"node\"},\"readyUrl\":\"https://example.com\"}}");
-        Throws<InvalidDataException>(() => DesktopConfiguration.Load(directory));
-    });
-    Test("deterministic assets, content hashes and stale deletion", () =>
-    {
-        var source = Path.Combine(directory, "wwwroot");
-        File.WriteAllText(Path.Combine(source, "z.js"), "first");
-        File.WriteAllText(Path.Combine(source, "index.html"), "<html></html>");
-        var first = AssetPipeline.Inspect(source);
-        Assert(first.Assets.Select(entry => entry.Key).SequenceEqual(new[] { "index.html", "z.js" }));
-        var output = Path.Combine(directory, "output", "wwwroot");
-        AssetPipeline.Stage(source, output);
-        var manifestPath = Path.Combine(directory, "output", "netwiv.assets.json");
-        var manifestBytes = File.ReadAllBytes(manifestPath);
-        AssetPipeline.Stage(source, output);
-        Assert(manifestBytes.SequenceEqual(File.ReadAllBytes(manifestPath)));
-        var timestamp = File.GetLastWriteTimeUtc(Path.Combine(source, "z.js"));
-        File.WriteAllText(Path.Combine(source, "z.js"), "other");
-        File.SetLastWriteTimeUtc(Path.Combine(source, "z.js"), timestamp);
-        Assert(first.Assets[1].Sha256 != AssetPipeline.Inspect(source).Assets[1].Sha256);
-        File.Delete(Path.Combine(source, "z.js"));
-        AssetPipeline.Stage(source, output);
-        Assert(!File.Exists(Path.Combine(output, "z.js")));
-        File.Move(Path.Combine(source, "index.html"), Path.Combine(source, "INDEX.HTML"));
-        AssetPipeline.Stage(source, output);
-        Assert(File.Exists(Path.Combine(output, "INDEX.HTML")));
-        Assert(AssetPipeline.Inspect(output).Assets.Single().Key == "INDEX.HTML");
-        Directory.CreateDirectory(Path.Combine(source, "pages"));
-        File.WriteAllText(Path.Combine(source, "pages", "page.html"), "nested asset");
-        AssetPipeline.Stage(source, output);
-        Directory.Move(Path.Combine(source, "pages"), Path.Combine(source, "renaming-pages"));
-        Directory.Move(Path.Combine(source, "renaming-pages"), Path.Combine(source, "PAGES"));
-        AssetPipeline.Stage(source, output);
-        Assert(AssetPipeline.Inspect(output).Assets.Any(entry => entry.Key == "PAGES/page.html"));
-        Assert(Directory.EnumerateDirectories(output).Select(Path.GetFileName).SequenceEqual(new[] { "PAGES" }));
-        Directory.CreateDirectory(Path.Combine(output, "PAGES", "manual-empty"));
-        Directory.Move(Path.Combine(source, "PAGES"), Path.Combine(source, "renaming-pages"));
-        Directory.Move(Path.Combine(source, "renaming-pages"), Path.Combine(source, "pages"));
-        Throws<InvalidDataException>(() => AssetPipeline.Stage(source, output));
-        Assert(Directory.Exists(Path.Combine(output, "PAGES", "manual-empty")));
-        Throws<InvalidDataException>(() => AssetPipeline.Stage(source, Path.Combine(source, "nested")));
-    });
-    {
-        var source = Path.Combine(directory, "case-assets");
-        Directory.CreateDirectory(source);
-        File.WriteAllText(Path.Combine(source, "a.js"), "first");
-        File.WriteAllText(Path.Combine(source, "A.js"), "second");
-        if (Directory.EnumerateFiles(source).Count() == 2)
-            Test("asset keys reject case collisions", () =>
-            {
-                Throws<InvalidDataException>(() => AssetPipeline.Inspect(source));
-                var folders = Path.Combine(directory, "case-directories");
-                Directory.CreateDirectory(Path.Combine(folders, "pages"));
-                Directory.CreateDirectory(Path.Combine(folders, "PAGES"));
-                File.WriteAllText(Path.Combine(folders, "pages", "a.js"), "first");
-                File.WriteAllText(Path.Combine(folders, "PAGES", "b.js"), "second");
-                if (Directory.EnumerateDirectories(folders).Count() == 2)
-                    Throws<InvalidDataException>(() => AssetPipeline.Inspect(folders));
-                else Console.WriteLine("SKIP: this filesystem cannot represent case-distinct asset directories");
-            });
-        else
+        Test("explicit schema and unknown fields", () =>
         {
-            Assert(AssetPipeline.Inspect(source).Assets.Length == 1);
-            Console.WriteLine("SKIP: this filesystem cannot represent case-distinct asset filenames");
-        }
-    }
-    if (!OperatingSystem.IsWindows())
-    {
-        Test("Unix backslash names cannot escape output cleanup", () =>
-        {
-            var victim = Path.Combine(directory, "victim");
-            File.WriteAllText(victim, "preserve");
-            var output = Path.Combine(directory, "malicious-output");
-            Directory.CreateDirectory(output);
-            File.WriteAllText(Path.Combine(output, victim.Replace('/', '\\')), "malicious key");
-            Throws<InvalidDataException>(() => AssetPipeline.Stage(Path.Combine(directory, "wwwroot"), output));
-            Assert(File.ReadAllText(victim) == "preserve");
+            File.WriteAllText(Path.Combine(directory, "App.csproj"), "<Project />");
+            Directory.CreateDirectory(Path.Combine(directory, "wwwroot"));
+            WriteConfig("{\"schemaVersion\":1}");
+            Assert(DesktopConfiguration.Load(directory).Project == "App.csproj");
+            WriteConfig("{\"schemaVersion\":2}"); Throws<InvalidDataException>(() => DesktopConfiguration.Load(directory));
+            WriteConfig("{\"schemaVersion\":1,\"tauri\":{}}"); Throws<JsonException>(() => DesktopConfiguration.Load(directory));
+            File.Delete(Path.Combine(directory, "netwiv.conf.json"));
+            Directory.CreateDirectory(Path.Combine(directory, "src-tauri"));
+            File.WriteAllText(Path.Combine(directory, "src-tauri", "tauri.conf.json"), "{}");
+            Throws<FileNotFoundException>(() => DesktopConfiguration.Load(directory));
         });
-        Test("asset output ancestor links cannot redirect staging", () =>
+        Test("configuration rejects path escapes and remote dev origins", () =>
         {
-            var actual = Path.Combine(directory, "actual");
-            Directory.CreateDirectory(actual);
-            var alias = Path.Combine(directory, "alias");
-            Directory.CreateSymbolicLink(alias, actual);
-            Throws<InvalidDataException>(() => AssetPipeline.Stage(Path.Combine(directory, "wwwroot"), Path.Combine(alias, "wwwroot")));
-            Assert(!Directory.EnumerateFileSystemEntries(actual).Any());
+            foreach (var path in new[] { "../App.csproj", "../outside/wwwroot", "C:/outside", "." })
+                Throws<InvalidDataException>(() => DesktopConfiguration.ResolveChild(directory, path));
+            WriteConfig("{\"schemaVersion\":1,\"devServer\":{\"command\":{\"fileName\":\"node\"},\"readyUrl\":\"https://example.com\"}}");
+            Throws<InvalidDataException>(() => DesktopConfiguration.Load(directory));
         });
-    }
-    await TestAsync("subprocess preserves literal argument boundaries", () => ProcessRunner.RunAsync(Child("args", "two words", "quote\"inside", "trailing\\", "$(literal)", ""), directory, default));
-    await TestAsync("nonzero subprocess stops the pipeline", async () =>
-        await ThrowsAsync<InvalidOperationException>(() => ProcessRunner.RunAsync(Child("exit"), directory, default)));
-    await TestAsync("failed frontend hook prevents publishing", async () =>
-    {
-        WriteConfig(JsonSerializer.Serialize(new { schemaVersion = 1, beforeBuild = new { fileName = "dotnet", arguments = Child("exit").Arguments } }));
-        try
+        Test("deterministic assets, content hashes and stale deletion", () =>
         {
-            await ToolchainCli.BuildAsync(directory, ToolchainCli.HostRid(), false, false, Path.Combine(directory, "failed-publish"));
-            throw new InvalidOperationException("Expected the frontend hook to fail.");
-        }
-        catch (InvalidOperationException exception) when (exception.Message.Contains("code 17", StringComparison.Ordinal)) { }
-        Assert(!Directory.Exists(Path.Combine(directory, "failed-publish")));
-    });
-    await TestAsync("cancellation terminates the started process tree", async () =>
-    {
-        var pidPath = Path.Combine(directory, "child.pid");
-        var descendantPidPath = Path.Combine(directory, "descendant.pid");
-        using var cancel = new CancellationTokenSource();
-        var run = ProcessRunner.RunAsync(Child("tree", pidPath, descendantPidPath), directory, cancel.Token);
-        try
+            var source = Path.Combine(directory, "wwwroot");
+            File.WriteAllText(Path.Combine(source, "z.js"), "first");
+            File.WriteAllText(Path.Combine(source, "index.html"), "<html></html>");
+            var first = AssetPipeline.Inspect(source);
+            Assert(first.Assets.Select(entry => entry.Key).SequenceEqual(new[] { "index.html", "z.js" }));
+            var output = Path.Combine(directory, "output", "wwwroot");
+            AssetPipeline.Stage(source, output);
+            var manifestPath = Path.Combine(directory, "output", "netwiv.assets.json");
+            var manifestBytes = File.ReadAllBytes(manifestPath);
+            AssetPipeline.Stage(source, output);
+            Assert(manifestBytes.SequenceEqual(File.ReadAllBytes(manifestPath)));
+            var timestamp = File.GetLastWriteTimeUtc(Path.Combine(source, "z.js"));
+            File.WriteAllText(Path.Combine(source, "z.js"), "other");
+            File.SetLastWriteTimeUtc(Path.Combine(source, "z.js"), timestamp);
+            Assert(first.Assets[1].Sha256 != AssetPipeline.Inspect(source).Assets[1].Sha256);
+            File.Delete(Path.Combine(source, "z.js"));
+            AssetPipeline.Stage(source, output);
+            Assert(!File.Exists(Path.Combine(output, "z.js")));
+            File.Move(Path.Combine(source, "index.html"), Path.Combine(source, "INDEX.HTML"));
+            AssetPipeline.Stage(source, output);
+            Assert(File.Exists(Path.Combine(output, "INDEX.HTML")));
+            Assert(AssetPipeline.Inspect(output).Assets.Single().Key == "INDEX.HTML");
+            Directory.CreateDirectory(Path.Combine(source, "pages"));
+            File.WriteAllText(Path.Combine(source, "pages", "page.html"), "nested asset");
+            AssetPipeline.Stage(source, output);
+            Directory.Move(Path.Combine(source, "pages"), Path.Combine(source, "renaming-pages"));
+            Directory.Move(Path.Combine(source, "renaming-pages"), Path.Combine(source, "PAGES"));
+            AssetPipeline.Stage(source, output);
+            Assert(AssetPipeline.Inspect(output).Assets.Any(entry => entry.Key == "PAGES/page.html"));
+            Assert(Directory.EnumerateDirectories(output).Select(Path.GetFileName).SequenceEqual(new[] { "PAGES" }));
+            Directory.CreateDirectory(Path.Combine(output, "PAGES", "manual-empty"));
+            Directory.Move(Path.Combine(source, "PAGES"), Path.Combine(source, "renaming-pages"));
+            Directory.Move(Path.Combine(source, "renaming-pages"), Path.Combine(source, "pages"));
+            Throws<InvalidDataException>(() => AssetPipeline.Stage(source, output));
+            Assert(Directory.Exists(Path.Combine(output, "PAGES", "manual-empty")));
+            Throws<InvalidDataException>(() => AssetPipeline.Stage(source, Path.Combine(source, "nested")));
+        });
         {
-            for (var iteration = 0; !File.Exists(descendantPidPath) && iteration < 100; iteration++) await Task.Delay(50);
-            Assert(File.Exists(pidPath) && File.Exists(descendantPidPath));
-            var pids = new[] { int.Parse(File.ReadAllText(pidPath)), int.Parse(File.ReadAllText(descendantPidPath)) };
-            using var root = Process.GetProcessById(pids[0]);
-            using var descendant = Process.GetProcessById(pids[1]);
-            cancel.Cancel();
-            await ThrowsAsync<OperationCanceledException>(() => run);
-            foreach (var process in new[] { root, descendant })
+            var source = Path.Combine(directory, "case-assets");
+            Directory.CreateDirectory(source);
+            File.WriteAllText(Path.Combine(source, "a.js"), "first");
+            File.WriteAllText(Path.Combine(source, "A.js"), "second");
+            if (Directory.EnumerateFiles(source).Count() == 2)
+                Test("asset keys reject case collisions", () =>
+                {
+                    Throws<InvalidDataException>(() => AssetPipeline.Inspect(source));
+                    var folders = Path.Combine(directory, "case-directories");
+                    Directory.CreateDirectory(Path.Combine(folders, "pages"));
+                    Directory.CreateDirectory(Path.Combine(folders, "PAGES"));
+                    File.WriteAllText(Path.Combine(folders, "pages", "a.js"), "first");
+                    File.WriteAllText(Path.Combine(folders, "PAGES", "b.js"), "second");
+                    if (Directory.EnumerateDirectories(folders).Count() == 2)
+                        Throws<InvalidDataException>(() => AssetPipeline.Inspect(folders));
+                    else Console.WriteLine("SKIP: this filesystem cannot represent case-distinct asset directories");
+                });
+            else
             {
-                // Kill(tree) and the runner wait cover the root; descendants exit asynchronously.
-                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                try { await process.WaitForExitAsync(deadline.Token); }
-                catch (OperationCanceledException)
-                { throw new InvalidOperationException($"The owned synthetic process (PID {process.Id}) did not exit within five seconds after cancellation."); }
-                Assert(process.HasExited);
+                Assert(AssetPipeline.Inspect(source).Assets.Length == 1);
+                Console.WriteLine("SKIP: this filesystem cannot represent case-distinct asset filenames");
             }
         }
-        finally
+        if (!OperatingSystem.IsWindows())
         {
-            cancel.Cancel();
-            try { await run; } catch (OperationCanceledException) { }
+            Test("Unix backslash names cannot escape output cleanup", () =>
+            {
+                var victim = Path.Combine(directory, "victim");
+                File.WriteAllText(victim, "preserve");
+                var output = Path.Combine(directory, "malicious-output");
+                Directory.CreateDirectory(output);
+                File.WriteAllText(Path.Combine(output, victim.Replace('/', '\\')), "malicious key");
+                Throws<InvalidDataException>(() => AssetPipeline.Stage(Path.Combine(directory, "wwwroot"), output));
+                Assert(File.ReadAllText(victim) == "preserve");
+            });
+            Test("asset output ancestor links cannot redirect staging", () =>
+            {
+                var actual = Path.Combine(directory, "actual");
+                Directory.CreateDirectory(actual);
+                var alias = Path.Combine(directory, "alias");
+                Directory.CreateSymbolicLink(alias, actual);
+                Throws<InvalidDataException>(() => AssetPipeline.Stage(Path.Combine(directory, "wwwroot"), Path.Combine(alias, "wwwroot")));
+                Assert(!Directory.EnumerateFileSystemEntries(actual).Any());
+            });
         }
-    });
-    await TestAsync("invalid publish mode rejected before starting compiler", async () =>
-    {
-        await ThrowsAsync<ArgumentException>(() => ToolchainCli.BuildAsync(directory, "win-x64", true, true, null));
-        await ThrowsAsync<ArgumentException>(() => ToolchainCli.BuildAsync(directory, "osx-x64", false, false, null));
-    });
-    Test("publish output cannot overwrite application sources or assets", () =>
-    {
-        var configuration = new DesktopConfiguration { SchemaVersion = 1 };
-        Throws<ArgumentException>(() => ToolchainCli.ValidateOutput(directory, configuration, directory));
-        Throws<ArgumentException>(() => ToolchainCli.ValidateOutput(directory, configuration, Path.GetDirectoryName(directory)!));
-        Throws<ArgumentException>(() => ToolchainCli.ValidateOutput(directory, configuration, Path.Combine(directory, "wwwroot", "publish")));
-        ToolchainCli.ValidateOutput(directory, configuration, Path.Combine(directory, "artifacts", "managed"));
-    });
-    Test("application identity and deployment reject script and path inputs", () =>
-    {
-        WriteConfig("{\"schemaVersion\":1,\"application\":{\"identifier\":\"../escape\"}}"); Throws<InvalidDataException>(() => DesktopConfiguration.Load(directory));
-        WriteConfig("{\"schemaVersion\":1,\"application\":{\"version\":\"1.0.0-legacy\"}}"); Throws<InvalidDataException>(() => DesktopConfiguration.Load(directory));
-        WriteConfig("{\"schemaVersion\":1,\"deployment\":{\"resources\":[\"../outside\"]}}"); Throws<InvalidDataException>(() => DesktopConfiguration.Load(directory));
-        WriteConfig("{\"schemaVersion\":1,\"deployment\":{\"windows\":{\"workingDirectory\":\"../outside\"}}}"); Throws<InvalidDataException>(() => DesktopConfiguration.Load(directory));
-        WriteConfig("{\"schemaVersion\":1,\"application\":{\"integration\":{\"protocols\":[\"BAD:\"]}}}"); Throws<InvalidDataException>(() => DesktopConfiguration.Load(directory));
-        WriteConfig("{\"schemaVersion\":1}");
-    });
-    Test("native package metadata preserves identity and file ownership", () =>
-    {
-        var configuration = DesktopConfiguration.Load(directory);
-        configuration.Application.Name = "Literal $ name & display";
-        configuration.Application.Integration.Protocols = ["netwiv-test"];
-        configuration.Application.Integration.FileAssociations = [new() { Extension = ".nwtest", MimeType = "application/x-netwiv-test" }];
-        var payload = Path.Combine(directory, "package-payload"); Directory.CreateDirectory(Path.Combine(payload, "wwwroot"));
-        File.WriteAllText(Path.Combine(payload, "App.exe"), "synthetic package payload");
-        File.WriteAllText(Path.Combine(payload, "wwwroot", "index.html"), "synthetic page");
-        var nsis = DesktopBundler.RenderNsis(configuration, payload, "App.exe", Path.Combine(directory, "test.exe"));
-        Assert(nsis.Contains("Delete \"$INSTDIR\\wwwroot\\index.html\"", StringComparison.Ordinal));
-        Assert(!nsis.Contains("RMDir /r", StringComparison.OrdinalIgnoreCase));
-        Assert(nsis.Contains("RequestExecutionLevel user", StringComparison.Ordinal));
-        Assert(nsis.Contains("${U+24}${U+24}", StringComparison.Ordinal));
-        configuration.Application.Name = "Literal & display";
-        var wix = System.Xml.Linq.XDocument.Parse(DesktopBundler.RenderMsi(configuration, payload, "App.exe"));
-        var product = wix.Descendants().Single(element => element.Name.LocalName == "Product");
-        Assert(product.Attribute("Name")!.Value == configuration.Application.Name);
-        Assert(wix.Descendants().Count(element => element.Name.LocalName == "File") == 2);
-        Assert(wix.Descendants().Single(element => element.Name.LocalName == "Package").Attribute("InstallScope")!.Value == "perUser");
-        var plist = DesktopBundler.CreateMacInfoPlist(configuration, "App");
-        Assert(plist.Descendants("string").Any(element => element.Value == configuration.Application.Identifier));
-        Assert(plist.Descendants("string").Any(element => element.Value == "netwiv-test"));
-        Assert(DesktopBundler.DesktopEntry(configuration).Contains("MimeType=application/x-netwiv-test;x-scheme-handler/netwiv-test;", StringComparison.Ordinal));
-        var mime = DesktopBundler.SharedMimeInfo(configuration);
-        Assert(mime.Descendants().Single(element => element.Name.LocalName == "glob").Attribute("pattern")!.Value == "*.nwtest");
-        Assert(mime.Descendants().Single(element => element.Name.LocalName == "comment").Value == configuration.Application.Name);
-    });
-    await TestAsync("project info exposes configuration without an environment inventory", async () =>
-    {
-        var previous = Console.Out; using var output = new StringWriter();
-        try
+        await TestAsync("subprocess preserves literal argument boundaries", () => ProcessRunner.RunAsync(Child("args", "two words", "quote\"inside", "trailing\\", "$(literal)", ""), directory, default));
+        await TestAsync("nonzero subprocess stops the pipeline", async () =>
+            await ThrowsAsync<InvalidOperationException>(() => ProcessRunner.RunAsync(Child("exit"), directory, default)));
+        await TestAsync("failed frontend hook prevents publishing", async () =>
         {
-            Console.SetOut(output);
-            Assert(await ToolchainCli.RunAsync(["info", "--directory", directory]) == 0);
-        }
-        finally { Console.SetOut(previous); }
-        var text = output.ToString();
-        Assert(text.Contains("Configuration: schema 1", StringComparison.Ordinal));
-        Assert(!text.Contains(directory, StringComparison.Ordinal) && !text.Contains("Architecture:", StringComparison.Ordinal) && !text.Contains("Process:", StringComparison.Ordinal));
-    });
-    await TestAsync("shell completions advertise independent desktop commands", async () =>
-    {
-        foreach (var shell in new[] { "bash", "zsh", "fish", "powershell", "elvish" })
+            WriteConfig(JsonSerializer.Serialize(new { schemaVersion = 1, beforeBuild = new { fileName = "dotnet", arguments = Child("exit").Arguments } }));
+            try
+            {
+                await ToolchainCli.BuildAsync(directory, ToolchainCli.HostRid(), false, false, Path.Combine(directory, "failed-publish"));
+                throw new InvalidOperationException("Expected the frontend hook to fail.");
+            }
+            catch (InvalidOperationException exception) when (exception.Message.Contains("code 17", StringComparison.Ordinal)) { }
+            Assert(!Directory.Exists(Path.Combine(directory, "failed-publish")));
+        });
+        await TestAsync("cancellation terminates the started process tree", async () =>
         {
-            var output = Path.Combine(directory, shell + ".completion");
-            Assert(await ToolchainCli.RunAsync(["completions", "--shell", shell, "--output", output]) == 0);
-            Assert(File.ReadAllText(output).Contains("bundle", StringComparison.Ordinal));
-            Assert(File.ReadAllText(output).Contains("permissions", StringComparison.Ordinal));
-            Assert(await ToolchainCli.RunAsync(["completions", "--shell", shell, "--output", output]) == 1);
-        }
-    });
-    await TestAsync("plugin scaffold uses generated registration and explicit permission helpers", async () =>
-    {
-        var plugin = Path.Combine(directory, "plugin scaffold");
-        var arguments = new List<string> { "plugin", "init", plugin, "--name", "Example", "--id", "com.example.plugin", "--version", packageVersion };
-        if (args.Contains("--plugin-consumer") && packageFeed is null) arguments.AddRange(["--framework-source", RepositoryRoot()]);
-        Assert(await ToolchainCli.RunAsync(arguments.ToArray()) == 0);
-        var source = File.ReadAllText(Path.Combine(plugin, "ExamplePlugin.cs"));
-        Assert(source.Contains("DesktopEndpoints.Register", StringComparison.Ordinal));
-        Assert(source.Contains("plugins.Add(new ExamplePlugin())", StringComparison.Ordinal));
-        Assert(source.Contains("public static void AllowLocal", StringComparison.Ordinal));
-        Assert(!File.ReadAllText(Path.Combine(plugin, "ExamplePlugin.csproj")).Contains("NetWiv.Core", StringComparison.Ordinal));
-        Assert(await ToolchainCli.RunAsync(arguments.ToArray()) == 1);
-        if (args.Contains("--plugin-consumer"))
+            var pidPath = Path.Combine(directory, "child.pid");
+            var descendantPidPath = Path.Combine(directory, "descendant.pid");
+            using var cancel = new CancellationTokenSource();
+            var run = ProcessRunner.RunAsync(Child("tree", pidPath, descendantPidPath), directory, cancel.Token);
+            try
+            {
+                for (var iteration = 0; !File.Exists(descendantPidPath) && iteration < 100; iteration++) await Task.Delay(50);
+                Assert(File.Exists(pidPath) && File.Exists(descendantPidPath));
+                var pids = new[] { int.Parse(File.ReadAllText(pidPath)), int.Parse(File.ReadAllText(descendantPidPath)) };
+                using var root = Process.GetProcessById(pids[0]);
+                using var descendant = Process.GetProcessById(pids[1]);
+                cancel.Cancel();
+                await ThrowsAsync<OperationCanceledException>(() => run);
+                foreach (var process in new[] { root, descendant })
+                {
+                    // Kill(tree) and the runner wait cover the root; descendants exit asynchronously.
+                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    try { await process.WaitForExitAsync(deadline.Token); }
+                    catch (OperationCanceledException)
+                    { throw new InvalidOperationException($"The owned synthetic process (PID {process.Id}) did not exit within five seconds after cancellation."); }
+                    Assert(process.HasExited);
+                }
+            }
+            finally
+            {
+                cancel.Cancel();
+                try { await run; } catch (OperationCanceledException) { }
+            }
+        });
+        await TestAsync("invalid publish mode rejected before starting compiler", async () =>
         {
-            if (packageFeed is not null) WriteNuGetConfiguration(plugin);
-            await ConsumerProcess.RunAsync(new() { FileName = "dotnet", Arguments = ["build", "ExamplePlugin.csproj", "--disable-build-servers", "-c", "Release"] }, plugin, default);
-        }
-    });
-    Test("starter refuses overwrite and escapes source project paths", () =>
+            await ThrowsAsync<ArgumentException>(() => ToolchainCli.BuildAsync(directory, "win-x64", true, true, null));
+            await ThrowsAsync<ArgumentException>(() => ToolchainCli.BuildAsync(directory, "osx-x64", false, false, null));
+        });
+        Test("publish output cannot overwrite application sources or assets", () =>
+        {
+            var configuration = new DesktopConfiguration { SchemaVersion = 1 };
+            Throws<ArgumentException>(() => ToolchainCli.ValidateOutput(directory, configuration, directory));
+            Throws<ArgumentException>(() => ToolchainCli.ValidateOutput(directory, configuration, Path.GetDirectoryName(directory)!));
+            Throws<ArgumentException>(() => ToolchainCli.ValidateOutput(directory, configuration, Path.Combine(directory, "wwwroot", "publish")));
+            ToolchainCli.ValidateOutput(directory, configuration, Path.Combine(directory, "artifacts", "managed"));
+        });
+        Test("application identity and deployment reject script and path inputs", () =>
+        {
+            WriteConfig("{\"schemaVersion\":1,\"application\":{\"identifier\":\"../escape\"}}"); Throws<InvalidDataException>(() => DesktopConfiguration.Load(directory));
+            WriteConfig("{\"schemaVersion\":1,\"application\":{\"version\":\"1.0.0-legacy\"}}"); Throws<InvalidDataException>(() => DesktopConfiguration.Load(directory));
+            WriteConfig("{\"schemaVersion\":1,\"deployment\":{\"resources\":[\"../outside\"]}}"); Throws<InvalidDataException>(() => DesktopConfiguration.Load(directory));
+            WriteConfig("{\"schemaVersion\":1,\"deployment\":{\"windows\":{\"workingDirectory\":\"../outside\"}}}"); Throws<InvalidDataException>(() => DesktopConfiguration.Load(directory));
+            WriteConfig("{\"schemaVersion\":1,\"application\":{\"integration\":{\"protocols\":[\"BAD:\"]}}}"); Throws<InvalidDataException>(() => DesktopConfiguration.Load(directory));
+            WriteConfig("{\"schemaVersion\":1}");
+        });
+        Test("native package metadata preserves identity and file ownership", () =>
+        {
+            var configuration = DesktopConfiguration.Load(directory);
+            configuration.Application.Name = "Literal $ name & display";
+            configuration.Application.Integration.Protocols = ["netwiv-test"];
+            configuration.Application.Integration.FileAssociations = [new() { Extension = ".nwtest", MimeType = "application/x-netwiv-test" }];
+            var payload = Path.Combine(directory, "package-payload"); Directory.CreateDirectory(Path.Combine(payload, "wwwroot"));
+            File.WriteAllText(Path.Combine(payload, "App.exe"), "synthetic package payload");
+            File.WriteAllText(Path.Combine(payload, "wwwroot", "index.html"), "synthetic page");
+            var nsis = DesktopBundler.RenderNsis(configuration, payload, "App.exe", Path.Combine(directory, "test.exe"));
+            Assert(nsis.Contains("Delete \"$INSTDIR\\wwwroot\\index.html\"", StringComparison.Ordinal));
+            Assert(!nsis.Contains("RMDir /r", StringComparison.OrdinalIgnoreCase));
+            Assert(nsis.Contains("RequestExecutionLevel user", StringComparison.Ordinal));
+            Assert(nsis.Contains("${U+24}${U+24}", StringComparison.Ordinal));
+            configuration.Application.Name = "Literal & display";
+            var wix = System.Xml.Linq.XDocument.Parse(DesktopBundler.RenderMsi(configuration, payload, "App.exe"));
+            var product = wix.Descendants().Single(element => element.Name.LocalName == "Product");
+            Assert(product.Attribute("Name")!.Value == configuration.Application.Name);
+            Assert(wix.Descendants().Count(element => element.Name.LocalName == "File") == 2);
+            Assert(wix.Descendants().Single(element => element.Name.LocalName == "Package").Attribute("InstallScope")!.Value == "perUser");
+            var plist = DesktopBundler.CreateMacInfoPlist(configuration, "App");
+            Assert(plist.Descendants("string").Any(element => element.Value == configuration.Application.Identifier));
+            Assert(plist.Descendants("string").Any(element => element.Value == "netwiv-test"));
+            Assert(DesktopBundler.DesktopEntry(configuration).Contains("MimeType=application/x-netwiv-test;x-scheme-handler/netwiv-test;", StringComparison.Ordinal));
+            var mime = DesktopBundler.SharedMimeInfo(configuration);
+            Assert(mime.Descendants().Single(element => element.Name.LocalName == "glob").Attribute("pattern")!.Value == "*.nwtest");
+            Assert(mime.Descendants().Single(element => element.Name.LocalName == "comment").Value == configuration.Application.Name);
+        });
+        await TestAsync("project info exposes configuration without an environment inventory", async () =>
+        {
+            var previous = Console.Out; using var output = new StringWriter();
+            try
+            {
+                Console.SetOut(output);
+                Assert(await ToolchainCli.RunAsync(["info", "--directory", directory]) == 0);
+            }
+            finally { Console.SetOut(previous); }
+            var text = output.ToString();
+            Assert(text.Contains("Configuration: schema 1", StringComparison.Ordinal));
+            Assert(!text.Contains(directory, StringComparison.Ordinal) && !text.Contains("Architecture:", StringComparison.Ordinal) && !text.Contains("Process:", StringComparison.Ordinal));
+        });
+        await TestAsync("shell completions advertise independent desktop commands", async () =>
+        {
+            foreach (var shell in new[] { "bash", "zsh", "fish", "powershell", "elvish" })
+            {
+                var output = Path.Combine(directory, shell + ".completion");
+                Assert(await ToolchainCli.RunAsync(["completions", "--shell", shell, "--output", output]) == 0);
+                Assert(File.ReadAllText(output).Contains("bundle", StringComparison.Ordinal));
+                Assert(File.ReadAllText(output).Contains("permissions", StringComparison.Ordinal));
+                Assert(await ToolchainCli.RunAsync(["completions", "--shell", shell, "--output", output]) == 1);
+            }
+        });
+        await TestAsync("plugin scaffold uses generated registration and explicit permission helpers", async () =>
+        {
+            var plugin = Path.Combine(directory, "plugin scaffold");
+            var arguments = new List<string> { "plugin", "init", plugin, "--name", "Example", "--id", "com.example.plugin", "--version", packageVersion };
+            if (args.Contains("--plugin-consumer") && packageFeed is null) arguments.AddRange(["--framework-source", RepositoryRoot()]);
+            Assert(await ToolchainCli.RunAsync(arguments.ToArray()) == 0);
+            var source = File.ReadAllText(Path.Combine(plugin, "ExamplePlugin.cs"));
+            Assert(source.Contains("DesktopEndpoints.Register", StringComparison.Ordinal));
+            Assert(source.Contains("plugins.Add(new ExamplePlugin())", StringComparison.Ordinal));
+            Assert(source.Contains("public static void AllowLocal", StringComparison.Ordinal));
+            Assert(!File.ReadAllText(Path.Combine(plugin, "ExamplePlugin.csproj")).Contains("NetWiv.Core", StringComparison.Ordinal));
+            Assert(await ToolchainCli.RunAsync(arguments.ToArray()) == 1);
+            if (args.Contains("--plugin-consumer"))
+            {
+                if (packageFeed is not null) WriteNuGetConfiguration(plugin);
+                await ConsumerProcess.RunAsync(new() { FileName = "dotnet", Arguments = ["build", "ExamplePlugin.csproj", "--disable-build-servers", "-c", "Release"] }, plugin, default);
+            }
+        });
+    }
+    if (!selected || packageFeed is not null || args.Contains("--consumer") || args.Contains("--publish") || args.Contains("--aot-consumer"))
     {
-        var app = Path.Combine(directory, "fresh app");
-        Starter.Create(app, packageVersion, args.Contains("--consumer") && packageFeed is null ? RepositoryRoot() : null);
-        Assert(File.Exists(Path.Combine(app, "App.csproj")));
-        Assert(File.Exists(Path.Combine(app, "wwwroot", "app.js")));
-        Assert(!File.ReadAllText(Path.Combine(app, "wwwroot", "index.html")).Contains("<script>"));
-        Throws<IOException>(() => Starter.Create(app, packageVersion));
-    });
-    await TestAsync("init source writes scoped local feed configuration", async () =>
+        Test("starter refuses overwrite and escapes source project paths", () =>
+        {
+            var app = Path.Combine(directory, "fresh app");
+            Starter.Create(app, packageVersion, args.Contains("--consumer") && packageFeed is null ? RepositoryRoot() : null);
+            Assert(File.Exists(Path.Combine(app, "App.csproj")));
+            Assert(File.Exists(Path.Combine(app, "wwwroot", "app.js")));
+            Assert(!File.ReadAllText(Path.Combine(app, "wwwroot", "index.html")).Contains("<script>"));
+            Throws<IOException>(() => Starter.Create(app, packageVersion));
+        });
+    }
+    if (!selected)
     {
-        var feed = Path.Combine(directory, "local & feed"); Directory.CreateDirectory(feed);
-        var app = Path.Combine(directory, "feed starter");
-        Assert(await ToolchainCli.RunAsync(["init", app, "--yes", "--version", packageVersion, "--source", feed]) == 0);
-        var config = System.Xml.Linq.XDocument.Load(Path.Combine(app, "NuGet.Config"));
-        using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(app, "dotnet-tools.json")));
-        Assert(manifest.RootElement.GetProperty("isRoot").GetBoolean());
-        var tool = manifest.RootElement.GetProperty("tools").EnumerateObject().Single();
-        Assert(tool.Name == "netwiv.toolchain" && tool.Value.GetProperty("version").GetString() == packageVersion);
-        Assert(tool.Value.GetProperty("commands").EnumerateArray().Single().GetString() == "netwiv");
-        Assert(config.Descendants("add").Single(element => element.Attribute("key")?.Value == "netwiv").Attribute("value")!.Value == "../local & feed");
-        Assert(config.Descendants("package").Any(element => element.Attribute("pattern")?.Value == "NetWiv.*"));
-        Assert(File.ReadAllText(Path.Combine(app, "App.csproj")).Contains("Version=\"" + packageVersion + "\"", StringComparison.Ordinal));
-        Assert(File.ReadAllText(Path.Combine(app, ".gitignore")).Contains(".netwiv/", StringComparison.Ordinal));
-    });
-    await TestAsync("icon input rejects non-PNG before creating output", async () =>
-    {
-        var source = Path.Combine(directory, "invalid-icon.png"); File.WriteAllText(source, "not a PNG");
-        var output = Path.Combine(directory, "invalid-icons");
-        await ThrowsAsync<InvalidDataException>(() => IconBuilder.GenerateAsync(source, output));
-        Assert(!Directory.Exists(output));
-    });
+        await TestAsync("init source writes scoped local feed configuration", async () =>
+        {
+            var feed = Path.Combine(directory, "local & feed"); Directory.CreateDirectory(feed);
+            var app = Path.Combine(directory, "feed starter");
+            Assert(await ToolchainCli.RunAsync(["init", app, "--yes", "--version", packageVersion, "--source", feed]) == 0);
+            var config = System.Xml.Linq.XDocument.Load(Path.Combine(app, "NuGet.Config"));
+            using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(app, "dotnet-tools.json")));
+            Assert(manifest.RootElement.GetProperty("isRoot").GetBoolean());
+            var tool = manifest.RootElement.GetProperty("tools").EnumerateObject().Single();
+            Assert(tool.Name == "netwiv.toolchain" && tool.Value.GetProperty("version").GetString() == packageVersion);
+            Assert(tool.Value.GetProperty("commands").EnumerateArray().Single().GetString() == "netwiv");
+            Assert(config.Descendants("add").Single(element => element.Attribute("key")?.Value == "netwiv").Attribute("value")!.Value == "../local & feed");
+            Assert(config.Descendants("package").Any(element => element.Attribute("pattern")?.Value == "NetWiv.*"));
+            Assert(File.ReadAllText(Path.Combine(app, "App.csproj")).Contains("Version=\"" + packageVersion + "\"", StringComparison.Ordinal));
+            Assert(File.ReadAllText(Path.Combine(app, ".gitignore")).Contains(".netwiv/", StringComparison.Ordinal));
+        });
+        await TestAsync("icon input rejects non-PNG before creating output", async () =>
+        {
+            var source = Path.Combine(directory, "invalid-icon.png"); File.WriteAllText(source, "not a PNG");
+            var output = Path.Combine(directory, "invalid-icons");
+            await ThrowsAsync<InvalidDataException>(() => IconBuilder.GenerateAsync(source, output));
+            Assert(!Directory.Exists(output));
+        });
+    }
     if (args.Contains("--icon-consumer"))
         await TestAsync("icon conversion writes sized PNG, ICO and ICNS assets", async () =>
         {
@@ -626,7 +648,7 @@ try
         await TestAsync("installed canonical tool integrates and runs a package-only desktop application" + (whiteLabel ? " (white-label)" : ""), async () =>
         {
             var tool = Path.Combine(directory, "tools", OperatingSystem.IsWindows() ? "netwiv.exe" : "netwiv");
-            var app = Path.Combine(directory, whiteLabel ? "white label integration" : "installed tool integration");
+            var app = Path.Combine(directory, whiteLabel ? "white label" : "installed tool");
             var assetsDirectory = Path.Combine(app, "dist");
             Directory.CreateDirectory(assetsDirectory);
             Directory.CreateDirectory(Path.Combine(app, "src"));

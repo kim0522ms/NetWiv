@@ -34,9 +34,10 @@ internal static partial class Program
                 };
                 foreach (var state in new[] { WindowState.Normal, WindowState.Fullscreen, WindowState.Minimized })
                 {
+                    var report = "background-" + state;
                     DesktopWindow background = await session.CreateWindowAsync(new()
-                    { Id = "focus-background", InitiallyFocused = false, State = state, Width = 450, Height = 300 }, InputOptions("background"));
-                    await ReadInputReport(reports.Reader, "background:ready");
+                    { Id = "focus-background", InitiallyFocused = false, State = state, Width = 450, Height = 300 }, InputOptions(report));
+                    await ReadInputReport(reports.Reader, report + ":ready");
                     var snapshot = await background.GetSnapshotAsync();
                     if (snapshot.Focused || snapshot.State != state || snapshot.Focusable != true || !snapshot.Enabled)
                         throw new InvalidOperationException("Initial focus suppression changed window state or focusability: " + state);

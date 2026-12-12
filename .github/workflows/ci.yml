@@ -26,30 +26,30 @@ env:
   NUGET_PACKAGES: ${{ github.workspace }}/.packages
 
 jobs:
-  desktop:
-    name: ${{ matrix.rid }} independent runtime and package gates
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-2025
-            rid: win-x64
-            platform: windows
-            backend: Windows
-            exe: .exe
-          - os: ubuntu-24.04
-            rid: linux-x64
-            platform: linux
-            backend: Linux
-            exe: ''
-          # Official public arm64 label; the runtime architecture assertion is mandatory.
-          - os: macos-15
-            rid: osx-arm64
-            platform: macos
-            backend: MacOS
-            exe: ''
+  changes:
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.number || '' }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ !inputs.release-artifacts && (github.event.pull_request.base.sha || github.event.before) || '' }}
+        run: node scripts/desktop-ci.mjs
+
+  static:
+    name: Frontend and product checks
+    runs-on: ubuntu-24.04
     defaults:
       run:
         shell: pwsh
@@ -58,17 +58,52 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '^24.15.0'
+      - name: SDK synchronization and product closure
+        run: |
+          npm ci --prefix packages/desktop-api --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tests/desktop-api/run.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/sync-desktop-sdk.mjs --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/desktop-replacement-coverage.mjs --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test tests/desktop-coverage/inventory.test.mjs tests/desktop-cutover/*.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s scripts -p test_desktop_release.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  desktop:
+    needs: [changes, static]
+    if: needs.changes.outputs.build == 'true'
+    env:
+      PROJECTS: ${{ matrix.projects }}
+      AOT_TESTS: NetWiv.Desktop.Tests,NetWiv.Desktop.Protocol.Tests,NetWiv.Desktop.Bindings.Tests,NetWiv.Desktop.Extensions.Tests,NetWiv.Desktop.Generators.Consumer,NetWiv.Desktop.Generators.Numeric.Consumer
+    name: ${{ matrix.rid }} independent runtime and package gates (${{ matrix.lane }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-validation
       - name: Assert the supported native architecture
         run: |
           $expected = if ('${{ matrix.rid }}' -eq 'osx-arm64') { 'Arm64' } else { 'X64' }
           if ([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString() -ne $expected) { throw 'The runner architecture does not match the target; Intel macOS is excluded.' }
       - name: Linux toolkit and packaging dependencies
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.lane != 'managed'
         shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential clang pkg-config zlib1g-dev libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev xvfb dbus-x11 xfwm4 x11-utils desktop-file-utils shared-mime-info
+        run: bash scripts/desktop-ci-linux.sh '${{ matrix.lane }}'
       - name: Build the Apple arm64 C ABI shim
         if: runner.os == 'macOS'
         shell: bash
@@ -76,7 +111,7 @@ jobs:
           test "$(uname -m)" = arm64
           bash native/netwiv-apple/build.sh
       - name: Apple native callbacks, navigation, focus and image layouts
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.lane == 'native'
         shell: bash
         run: |
           sh tests/NetWiv.Desktop.MacOS.Smoke/run-native-binary-tests.sh
@@ -84,38 +119,111 @@ jobs:
           sh tests/NetWiv.Desktop.MacOS.Smoke/run-native-navigation-tests.sh
           sh tests/NetWiv.Desktop.MacOS.Services.Tests/run-native-image-tests.sh
       - name: Ensure Windows WebView2
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.lane != 'managed'
         run: ./scripts/ensure-webview2.ps1
+      - name: Identify native compiler for the sodium cache
+        if: matrix.lane == 'feed' && !inputs.release-artifacts && runner.os != 'Windows'
+        shell: bash
+        id: compiler
+        run: echo "key=$ImageOS-$ImageVersion-$(cc --version | shasum -a 256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: steps.compiler.outcome == 'success'
+        id: sodium
+        with:
+          path: artifacts/desktop-native/runtimes/${{ matrix.rid }}/native
+          key: sodium-${{ matrix.rid }}-${{ steps.compiler.outputs.key }}-${{ hashFiles('scripts/prepare-desktop-sodium.py') }}
       - name: Prepare pinned C cryptography asset
+        if: matrix.lane == 'feed' && steps.sodium.outputs.cache-hit != 'true'
         run: python scripts/prepare-desktop-sodium.py '${{ matrix.rid }}' artifacts/desktop-native
-      - name: Build only the independent solution
+      - name: Select NativeAOT outputs for this SDK and runner image
+        if: ${{ !inputs.release-artifacts && (matrix.lane == 'managed' || startsWith(matrix.lane, 'native')) }}
+        id: aot
         run: |
-          dotnet build NetWiv.sln -c Release --disable-build-servers
+          if (!$env:ImageVersion) { return }
+          if ('${{ matrix.lane }}' -eq 'managed' -and $env:PROJECTS -and
+              !($env:AOT_TESTS.Split(',') | Where-Object { $_ -in $env:PROJECTS.Split(',') })) { return }
+          $sdk = dotnet --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Focused managed and generated consumer checks
+          $inputs = git ls-files --stage -- .github .editorconfig NetWiv.sln scripts 'src/NetWiv.Desktop*' src/NetWiv.Toolchain 'tests/NetWiv.Desktop*' tests/Shared tests/Support tests/Directory.Build.props native/netwiv-apple 'Directory.Build.*' NuGet.Config global.json
+          if ($LASTEXITCODE -ne 0 -or !($inputs -match 'src/NetWiv.Desktop/NetWiv.Desktop.csproj')) { throw 'Missing NativeAOT build inputs.' }
+          $bytes = [Text.Encoding]::UTF8.GetBytes(($inputs + $env:PROJECTS) -join "`n")
+          $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
+          "key=aot-${{ matrix.rid }}-${{ matrix.lane }}-$sdk-$env:ImageVersion-$hash" >> $env:GITHUB_OUTPUT
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: steps.aot.outputs.key != ''
+        id: published
+        with:
+          key: ${{ steps.aot.outputs.key }}
+          path: |
+            artifacts/aot-tests
+            artifacts/native-tests/*/true
+            artifacts/native-services/true
+      - name: Build only the independent solution
+        if: matrix.lane == 'managed'
         run: |
-          $tests = @('Desktop.Tests', 'Desktop.Protocol.Tests', 'Desktop.Assets.Tests', 'Desktop.Generators.Tests', 'Desktop.Generators.Consumer', 'Desktop.Generators.Numeric.Consumer', 'Desktop.Extensions.Tests', 'Desktop.Extensions.Utilities.Tests', 'Desktop.Integration.Tests', 'Desktop.Bindings.Tests', 'Desktop.Blazor.Tests', 'Desktop.Services.Tests', 'Toolchain.Tests')
-          foreach ($test in $tests) {
-            dotnet run --project "tests/NetWiv.$test" -c Release --no-build
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $solution = 'NetWiv.sln'
+          if ($env:PROJECTS) {
+            $solution = 'affected.slnf'
+            $paths = @($env:PROJECTS.Split(',') | ForEach-Object { "tests\$_\$_.csproj" })
+            @{ solution = @{ path = 'NetWiv.sln'; projects = $paths } } | ConvertTo-Json -Depth 3 | Set-Content $solution
           }
+          dotnet build $solution -c Release --disable-build-servers
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check every resolved project in a full build
+        if: matrix.lane == 'managed' && !matrix.projects
+        run: node tests/desktop-api/dependency-closure.mjs
       - name: Actual Core bootstrap receiver binding
+        if: matrix.lane == 'managed' && (!matrix.projects || contains(matrix.projects, 'NetWiv.Desktop.Tests'))
         run: |
           node tests/desktop-api/raw-bootstrap.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Managed and NativeAOT development watcher lifecycle
+      - name: Frontend package and protocol integration
+        if: matrix.lane == 'managed' && (!matrix.projects || contains(matrix.projects, 'NetWiv.Desktop.Protocol.Tests'))
         run: |
-          dotnet run --project tests/NetWiv.Toolchain.Tests -c Release --no-build -- --workflow-only --dev-aot --hot-reload
+          npm ci --prefix packages/desktop-api --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($IsLinux) { npm run build --prefix packages/desktop-api }
+          else { node tests/desktop-api/run.mjs }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tests/desktop-api/bootstrap.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Focused managed and generated consumer checks
+        if: matrix.lane == 'managed'
+        run: |
+          $tests = @('Desktop.Tests', 'Desktop.Protocol.Tests', 'Desktop.Assets.Tests', 'Desktop.Generators.Tests', 'Desktop.Generators.Consumer', 'Desktop.Generators.Numeric.Consumer', 'Desktop.Extensions.Tests', 'Desktop.Extensions.Utilities.Tests', 'Desktop.Integration.Tests', 'Desktop.Bindings.Tests', 'Desktop.Blazor.Tests', 'Desktop.Services.Tests', 'Toolchain.Tests')
+          foreach ($test in $tests) {
+            $project = "NetWiv.$test"
+            if ($env:PROJECTS -and $project -notin $env:PROJECTS.Split(',')) { continue }
+            # Protocol assertions are platform independent. Its published AOT binary still runs on each OS.
+            if ($test -eq 'Desktop.Protocol.Tests' -and !$IsLinux) { continue }
+            if ($test -eq 'Desktop.Generators.Tests') {
+              if (!$IsLinux) { continue }
+              dotnet test "tests/$project" -c Release --no-build
+            } else {
+              # Child-process tests relaunch Environment.ProcessPath, which must be the apphost.
+              & "./tests/$project/bin/Release/net8.0/$project${{ matrix.exe }}"
+            }
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Managed and NativeAOT development watcher lifecycle
+        if: matrix.lane == 'managed' && (!matrix.projects || contains(matrix.projects, 'NetWiv.Toolchain.Tests'))
+        run: |
+          & "./tests/NetWiv.Toolchain.Tests/bin/Release/net8.0/NetWiv.Toolchain.Tests${{ matrix.exe }}" --workflow-only --dev-aot --hot-reload --selected-consumers | ./scripts/format-watcher-output.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Native managed and NativeAOT desktop plus vault checks
+        if: startsWith(matrix.lane, 'native') || matrix.lane == 'feed'
         run: |
           $library = if ($IsWindows) { 'libsodium.dll' } elseif ($IsMacOS) { 'libsodium.dylib' } else { 'libsodium.so' }
-          foreach ($project in @('NetWiv.Desktop.${{ matrix.backend }}.Smoke', 'NetWiv.Security.Vault.Tests')) {
-            foreach ($aot in @('false', 'true')) {
+          $lane = '${{ matrix.lane }}'
+          $project = if ($lane -eq 'feed') { 'NetWiv.Security.Vault.Tests' } else { 'NetWiv.Desktop.${{ matrix.backend }}.Smoke' }
+          foreach ($aot in @('false', 'true')) {
+              if (($lane -eq 'native-managed' -and $aot -eq 'true') -or ($lane -eq 'native-aot' -and $aot -eq 'false')) { continue }
               $output = "artifacts/native-tests/$project/$aot"
-              dotnet publish "tests/$project" -c Release -r '${{ matrix.rid }}' --self-contained true -p:UseAppHost=true "-p:PublishAot=$aot" -o $output --disable-build-servers
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              Copy-Item "artifacts/desktop-native/runtimes/${{ matrix.rid }}/native/$library" $output
+              if ($aot -ne 'true' -or '${{ steps.published.outputs.cache-hit }}' -ne 'true') {
+                  dotnet publish "tests/$project" -c Release -r '${{ matrix.rid }}' --self-contained true -p:UseAppHost=true "-p:PublishAot=$aot" -o $output --disable-build-servers
+                  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              }
+              if ($lane -eq 'feed') { Copy-Item "artifacts/desktop-native/runtimes/${{ matrix.rid }}/native/$library" $output }
               $binary = Join-Path (Resolve-Path $output) "$project${{ matrix.exe }}"
               if ($IsLinux) { bash scripts/run-desktop-x11.sh $binary } else { & $binary }
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -165,24 +273,30 @@ jobs:
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               }
             }
-          }
       - name: Focused NativeAOT policy and lifetime checks
+        if: matrix.lane == 'managed'
         run: |
-          foreach ($project in @('NetWiv.Desktop.Tests', 'NetWiv.Desktop.Protocol.Tests', 'NetWiv.Desktop.Bindings.Tests', 'NetWiv.Desktop.Extensions.Tests', 'NetWiv.Desktop.Generators.Consumer', 'NetWiv.Desktop.Generators.Numeric.Consumer')) {
+          foreach ($project in $env:AOT_TESTS.Split(',')) {
+            if ($env:PROJECTS -and $project -notin $env:PROJECTS.Split(',')) { continue }
             $output = "artifacts/aot-tests/$project"
-            dotnet publish "tests/$project" -c Release -r '${{ matrix.rid }}' -p:PublishAot=true -o $output --disable-build-servers
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if ('${{ steps.published.outputs.cache-hit }}' -ne 'true') {
+                dotnet publish "tests/$project" -c Release -r '${{ matrix.rid }}' -p:PublishAot=true -o $output --disable-build-servers
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
             & (Join-Path (Resolve-Path $output) "$project${{ matrix.exe }}")
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
       - name: Platform managed and NativeAOT desktop services
+        if: matrix.lane == 'native' || matrix.lane == 'native-managed'
         run: |
           $project = if ($IsWindows) { 'NetWiv.Desktop.Services.Tests' } else { 'NetWiv.Desktop.${{ matrix.backend }}.Services.Tests' }
           $arguments = if ($IsWindows) { @('--native', '--dialogs') } elseif ($IsMacOS) { @('--native', '--clipboard') } else { @() }
           foreach ($aot in @('false', 'true')) {
             $output = "artifacts/native-services/$aot"
-            dotnet publish "tests/$project" -c Release -r '${{ matrix.rid }}' --self-contained true -p:UseAppHost=true "-p:PublishAot=$aot" -o $output --disable-build-servers
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if ($aot -ne 'true' -or '${{ steps.published.outputs.cache-hit }}' -ne 'true') {
+                dotnet publish "tests/$project" -c Release -r '${{ matrix.rid }}' --self-contained true -p:UseAppHost=true "-p:PublishAot=$aot" -o $output --disable-build-servers
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
             $binary = Join-Path (Resolve-Path $output) "$project${{ matrix.exe }}"
             if ($IsLinux) { bash scripts/run-desktop-x11.sh env NETWIV_TEST_PRIVATE_DBUS_CHILD=1 $binary }
             else { & $binary @arguments }
@@ -197,12 +311,13 @@ jobs:
             }
           }
       - name: Actual managed Blazor WebView interaction
+        if: matrix.lane == 'native' || matrix.lane == 'native-managed'
         run: |
-          if ($IsLinux) { bash scripts/run-desktop-x11.sh dotnet run --project samples/NetWiv.Desktop.BlazorApp -c Release --no-build -- --smoke }
-          else { dotnet run --project samples/NetWiv.Desktop.BlazorApp -c Release --no-build -- --smoke }
+          if ($IsLinux) { bash scripts/run-desktop-x11.sh dotnet run --project samples/NetWiv.Desktop.BlazorApp -c Release -- --smoke }
+          else { dotnet run --project samples/NetWiv.Desktop.BlazorApp -c Release -- --smoke }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Pinned Windows installer tool
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && (matrix.lane == 'packages' || matrix.lane == 'feed')
         run: |
           node scripts/prepare-nsis.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -210,46 +325,32 @@ jobs:
           if (!(Test-Path (Join-Path $wix 'candle.exe'))) { throw 'WiX v3 is required for the MSI gate.' }
           Add-Content $env:GITHUB_PATH $wix
       - name: Actual package contents and lifecycle gates
+        if: matrix.lane == 'packages'
         run: |
-          if ($IsLinux) { bash scripts/run-desktop-x11.sh dotnet run --project tests/NetWiv.Toolchain.Tests -c Release --no-build -- --desktop-packages --workflow-consumer }
-          else { dotnet run --project tests/NetWiv.Toolchain.Tests -c Release --no-build -- --desktop-packages --workflow-consumer }
+          if ($IsLinux) { bash scripts/run-desktop-x11.sh dotnet run --project tests/NetWiv.Toolchain.Tests -c Release -- --selected-consumers --desktop-packages --workflow-consumer }
+          else { dotnet run --project tests/NetWiv.Toolchain.Tests -c Release -- --selected-consumers --desktop-packages --workflow-consumer }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Windows installer integration ownership
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.lane == 'packages'
         run: |
-          dotnet run --project tests/NetWiv.Toolchain.Windows.Integration.Tests -c Release --no-build -- --nsis-lifecycle --msi-lifecycle
+          dotnet run --project tests/NetWiv.Toolchain.Windows.Integration.Tests -c Release -- --nsis-lifecycle --msi-lifecycle
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Pack and consume the independent local feed
+        if: matrix.lane == 'feed'
         run: |
           $library = if ($IsWindows) { 'libsodium.dll' } elseif ($IsMacOS) { 'libsodium.dylib' } else { 'libsodium.so' }
           ./scripts/pack-desktop.ps1 -Platform '${{ matrix.platform }}' -OutputDirectory artifacts/desktop-feed -SodiumLibraryPath "artifacts/desktop-native/runtimes/${{ matrix.rid }}/native/$library"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($IsLinux) { bash scripts/run-desktop-x11.sh dotnet run --project tests/NetWiv.Toolchain.Tests -c Release --no-build -- --package-feed artifacts/desktop-feed --publish --aot-consumer --desktop-packages --workflow-consumer --dev-aot --installed-init-consumer --white-label }
-          else { dotnet run --project tests/NetWiv.Toolchain.Tests -c Release --no-build -- --package-feed artifacts/desktop-feed --publish --aot-consumer --desktop-packages --workflow-consumer --dev-aot --installed-init-consumer --white-label }
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Owned frontend and product closure
-        run: |
-          npm ci --prefix packages/desktop-api --no-audit --no-fund
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node tests/desktop-api/run.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node tests/desktop-api/bootstrap.test.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/sync-desktop-sdk.mjs --check
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node tests/desktop-api/dependency-closure.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/desktop-replacement-coverage.mjs --check
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node --test tests/desktop-coverage/inventory.test.mjs tests/desktop-cutover/defaults.test.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m unittest discover -s scripts -p test_desktop_release.py -v
+          $arguments = @('run', '--project', 'tests/NetWiv.Toolchain.Tests', '-c', 'Release', '--', '--selected-consumers')
+          $arguments += '--package-feed artifacts/desktop-feed --publish --aot-consumer --desktop-packages --workflow-consumer --dev-aot --installed-init-consumer --white-label'.Split(' ')
+          if ($IsLinux) { bash scripts/run-desktop-x11.sh dotnet @arguments | ./scripts/format-watcher-output.ps1 }
+          else { dotnet @arguments | ./scripts/format-watcher-output.ps1 }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Stage distributable Apple shim
-        if: inputs.release-artifacts && runner.os == 'macOS'
+        if: matrix.lane == 'feed' && inputs.release-artifacts && runner.os == 'macOS'
         run: Copy-Item native/netwiv-apple/runtimes/osx-arm64/native/libnetwiv-apple.dylib artifacts/desktop-native/runtimes/osx-arm64/native/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: inputs.release-artifacts
+        if: matrix.lane == 'feed' && inputs.release-artifacts
         with:
           name: desktop-native-${{ matrix.rid }}
           path: artifacts/desktop-native/runtimes/
@@ -259,10 +360,18 @@ jobs:
   required:
     name: CI required
     if: always()
-    needs: [desktop]
+    needs: [changes, static, desktop]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every supported platform gate
         env:
+          PLAN: ${{ needs.changes.result }}
+          STATIC: ${{ needs.static.result }}
+          BUILD: ${{ needs.changes.outputs.build }}
           RESULT: ${{ needs.desktop.result }}
-        run: test "$RESULT" = success
+        run: |
+          test "$PLAN" = success && test "$STATIC" = success || exit 1
+          case "$BUILD:$RESULT" in
+            true:success|false:skipped) exit 0 ;;
+            *) exit 1 ;;
+          esac

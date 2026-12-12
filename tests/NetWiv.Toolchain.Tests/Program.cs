@@ -1222,7 +1222,22 @@ static async Task VerifyMacPackages(string application, string[] artifacts, stri
         await Run("hdiutil", ["attach", "-readonly", "-nobrowse", "-mountpoint", mount, image]); attached = true;
         await VerifyApp(Directory.EnumerateDirectories(mount, "*.app").Single());
     }
-    finally { if (attached) await Run("hdiutil", ["detach", mount]); }
+    finally
+    {
+        // The volume may still be busy briefly after open -W returns.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        for (var attempt = 0; attached; attempt++)
+        {
+            using var detach = ProcessRunner.Start(new() { FileName = "hdiutil", Arguments = ["detach", mount] }, application);
+            using var registration = timeout.Token.Register(() => ProcessRunner.Stop(detach));
+            await detach.WaitForExitAsync();
+            timeout.Token.ThrowIfCancellationRequested();
+            if (detach.ExitCode == 0) break;
+            if (detach.ExitCode != 16 || attempt == 4) // EBUSY
+                throw new InvalidOperationException($"hdiutil detach failed with code {detach.ExitCode}.");
+            await Task.Delay(250 << attempt, timeout.Token);
+        }
+    }
     Console.WriteLine("PASS: signed app contents, read-only DMG mount and packaged executable");
 
     async Task VerifyApp(string app)

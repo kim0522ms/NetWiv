@@ -14,6 +14,7 @@ internal sealed unsafe partial class DialogAutomation : IDisposable
     private readonly Action? onFound;
     private readonly bool selectAllFolders;
     private readonly Action? onOwnedPrompt;
+    private nint clickedDialog;
     private bool promptObserved;
     private bool selectionPrepared;
     private Task? selection;
@@ -70,6 +71,8 @@ internal sealed unsafe partial class DialogAutomation : IDisposable
         if (!Owners.TryGetValue(state, out var owner)) return 0;
         try
         {
+            // The shell can give the validation prompt the same title and class as its owner.
+            if (owner.clicked && window != owner.clickedDialog) return 1;
             if (!IsWindowVisible(window)) return 1;
             char* text = stackalloc char[256];
             var length = GetWindowTextW(window, text, 256);
@@ -112,6 +115,7 @@ internal sealed unsafe partial class DialogAutomation : IDisposable
             // TaskDialog uses DirectUI buttons, which do not expose child HWNDs.
             // Its documented TDM_CLICK_BUTTON message addresses the configured ID.
             if (!owner.taskDialog && (control == 0 || !IsWindowEnabled(control))) return 1;
+            owner.clickedDialog = window;
             owner.clicked = true;
             if (owner.taskDialog) SendMessageW(window, 0x400 + 102, (nuint)owner.button, 0);
             else SendMessageW(window, 0x111, (nuint)owner.button, control);

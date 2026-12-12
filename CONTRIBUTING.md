@@ -97,7 +97,7 @@ commitment to future investigation or remediation.
 
 ## Branches and commits
 
-Create a topic branch from the latest `main` using:
+Create a topic branch from the latest `maintenance/rust` using:
 
 ```text
 <type>/<short-description>
@@ -122,15 +122,15 @@ such as `feat: support instance commands` or `fix: preserve installer ownership`
 explain the reason in the body where needed. Do not mix cleanup, formatting or
 unrelated dependency upgrades into a functional change.
 
-Keep your branch current with `main` and rerun affected checks after resolving
-conflicts. Merging `main` into an already shared branch is fine; avoid rewriting
+Keep your branch current with `maintenance/rust` and rerun affected checks after resolving
+conflicts. Merging `maintenance/rust` into an already shared branch is fine; avoid rewriting
 history that others are using. Delete the topic branch after merge when no work
 still depends on it. This convention applies to new branches; existing PRs do
 not need renaming just to comply.
 
-Releases currently come from version tags on `main`, so routine packaging work
-uses `ci/*`, not `release/*`. Reserve `backport/*` for an agreed fix to an older
-maintained release line, not for adding support for an older .NET runtime.
+Use `backport/*` for reviewed fixes from the .NET line that also affect Classic.
+Select individual changes and validate them against Classic. Keep feature work
+on `main`. Release maintenance fixes with `classic-vMAJOR.MINOR.PATCH` tags.
 
 ## Developing a change
 
@@ -220,7 +220,7 @@ make a build green. A passing pipeline complements the evidence above.
 
 This workflow is for maintainer PRs only. External PRs are not accepted.
 
-Target `main` and complete the [PR template](.github/pull_request_template.md).
+Target `maintenance/rust` and complete the [PR template](.github/pull_request_template.md).
 Start with the concrete problem and resulting behavior, then explain the design
 choice, affected consumers, test results and remaining limits. Link related
 issues and include documentation or migration guidance alongside API changes.

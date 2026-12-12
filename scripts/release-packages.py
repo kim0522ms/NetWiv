@@ -15,9 +15,9 @@ NATIVE_FILES = [Path(name) for name in [
 
 def version_from_tag(tag):
     number = r'(?:0|[1-9][0-9]*)'
-    if not re.fullmatch(rf'v{number}\.{number}\.{number}(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?', tag):
-        raise ValueError('Use a version tag such as v0.1.0 or v0.1.0-beta.1 (no build metadata).')
-    version = tag[1:]
+    if not re.fullmatch(rf'classic-v{number}\.{number}\.{number}(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?', tag):
+        raise ValueError('Use a Classic tag such as classic-v0.3.6 or classic-v0.3.6-beta.1 (no build metadata).')
+    version = tag.removeprefix('classic-v')
     if '-' in version:
         for part in version.split('-', 1)[1].split('.'):
             if part.isdigit() and len(part) > 1 and part.startswith('0'):
@@ -26,7 +26,7 @@ def version_from_tag(tag):
 
 
 def bundle(repository, feed, destination, version, revision):
-    version_from_tag('v' + version)
+    version_from_tag('classic-v' + version)
     if not re.fullmatch('[0-9a-f]{40}', revision):
         raise ValueError('A full source commit SHA is required.')
     projects = BASE_PACKAGES + sorted(p.name for p in (repository / 'src').glob('NetWiv.Plugin.*') if p.is_dir())
@@ -64,7 +64,7 @@ def bundle(repository, feed, destination, version, revision):
                  'native/dependency-lock.json', 'compatibility/upstream-lock.json']:
         files[name] = (repository / name).read_bytes()
     files['README.md'] = (repository / 'docs/release-packages.md').read_bytes()
-    files['SOURCE.txt'] = f'NetWiv {version}\nSource commit: {revision}\n'.encode()
+    files['SOURCE.txt'] = f'NetWiv Classic {version}\nSource commit: {revision}\n'.encode()
     files['SHA256SUMS'] = ''.join(f'{hashlib.sha256(data).hexdigest()}  {name}\n' for name, data in sorted(files.items())).encode()
     destination.mkdir(parents=True, exist_ok=False)
     archive = destination / f'NetWiv-{version}-packages.zip'
@@ -73,7 +73,7 @@ def bundle(repository, feed, destination, version, revision):
             output.writestr(name, data)
     (destination / 'SHA256SUMS').write_text(f'{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n', encoding='utf-8')
     (destination / 'release-notes.md').write_text(
-        f'NetWiv {version} — experimental package bundle. Start with a toy project.\n\n'
+        f'NetWiv Classic {version} — Rust adapter maintenance release for existing NetWiv.Core apps.\n\n'
         f'Source commit: `{revision}`\n\n'
         'Download and extract the ZIP, then follow its README to use `packages/` as a local NuGet feed. '
         'Contains the SDK, Hosting, CLI, managed plugins and native libraries for Windows x64, Linux x64 and macOS arm64. '

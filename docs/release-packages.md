@@ -1,4 +1,4 @@
-# Release package bundles
+# NetWiv Classic release package bundles
 
 NetWiv initially distributes experimental packages as a GitHub Release ZIP.
 The Release workflow does **not** publish to NuGet.org or GitHub Packages and
@@ -7,7 +7,9 @@ Start with a toy project; full release acceptance is still in progress.
 
 ## Download and use a bundle
 
-When the maintainer publishes a Release, download `NetWiv-VERSION-packages.zip`
+Select a Classic release tagged `classic-v*` or a historical Rust release
+through `v0.3.5`. Verify the archive contains `NetWiv.Cli` and `NetWiv.Core`.
+Download `NetWiv-VERSION-packages.zip`
 and `SHA256SUMS` from its assets. Verify the ZIP hash before extracting it
 (`sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS;
 on Windows use `Get-FileHash -Algorithm SHA256` and compare the hash).
@@ -31,8 +33,8 @@ Use the extracted `packages` directory as a local feed. For example in PowerShel
 ```powershell
 $feed = (Resolve-Path './packages').Path
 $version = 'PACKAGE_VERSION' # Replace with the downloaded version.
-dotnet tool install --global NetWiv.Cli --version $version --add-source $feed
-netwiv new MyNetWivApp --template react --source $feed
+dotnet tool install --tool-path ./classic-tools NetWiv.Cli --version $version --add-source $feed
+./classic-tools/netwiv new MyNetWivApp --template react --source $feed
 ```
 
 Or in macOS/Linux shells:
@@ -40,9 +42,8 @@ Or in macOS/Linux shells:
 ```sh
 feed="$(pwd)/packages"
 version='PACKAGE_VERSION' # Replace with the downloaded version.
-dotnet tool install --global NetWiv.Cli --version "$version" --add-source "$feed"
-export PATH="$HOME/.dotnet/tools:$PATH"
-netwiv new MyNetWivApp --template react --source "$feed"
+dotnet tool install --tool-path ./classic-tools NetWiv.Cli --version "$version" --add-source "$feed"
+./classic-tools/netwiv new MyNetWivApp --template react --source "$feed"
 ```
 
 Keep the feed at that location; generated projects refer to its absolute path.
@@ -50,23 +51,25 @@ The CLI's JS/TS starters carry a portable `vendor/netwiv-api` package. Running
 `npm ci` in the generated app installs the self-contained `@netwiv/api` package
 locally, including its private core/plugin implementations. No separate upstream
 frontend dependency or public `@netwiv/api` registry release is required. See [frontend SDK distribution](frontend-api.md#installation-and-migration).
-Use `dotnet tool update` if the CLI is already installed. You still need the
+In a generated React project, run `dotnet tool restore` and
+`dotnet tool run netwiv -- --version` to check the local Classic command.
+Keep one owner of the `netwiv` command per manifest. You still need the
 .NET 10 or later SDK for default new projects (or a supporting SDK for an explicit
 `--framework` choice), your frontend toolchain and platform WebView/NativeAOT prerequisites.
 Continue with the repository's
-[package quickstart](https://github.com/kim0522ms/NetWiv/blob/main/docs/integration-quickstart.md).
+[package quickstart](https://github.com/kim0522ms/NetWiv/blob/maintenance/rust/docs/integration-quickstart.md).
 
 ## Maintainer workflow
 
-After merging the workflow and intended code, push a version tag:
+Tag the reviewed commit on `maintenance/rust` after the Classic checks pass.
 
 ```sh
 version='NEXT_VERSION' # Replace with a new, unused semantic version.
-git tag "v$version"
-git push origin "v$version"
+git tag "classic-v$version"
+git push origin "classic-v$version"
 ```
 
-Only `vMAJOR.MINOR.PATCH` tags with an optional prerelease suffix are accepted;
+Only `classic-vMAJOR.MINOR.PATCH` tags with an optional prerelease suffix are accepted;
 build metadata and leading zeroes in numeric identifiers are rejected.
 Ordinary branch pushes and PRs run CI without creating a Release.
 
@@ -110,7 +113,7 @@ All five must pass before the draft Release job runs.
 See [SDK compatibility](dotnet-compatibility.md).
 
 The final job creates a **draft Release**, attaches the ZIP and its SHA-256
-checksum, and sets prerelease status for tags such as `v0.1.0-beta.1`.
+checksum, and sets prerelease status for tags such as `classic-v0.3.6-beta.1`.
 Review it under GitHub Releases and publish it manually when ready. Rerunning
 the workflow can replace assets on a draft; it refuses to modify a published
 Release. Use a new version tag for changed code. No Release job runs after a

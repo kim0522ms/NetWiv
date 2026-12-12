@@ -1,6 +1,6 @@
 # Create a React app from packages
 
-Use the NetWiv CLI to create a desktop application with a React frontend and
+Use the NetWiv Classic CLI to create a desktop application with a React frontend and
 C# backend. Use the `packages/` directory from a published
 [Release bundle](release-packages.md), a separately supplied NuGet feed, or one
 built from source. Release availability depends on maintainer publication;
@@ -50,15 +50,15 @@ installable version.
 $feed = 'C:\path\to\packages'
 $version = 'PACKAGE_VERSION'
 
-dotnet tool install --global NetWiv.Cli --version $version --add-source $feed
-netwiv new MyNetWivApp --template react --source $feed
+dotnet tool install --tool-path ./classic-tools NetWiv.Cli --version $version --add-source $feed
+./classic-tools/netwiv new MyNetWivApp --template react --source $feed
 Set-Location MyNetWivApp
 
 npm ci
 npm run desktop:dev
 ```
 
-If the global tool is already installed, use `update` instead of `install`.
+Use `dotnet tool update --tool-path ./classic-tools` for an existing installation.
 The generated JS/TS app includes `vendor/netwiv-api`; `npm ci` installs it as
 `@netwiv/api` with its privately bundled implementation; it does not install
 separate Tauri core or plugin guest packages. Generated command
@@ -71,9 +71,8 @@ For macOS Terminal (zsh), use:
 ```sh
 feed='/absolute/path/to/packages'
 version='PACKAGE_VERSION'
-dotnet tool install --global NetWiv.Cli --version "$version" --add-source "$feed"
-export PATH="$HOME/.dotnet/tools:$PATH"
-netwiv new MyNetWivApp --template react --source "$feed"
+dotnet tool install --tool-path ./classic-tools NetWiv.Cli --version "$version" --add-source "$feed"
+./classic-tools/netwiv new MyNetWivApp --template react --source "$feed"
 cd MyNetWivApp
 npm ci
 npm run desktop:dev

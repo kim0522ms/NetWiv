@@ -1,8 +1,8 @@
-name: Bundle Release packages
+name: Bundle NetWiv Classic packages
 
 on:
   push:
-    tags: ['v*']
+    tags: ['classic-v*']
 
 permissions:
   contents: read
@@ -188,6 +188,6 @@ jobs:
             flags=()
             [[ "$RELEASE_VERSION" != *-* ]] || flags+=(--prerelease)
             gh release create "$RELEASE_TAG" --verify-tag --draft "${flags[@]}" \
-              --title "NetWiv $RELEASE_VERSION" --notes-file release/release-notes.md
+              --title "NetWiv Classic $RELEASE_VERSION" --notes-file release/release-notes.md
           fi
           gh release upload "$RELEASE_TAG" release/*.zip release/SHA256SUMS --clobber

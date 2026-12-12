@@ -8,8 +8,7 @@
 A .NET 8+ desktop framework built on OS WebViews, with optional NativeAOT publishing.
 
 [![Status: early development](https://img.shields.io/badge/status-early%20development-B9A8F5?style=flat-square)](docs/implementation-status.md)
-[![Build and test](https://img.shields.io/github/actions/workflow/status/kim0522ms/NetWiv/ci.yml?branch=main&style=flat-square&label=build%20and%20test&logo=github)](https://github.com/kim0522ms/NetWiv/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/kim0522ms/NetWiv?include_prereleases&sort=semver&style=flat-square&label=release&color=512BD4)](https://github.com/kim0522ms/NetWiv/releases)
+[![Build and test](https://img.shields.io/github/actions/workflow/status/kim0522ms/NetWiv/ci.yml?branch=maintenance%2Frust&style=flat-square&label=build%20and%20test&logo=github)](https://github.com/kim0522ms/NetWiv/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/kim0522ms/NetWiv?style=flat-square)](LICENSE-APACHE)
 [![.NET 8+](https://img.shields.io/badge/.NET-8%2B-512BD4?style=flat-square)](docs/dotnet-compatibility.md)
 [![Website](https://img.shields.io/badge/website-netwiv.github.io-17142A?style=flat-square)](https://netwiv.github.io/)
@@ -19,6 +18,12 @@ A .NET 8+ desktop framework built on OS WebViews, with optional NativeAOT publis
 </div>
 
 ---
+
+**NetWiv Classic · `maintenance/rust`** keeps the Rust adapter for existing
+applications. Maintenance covers security fixes, major regressions and necessary
+OS or dependency updates. New features belong on [main](https://github.com/kim0522ms/NetWiv/tree/main).
+Use [Classic packages](docs/release-packages.md) and keep the project's local
+`NetWiv.Cli` manifest with `@netwiv/api`.
 
 Write application commands, state, security policy and plugins in **C#**, then
 connect them to your web frontend through generated JavaScript and TypeScript
@@ -152,15 +157,15 @@ NativeAOT builds additionally require Xcode Command Line Tools. Follow the [macO
 $feed = 'C:\path\to\packages'
 $version = 'PACKAGE_VERSION'
 
-dotnet tool install --global NetWiv.Cli --version $version --add-source $feed
-netwiv new MyApp --template react --source $feed
+dotnet tool install --tool-path ./classic-tools NetWiv.Cli --version $version --add-source $feed
+./classic-tools/netwiv new MyApp --template react --source $feed
 Set-Location MyApp
 
 npm ci
 npm run desktop:dev
 ```
 
-If the global tool is already installed, use `update` instead of `install`.
+Use `dotnet tool update --tool-path ./classic-tools` for an existing installation.
 The generated project includes matching SDK references, frontend bindings and a
 local CLI manifest. `desktop:dev` handles binding generation, Vite and the app
 process, including frontend updates and C# backend restarts.

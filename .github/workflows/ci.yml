@@ -1,13 +1,14 @@
-name: Build and test
+name: Build and test NetWiv Classic
 
 on:
   push:
-    branches: [main]
+    branches: [maintenance/rust]
     paths-ignore:
       - 'docs/**'
       - 'README.md'
       - 'AGENTS.md'
   pull_request:
+    branches: [maintenance/rust]
   workflow_dispatch:
   workflow_call:
     inputs:

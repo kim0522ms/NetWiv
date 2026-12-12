@@ -1,5 +1,14 @@
 # Repository working agreement
 
+## NetWiv Classic maintenance
+
+- Base fixes on `maintenance/rust`. Limit this line to security fixes, major
+  regressions and necessary OS or dependency maintenance for existing apps.
+- New features belong on `main`. Preserve the Classic SDK, `NetWiv.Cli` and
+  `@netwiv/api` contracts here. Review individual backports and run the affected
+  Classic checks. Keep the two runtime histories separate after the split.
+- Use `classic-v*` tags for Classic release drafts. Historical tags stay intact.
+
 Read [CONTRIBUTING.md](CONTRIBUTING.md) for branch naming, review criteria,
 real-device evidence and maintainer PR requirements. These apply to
 agent-assisted work as well as manually written changes. They are internal

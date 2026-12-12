@@ -15,10 +15,10 @@ spec.loader.exec_module(release)
 
 class ReleasePackagesTests(unittest.TestCase):
     def test_tag_versions(self):
-        for tag in ['v0.1.0', 'v0.1.0-beta.1', 'v1.2.3-rc.2']:
-            self.assertEqual(tag[1:], release.version_from_tag(tag))
-        for tag in ['main', '0.1.0', 'v01.2.3', 'v1.2', 'v1.2.3-',
-                    'v1.2.3-beta..1', 'v1.2.3-01', 'v1.2.3+metadata', 'v1.2.3\n']:
+        for version in ['0.1.0', '0.1.0-beta.1', '1.2.3-rc.2']:
+            self.assertEqual(version, release.version_from_tag('classic-v' + version))
+        for tag in ['main', '0.1.0', 'v1.2.3', 'classic-v01.2.3', 'classic-v1.2', 'classic-v1.2.3-',
+                    'classic-v1.2.3-beta..1', 'classic-v1.2.3-01', 'classic-v1.2.3+metadata', 'classic-v1.2.3\n']:
             with self.subTest(tag=tag), self.assertRaises(ValueError):
                 release.version_from_tag(tag)
 
@@ -68,6 +68,7 @@ class ReleasePackagesTests(unittest.TestCase):
                 self.assertIn('LICENSE-APACHE', names)
                 self.assertIn('native/dependency-lock.json', names)
                 self.assertIn('a' * 40, package.read('SOURCE.txt').decode())
+                self.assertIn('NetWiv Classic', package.read('SOURCE.txt').decode())
                 for line in package.read('SHA256SUMS').decode().splitlines():
                     digest, name = line.split('  ')
                     self.assertEqual(digest, hashlib.sha256(package.read(name)).hexdigest())
@@ -110,7 +111,7 @@ class ReleasePackagesTests(unittest.TestCase):
                 release.bundle(root, feed, root / 'output', '0.1.0-beta.1', 'a' * 40)
 
     def test_cli_version_and_bundle(self):
-        with patch('sys.argv', ['release-packages.py', 'version', 'v1.2.3']), contextlib.redirect_stdout(io.StringIO()) as stdout:
+        with patch('sys.argv', ['release-packages.py', 'version', 'classic-v1.2.3']), contextlib.redirect_stdout(io.StringIO()) as stdout:
             release.main()
             self.assertEqual('1.2.3\n', stdout.getvalue())
         with tempfile.TemporaryDirectory() as temporary:

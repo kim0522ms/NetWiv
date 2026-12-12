@@ -13,6 +13,8 @@ if (args is ["--print-bootstrap"] or ["--print-bootstrap-binary"])
 
 var tests = new (string Name, Action Run)[]
 {
+    ("signed manual updates enforce identity, integrity and cancellation", UpdaterTests.Manual),
+    ("automatic update retries and launches only after the event loop", UpdaterTests.Automatic),
     ("dispatcher queues on owner and preserves accepted cancellation semantics", DispatcherAdmission),
     ("script results require a live document and cancel before queued execution", ScriptAdmission),
     ("script results authenticate replies and retire pending evaluations on navigation", ScriptReplies),

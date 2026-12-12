@@ -21,12 +21,32 @@ public static class ToolchainCli
                     "netwiv permissions check <policy.json> --endpoint <id> --origin <origin> --local-origin <origin> [--contract <schema>]\n" +
                     "netwiv info [--directory <app>]\nnetwiv completions --shell bash|zsh|fish|powershell|elvish [--output <file>]\n" +
                     "netwiv mcp [--directory <app>]\n" +
+                    "netwiv update-feed <installer> --app <id> --rid <rid> --version <version> --url <https-url> --key <private.pem> --output <feed.json>\n" +
                     "netwiv icon <source.png> [--output <directory>]\n" +
                     "netwiv dev [--directory <app>] [--config <file>] [--aot] [--no-watch | --hot-reload]");
                 return 0;
             }
             if (args is ["--version"]) { Console.WriteLine(CurrentPackageVersion); return 0; }
             var options = Parse(args[1..]);
+            if (args[0] == "update-feed")
+            {
+                RequireOptions(options, "app", "rid", "version", "url", "key", "output");
+                string Required(string name) => options.Value(name) ?? throw new ArgumentException($"Missing --{name}.");
+                if (options.Positionals is not [var installer]) throw new ArgumentException("Supply one installer.");
+                if (!Version.TryParse(Required("version"), out var version) ||
+                    !Uri.TryCreate(Required("url"), UriKind.Absolute, out var url) ||
+                    !Path.GetExtension(installer).Equals(Path.GetExtension(url.AbsolutePath), StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException("Expected a numeric version and a URL matching the installer format.");
+                using var input = File.OpenRead(installer);
+                var hash = await System.Security.Cryptography.SHA256.HashDataAsync(input, cancellationToken).ConfigureAwait(false);
+                var release = new Desktop.UpdateRelease(Required("app"), Required("rid"), version, url, input.Length, Convert.ToHexString(hash));
+                using var key = System.Security.Cryptography.ECDsa.Create();
+                key.ImportFromPem(File.ReadAllText(Required("key")));
+                var feed = release.Sign(key);
+                using var output = new FileStream(Required("output"), FileMode.CreateNew, FileAccess.Write);
+                output.Write(feed);
+                return 0;
+            }
             if (args[0] == "mcp")
             {
                 RequireOptions(options, "directory");
@@ -168,7 +188,8 @@ public static class ToolchainCli
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return 130; }
         catch (Exception exception) when (exception is ArgumentException or IOException or InvalidDataException or UnauthorizedAccessException or
-            InvalidOperationException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception or NotSupportedException)
+            InvalidOperationException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception or NotSupportedException or
+            System.Security.Cryptography.CryptographicException)
         {
             Console.Error.WriteLine($"NetWiv: {exception.Message}");
             return 1;

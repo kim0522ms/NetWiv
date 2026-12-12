@@ -77,7 +77,7 @@ internal static class EventChecks
             if (request.Uri.AbsolutePath == "/netwiv-desktop.js") return ValueTask.FromResult(new ResourceResponse(200, "text/javascript", Fixtures.Sdk));
             if (Fixtures.Modules.TryGetValue(request.Uri.AbsolutePath, out var module)) return ValueTask.FromResult(new ResourceResponse(200, "text/javascript", module));
             var body = request.Uri.AbsolutePath == "/event-after.html" ? "await report('child:after');" : """
-                const listeners=[];actual.eventFixture={api,report,listeners};
+                const listeners=[];actual.eventFixture={api,client,createDesktopApi,report,listeners};
                 for(const scope of ['Window','WebView','App']){
                   const sub=api.events.listen('route',{scope});await sub.ready;listeners.push(sub);
                   void(async()=>{try{for await(const event of sub){
@@ -98,14 +98,23 @@ internal static class EventChecks
         }
     };
     private const string EmitScript = """
-        void(async()=>{const{api,report}=this.eventFixture;try{
+        void(async()=>{const{api,client,createDesktopApi,report}=this.eventFixture;try{
           const once=api.events.listen('one',{scope:'Window',once:true});await once.ready;
           if((await api.events.emit('one',{value:1})).delivered!==1)throw'once initial count';
           if((await api.events.emit('one',{value:2})).delivered!==0)throw'once retired too late';
           const item=await once.next();if(item.done||item.value.payload.value!==1||item.value.target.windowId!=='events-main')throw'once item';
           if(!(await once.next()).done)throw'once remained open';await once.unsubscribe();await report('main:once');
-          const helper=api.events.once('helper',{scope:'Window'});
-          await api.app.info(); // UI round trip after the ordered stream registration.
+          // once returns the event promise. Observe its own registration before the first emit.
+          let registered;
+          const ready=new Promise(resolve=>{registered=resolve;});
+          const observed=createDesktopApi({async *stream(...args){
+            for await(const frame of client.stream(...args)){
+              if(frame.kind==='Ready')registered();
+              yield frame;
+            }
+          }});
+          const helper=observed.events.once('helper',{scope:'Window'});
+          await Promise.race([ready,helper]);
           if((await api.events.emit('helper',{value:'helper'})).delivered!==1||(await helper).payload.value!=='helper')throw'once helper';
           if((await api.events.emit('helper',{})).delivered!==0)throw'helper remained registered';await report('main:helper');
           const retired=api.events.listen('retired',{scope:'Window'});await retired.ready;await retired.unsubscribe();

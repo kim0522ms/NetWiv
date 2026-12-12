@@ -312,6 +312,7 @@ public sealed partial class DesktopSession
     internal void End()
     {
         BeginStopping();
+        CloseBackendResources();
         dispatcher?.Stop();
         lock (gate) { state = DesktopSessionState.Stopped; windows.Clear(); }
     }

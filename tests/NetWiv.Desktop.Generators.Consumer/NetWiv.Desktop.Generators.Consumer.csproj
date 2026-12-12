@@ -11,7 +11,7 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- Modern ignore directions are tested explicitly; generated runtime code remains net8-compatible. -->
-    <PackageReference Include="System.Text.Json" Version="10.0.12" />
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
   </ItemGroup>
   <ItemGroup Condition="'$(UseDesktopPackages)' != 'true'">
     <ProjectReference Include="../../src/NetWiv.Desktop/NetWiv.Desktop.csproj" />

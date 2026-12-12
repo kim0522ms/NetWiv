@@ -35,6 +35,65 @@ are a JSON value, `Task<T>`, `ValueTask<T>`, `IAsyncEnumerable<T>`, `Stream`,
 `Task<Stream>` and `ValueTask<Stream>`. Stream ownership transfers to the runtime.
 Endpoint registration does not grant permission.
 
+### Managed callers
+
+Register a dedicated backend grant before building, then issue the handle from
+trusted host code. Select capability names from configuration you control.
+
+```csharp
+builder.Permissions.AllowBackend("automation", "greet");
+// Inside the startup callback with a running DesktopSession:
+var relay = session.CreateInvokeAuthorization("automation");
+using var input = JsonDocument.Parse("""{"name":"World","revision":"1"}""");
+var reply = await session.InvokeAsync(relay, "greet", input.RootElement);
+```
+
+Handles belong to one session. Empty selection grants nothing. `DenyBackend`
+always wins, including rules outside the selection. Handlers must interpret
+`context.BackendScope` (selected allow values plus every `DenyBackendScope`
+value). The host request policy runs after admission. `context.IsBackend` is
+true, the origin is `netwiv://backend` and all document identifiers are empty.
+Caller cancellation and session shutdown apply independently of navigation.
+Handler exceptions propagate to the caller. Registered code runs in the host
+process with its privileges.
+
+Use `session.InvokeBinaryAsync(relay, id, arguments, destination)` to copy a
+binary response to a caller-owned stream. Upload and item streams require a
+document. Guest bindings, plugin registrations and endpoints added through
+`builder.Endpoints.ForDocumentsOnly()` cannot receive backend calls.
+Document permissions and backend grants are independent.
+
+`context.BackendResources.Add(value)` takes ownership of an `IDisposable` and
+returns a GUID. Expose `Close(id)` only through an authorized handler. Only
+the same handle can close a retained resource. Failed calls dispose their new
+resources and session teardown disposes remaining resources. The resource
+interface on a saved context expires when the call returns.
+
+### Injectable frontend commands
+
+The generated `endpoints.ts` exports the descriptors and a frozen command
+collection factory. Its SDK import is type-only. A preview can supply just the
+client methods used by its contract. For a JSON-only contract:
+
+```ts
+import { createCommands } from './endpoints.js';
+
+const preview = createCommands({
+  async invoke<TArgs, TResult>(endpoint: { id: string }, args: TArgs) {
+    if (endpoint.id !== 'greet') throw new Error(endpoint.id);
+    return { message: 'Hello', revision: '1' } as TResult;
+  }
+});
+await preview.greet({ name: 'World', revision: '1' });
+```
+
+Pass a real `DesktopClient` for desktop use. Each wrapper forwards the typed
+descriptor, arguments, optional upload source and options to the corresponding
+client method. Mock results are the caller's responsibility. The factory grants
+no endpoint permissions.
+
+### Endpoint shapes
+
 An additional `Stream` parameter makes a method an upload endpoint. It receives
 a framework-owned, nonseekable read-only body plus its typed JSON request, and
 returns a JSON value, `Task<T>` or `ValueTask<T>`. Read it asynchronously with the

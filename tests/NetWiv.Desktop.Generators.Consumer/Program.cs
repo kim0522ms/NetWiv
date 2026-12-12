@@ -20,9 +20,33 @@ StandardWireScenarios.Permit(builder.Permissions);
 ModernWireScenarios.Permit(builder.Permissions);
 ReadOnlyScenarios.Permit(builder.Permissions);
 PresetScenarios.Permit(builder.Permissions);
+builder.Permissions.AllowBackend("relay", "task");
+builder.Permissions.AllowBackend("relay", "binary");
+builder.Permissions.AllowBackend("relay", "sample.document");
 using var application = builder.Build();
 application.Run(async session =>
 {
+    var relay = session.CreateInvokeAuthorization("relay");
+    using var input = JsonDocument.Parse("[41,true]");
+    var result = await session.InvokeAsync(relay, "task", input.RootElement[0]);
+    Check(result.GetInt32() == 42, "Generated backend JSON dispatch.");
+    try
+    {
+        await session.InvokeAsync(relay, "sample.document", input.RootElement[0]);
+        throw new Exception("A backend grant exposed a document plugin.");
+    }
+    catch (UnauthorizedAccessException) { }
+    try
+    {
+        await session.InvokeAsync(relay, "binary", input.RootElement[1]);
+        throw new Exception("JSON dispatch accepted a binary endpoint.");
+    }
+    catch (NotSupportedException) { }
+    using var bytes = new MemoryStream();
+    await session.InvokeBinaryAsync(relay, "binary", input.RootElement[1], bytes);
+    Check(bytes.CanWrite && bytes.ToArray().SequenceEqual(new byte[] { 1, 2, 3 }) && SampleEndpoints.BinaryDisposed,
+        "Backend binary ownership.");
+    SampleEndpoints.BinaryDisposed = false;
     await session.CreateWindowAsync(new WindowOptions());
     backend.Send("echo", "echo", """
         {"id":"9223372036854775807","unsigned":"18446744073709551615","optional":null,"state":"Ready","values":[1,2],"label":"hello","amount":"1234567890123456789.12"}
@@ -170,6 +194,8 @@ internal sealed class SamplePlugin(string configuredValue) : IDesktopPlugin
     public void Register(DesktopPluginRegistration registration)
     {
         if (configuredValue != "explicit-scope") throw new InvalidOperationException("Plugin configuration was lost.");
+        registration.Endpoints.Add("sample.document", ManualJsonContext.Default.ManualEncoded,
+            ManualJsonContext.Default.ManualEncoded, (value, _, _) => ValueTask.FromResult(value));
         Registered = true;
     }
     public ValueTask StartAsync(DesktopPluginContext context, CancellationToken cancellation) => ValueTask.CompletedTask;

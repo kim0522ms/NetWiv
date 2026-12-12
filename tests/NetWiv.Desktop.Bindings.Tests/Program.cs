@@ -9,6 +9,14 @@ Run(false, false, async (backend, _) =>
 {
     var result = await backend.Invoke("main", "desktop.app.info", "{}");
     Check(!result.GetProperty("ok").GetBoolean(), "Registration must not grant permission.");
+    var relay = backend.Session.CreateInvokeAuthorization("relay");
+    using var input = JsonDocument.Parse("{}");
+    try
+    {
+        await backend.Session.InvokeAsync(relay, "desktop.app.info", input.RootElement);
+        throw new Exception("A backend grant exposed a document binding.");
+    }
+    catch (UnauthorizedAccessException) { }
     Check(!(await backend.Invoke("main", "desktop.window.focusable", "{\"value\":false}")).GetProperty("ok").GetBoolean()
         && backend.Hosts["main"].FocusableMutations == 0, "Focusability registration granted itself native mutation authority.");
 });
@@ -1521,6 +1529,7 @@ static void Run(bool grant, bool crossWindow, Func<TestBackend, List<FakeService
     var builder = DesktopApplication.CreateBuilder(backend);
     builder.ExitOnLastWindowClose = false;
     bindings.Register(builder.Endpoints);
+    builder.Permissions.AllowBackend("relay", "desktop.app.info");
     builder.Lifecycles.Add(bindings);
     if (grant)
         foreach (var name in new[] { "app.info", "window.title", "image.create", "image.info", "image.pixels",

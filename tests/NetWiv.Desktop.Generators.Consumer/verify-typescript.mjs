@@ -58,6 +58,21 @@ typedFixture += `const manualConstructorOutput: {constructor:number} = ${JSON.st
   'manualConstructorArguments({}); manualConstructorArguments({constructor:8});\n';
 
 const endpoint = id => schema.endpoints.find(item => item.id === id);
+typedFixture += `
+declare const client: Desktop.DesktopClient;
+const commands = createCommands(client);
+const task: Promise<number> = commands.task(1, { signal: new AbortController().signal });
+const stream: AsyncIterableIterator<DecimalString> = commands.stream(true, { bufferSize: 2 });
+const binary: AsyncIterableIterator<Uint8Array> = commands.binary(false);
+const upload: Promise<DecimalString> = commands.upload(true, [new Uint8Array()]);
+void task; void stream; void binary; void upload;
+// @ts-expect-error the command takes a number
+commands.task('1');
+// @ts-expect-error a source is required
+commands.upload(false);
+// @ts-expect-error only streams accept credit options
+commands.task(1, { bufferSize: 8 });
+`;
 const shape = (id, direction) => endpoint(id)[direction];
 for (const [id, name] of [['policy-camel', 'policyCamel'], ['policy-camel', 'policyValues'], ['policy-snake', 'policySnake'],
   ['policy-generic', 'policyGeneric'], ['policy-readonly', 'policyReadonly'], ['policy-defaults', 'policyDefaults'],
@@ -174,10 +189,30 @@ assert.deepEqual(manual.manualConstructorArguments({constructor:8}), {constructo
 for(const value of [{constructor:'bad'},{constructor:null},{constructor:1.5},{constructor:2147483648},{other:1}])
   assert.throws(()=>manual.manualConstructorArguments(value), TypeError);
 assert.deepEqual(manual.manualConstructorArguments(Object.create({constructor:'inherited'})), {});
-const javascript = ts.transpileModule(contract.typescript, { compilerOptions: { module: ts.ModuleKind.ES2022 } }).outputText
-  .replace(/from ['"]@netwiv\/desktop['"]/, `from ${JSON.stringify(sdk)}`);
+const javascript = ts.transpileModule(contract.typescript, { compilerOptions: {
+  module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022, verbatimModuleSyntax: true } }).outputText;
+assert.doesNotMatch(javascript, /@netwiv\/desktop/);
 const generated = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
+const transport = {
+  invoke(...args) { assert.equal(this, transport); return args; },
+  stream(...args) { return ['stream', ...args]; },
+  binary(...args) { return ['binary', ...args]; },
+  upload(...args) { return ['upload', ...args]; }
+};
+const commands = generated.createCommands(transport);
+const invokeOptions = { signal: new AbortController().signal };
+const sourceBytes = [new Uint8Array([1, 2])];
+assert.ok(Object.isFrozen(commands));
+assert.deepEqual(Object.keys(commands), Object.keys(generated.endpoints));
+assert.deepEqual(commands.task(1, invokeOptions), [generated.endpoints.task, 1, invokeOptions]);
+assert.deepEqual(commands.stream(true), ['stream', generated.endpoints.stream, true, undefined]);
+assert.deepEqual(commands.binary(false), ['binary', generated.endpoints.binary, false, undefined]);
+assert.deepEqual(commands.upload(true, sourceBytes, invokeOptions), ['upload', generated.endpoints.upload, true, sourceBytes, invokeOptions]);
+const failure = new Error('transport');
+await assert.rejects(generated.createCommands({ ...transport, invoke: async () => { throw failure; } }).task(1), e => e === failure);
 for (const id of ['__proto__', 'constructor', 'toString']) {
+  assert.equal(Object.hasOwn(commands, id), true);
+  assert.equal(commands[id](true)[0], generated.endpoints[id]);
   assert.equal(Object.hasOwn(generated.endpoints, id), true);
   assert.equal(generated.endpoints[id].id, id);
 }

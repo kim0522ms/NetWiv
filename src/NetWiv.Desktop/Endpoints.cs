@@ -8,28 +8,37 @@ public sealed record EndpointContext(string WindowId, Uri Origin, string Documen
 {
     public string WebViewId { get; init; } = WindowId + ":main";
     public CancellationToken DocumentLifetime { get; init; }
+    /// <summary>Present only for authorized managed calls without a document.</summary>
+    public BackendScope? BackendScope { get; internal init; }
+    public BackendResources? BackendResources { get; internal init; }
+    public bool IsBackend => BackendScope is not null;
 }
 
 /// <summary>Static registration with explicit source-generated serialization metadata.</summary>
 public sealed class EndpointRegistry
 {
     private readonly Dictionary<string, Endpoint> endpoints = new(StringComparer.Ordinal);
+    private readonly EndpointRegistry? documentOwner;
     private bool frozen;
+
+    public EndpointRegistry() { }
+    private EndpointRegistry(EndpointRegistry owner) => documentOwner = owner;
+
+    /// <summary>Register document-bound handlers that backend grants can never expose.</summary>
+    public EndpointRegistry ForDocumentsOnly() => documentOwner is null ? new(this) : this;
 
     public void Add<TArgs, TResult>(string id, JsonTypeInfo<TArgs> arguments, JsonTypeInfo<TResult> result,
         Func<TArgs, EndpointContext, CancellationToken, ValueTask<TResult>> handler)
     {
-        if (frozen) throw new InvalidOperationException("Endpoint registration is closed.");
-        ArgumentException.ThrowIfNullOrWhiteSpace(id);
         ArgumentNullException.ThrowIfNull(arguments);
         ArgumentNullException.ThrowIfNull(result);
         ArgumentNullException.ThrowIfNull(handler);
-        if (!endpoints.TryAdd(id, new Endpoint(async (json, context, cancellation) =>
+        Register(id, new Endpoint(async (json, context, cancellation) =>
         {
             var value = json.Deserialize(arguments);
             var response = await handler(value!, context, cancellation).ConfigureAwait(false);
             return BoundedJson.SerializePayload(response, result, 1024 * 1024 - 1024);
-        }, null, null))) throw new ArgumentException("The endpoint is already registered.", nameof(id));
+        }, null, null));
     }
 
     /// <summary>The producer advances only when its document consumer has available credit.</summary>
@@ -69,6 +78,11 @@ public sealed class EndpointRegistry
 
     private void Register(string id, Endpoint endpoint)
     {
+        if (documentOwner is not null)
+        {
+            documentOwner.Register(id, endpoint with { DocumentOnly = true });
+            return;
+        }
         if (frozen) throw new InvalidOperationException("Endpoint registration is closed.");
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         if (!endpoints.TryAdd(id, endpoint)) throw new ArgumentException("The endpoint is already registered.", nameof(id));
@@ -91,7 +105,8 @@ public sealed class EndpointRegistry
         Func<JsonElement, EndpointContext, CancellationToken, ValueTask<SerializedJson>>? Invoke,
         Func<JsonElement, EndpointContext, CancellationToken, IAsyncEnumerable<SerializedJson>>? Items,
         Func<JsonElement, EndpointContext, CancellationToken, ValueTask<Stream>>? Binary,
-        Func<JsonElement, Stream, EndpointContext, CancellationToken, ValueTask<SerializedJson>>? Upload = null);
+        Func<JsonElement, Stream, EndpointContext, CancellationToken, ValueTask<SerializedJson>>? Upload = null,
+        bool DocumentOnly = false);
 }
 
 /// <summary>Guest calls require an explicit grant. Exact origins only; denial wins.</summary>

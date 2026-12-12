@@ -46,6 +46,7 @@ tests = tests.Concat(SelectedViewTests.Cases).ToArray();
 tests = tests.Concat(OwnershipTests.Cases).ToArray();
 tests = tests.Concat(AllocationTests.Cases).ToArray();
 tests = tests.Concat(ExecutionContextTests.Cases).ToArray();
+tests = tests.Concat(BackendInvocationTests.Cases).ToArray();
 tests = tests.Concat(Utf8DeliveryTests.Cases).ToArray();
 tests = tests.Concat(RawBinaryDeliveryTests.Cases).ToArray();
 foreach (var test in tests)

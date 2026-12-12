@@ -37,6 +37,7 @@ public sealed partial class DesktopGuestBindings : IDesktopLifecycle
     public void Register(EndpointRegistry endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
+        endpoints = endpoints.ForDocumentsOnly();
         Add(endpoints, "app.info", json.EmptyRequest, json.DesktopAppInfo,
             (_, context) => new(options.ApplicationName, options.ApplicationVersion, context.WindowId));
         Add(endpoints, "app.windows", json.EmptyRequest, json.StringArray, (_, context) =>

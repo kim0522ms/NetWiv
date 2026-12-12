@@ -109,7 +109,7 @@ public sealed class DesktopPluginRegistry
         if (installed) throw new InvalidOperationException("Plugins have already been installed.");
         installed = true;
         var services = new DesktopServiceRegistry();
-        var registration = new DesktopPluginRegistration(builder.Endpoints, services);
+        var registration = new DesktopPluginRegistration(builder.Endpoints.ForDocumentsOnly(), services);
         foreach (var plugin in plugins) plugin.Register(registration);
         var host = new DesktopPluginHost(plugins.ToArray(), services.Build());
         builder.Lifecycles.Add(host);

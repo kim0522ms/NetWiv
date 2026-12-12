@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace NetWiv.Desktop;
 
-/// <summary>A native-attested request presented to trusted managed code after its endpoint grant is checked.</summary>
+/// <summary>A document or authorized backend request presented to the host after its grant is checked.</summary>
 public sealed record EndpointRequest(string Endpoint, JsonElement Arguments, EndpointContext Context);
 
 /// <summary>Return the arguments to dispatch, or null to deny. The policy runs in the .NET host,

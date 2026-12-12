@@ -110,7 +110,9 @@ internal sealed class LinuxXcbShortcuts : IDisposable
                         else HandleEvent(ev);
                     }
                     finally { LinuxXcbNative.free(ev); }
-                    ev = next;
+                    // MappingNotify performs synchronous XCB requests. They can drain the
+                    // socket into XCB's event queue after the lookahead above.
+                    ev = next != 0 ? next : LinuxXcbNative.xcb_poll_for_event(connection);
                 }
                 if (stopping) break;
                 if (LinuxXcbNative.poll((nint)poll, 2, -1) < 0) continue;

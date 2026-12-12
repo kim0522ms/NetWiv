@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/ScriptEvaluationSmoke.cs" Link="ScriptEvaluationSmoke.cs" />
+    <ProjectReference Include="../../src/NetWiv.Desktop.Windows/NetWiv.Desktop.Windows.csproj" />
+    <ProjectReference Include="../../src/NetWiv.Desktop.Bindings/NetWiv.Desktop.Bindings.csproj" />
+    <ProjectReference Include="../../src/NetWiv.Desktop.Services/NetWiv.Desktop.Services.csproj" />
+    <ProjectReference Include="../../src/NetWiv.Desktop.Assets/NetWiv.Desktop.Assets.csproj" />
+    <ProjectReference Include="../../src/NetWiv.Desktop.Integration/NetWiv.Desktop.Integration.csproj" />
+    <ProjectReference Include="../../src/NetWiv.Desktop.Extensions/NetWiv.Desktop.Extensions.csproj" />
+    <EmbeddedResource Include="../../src/NetWiv.Toolchain/Resources/netwiv-desktop.js" LogicalName="NetWiv.FrontendSdk" />
+    <EmbeddedResource Include="../../src/NetWiv.Toolchain/Resources/Frontend/*.js" LogicalName="NetWiv.Frontend.%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

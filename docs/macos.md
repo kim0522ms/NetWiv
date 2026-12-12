@@ -1,5 +1,11 @@
 # macOS development and distribution
 
+> Historical reference for the retired Rust-adapter implementation. These commands,
+> APIs and validation results do not describe the independent .NET runtime.
+> Use the [current toolchain guide](desktop-toolchain.md) and
+> [replacement inventory](desktop-replacement-coverage.md) for the active product.
+
+
 NetWiv's Wry backend supports WKWebView/AppKit on macOS. The managed SDK,
 C ABI and `@netwiv/api` frontend SDK remain shared with Windows/Linux. Core and plugin imports use that single supported frontend entry point.
 The deployment baseline is macOS 12.0. Consumer builds require a .NET SDK

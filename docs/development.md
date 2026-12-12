@@ -1,5 +1,11 @@
 # Framework development
 
+> Historical reference for the retired Rust-adapter implementation. These commands,
+> APIs and validation results do not describe the independent .NET runtime.
+> Use the [current toolchain guide](desktop-toolchain.md) and
+> [replacement inventory](desktop-replacement-coverage.md) for the active product.
+
+
 This guide is for building NetWiv itself. Application developers should start
 with the [package quickstart](integration-quickstart.md).
 Run the commands below from the repository root.

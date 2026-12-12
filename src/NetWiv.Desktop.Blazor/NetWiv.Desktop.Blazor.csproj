@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Managed Razor component hosting on the independent NetWiv desktop runtime.</Description>
+    <PackageId>NetWiv.Desktop.Blazor</PackageId>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../NetWiv.Desktop/NetWiv.Desktop.csproj" />
+    <ProjectReference Include="../NetWiv.Desktop.Assets/NetWiv.Desktop.Assets.csproj" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebView" Version="[8.0.32]" />
+    <EmbeddedResource Include="Resources/netwiv-blazor.js" LogicalName="NetWiv.Desktop.Blazor.bridge.js" />
+    <EmbeddedResource Include="../NetWiv.Toolchain/Resources/netwiv-desktop.js" LogicalName="NetWiv.Desktop.Blazor.client.js" />
+    <EmbeddedResource Include="../NetWiv.Toolchain/Resources/Frontend/*.js" LogicalName="NetWiv.Desktop.Blazor.frontend.%(Filename)%(Extension)" />
+    <InternalsVisibleTo Include="NetWiv.Desktop.Blazor.Tests" />
+    <None Include="buildTransitive/NetWiv.Desktop.Blazor.targets" Pack="true" PackagePath="buildTransitive/" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="../../licenses/dotnet-runtime-MIT.txt" Link="NetWiv.Desktop.Blazor.MIT.txt" Pack="true" PackagePath="licenses/" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$([MSBuild]::NormalizePath('$(NuGetPackageRoot)', 'microsoft.aspnetcore.components.webview', '8.0.32', 'THIRD-PARTY-NOTICES.txt'))" Link="NetWiv.Desktop.Blazor.THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="licenses/" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

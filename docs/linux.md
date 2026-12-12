@@ -1,5 +1,11 @@
 # Linux: X11 and Wayland
 
+> Historical reference for the retired Rust-adapter implementation. These commands,
+> APIs and validation results do not describe the independent .NET runtime.
+> Use the [current toolchain guide](desktop-toolchain.md) and
+> [replacement inventory](desktop-replacement-coverage.md) for the active product.
+
+
 NetWiv's Linux x64 desktop runtime uses Wry/Tao with GTK3 and WebKitGTK 4.1.
 It supports X11 and native Wayland sessions. Ubuntu 24.04 is the target baseline;
 WSLg provides another execution environment, not a replacement for physical

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Support/TestTemporaryDirectory.cs" Link="TestTemporaryDirectory.cs" />
+    <ProjectReference Include="../../src/NetWiv.Desktop.Assets/NetWiv.Desktop.Assets.csproj" />
+  </ItemGroup>
+</Project>

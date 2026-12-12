@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>netwiv</ToolCommandName>
+    <RollForward>Major</RollForward>
+    <Description>Independent .NET desktop application build tooling for NetWiv.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="NetWiv.Toolchain.Tests" />
+    <ProjectReference Include="../NetWiv.Desktop/NetWiv.Desktop.csproj" />
+    <PackageReference Include="ModelContextProtocol.Core" Version="2.3.0" />
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
+    <EmbeddedResource Include="../../docs/desktop-toolchain.md" LogicalName="guide.toolchain" />
+    <EmbeddedResource Include="../NetWiv.Desktop.Generators/README.md" LogicalName="guide.endpoints" />
+    <EmbeddedResource Include="../NetWiv.Desktop.Bindings/README.md" LogicalName="guide.bindings" />
+    <EmbeddedResource Include="Resources/netwiv-desktop.js" LogicalName="netwiv-desktop.js" />
+    <EmbeddedResource Include="Resources/Frontend/*.js" LogicalName="netwiv-desktop/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(IntermediateOutputPath)netwiv-package-version.txt" LogicalName="netwiv-package-version.txt" />
+  </ItemGroup>
+  <Target Name="WriteDesktopToolchainVersion" BeforeTargets="PrepareResources">
+    <WriteLinesToFile File="$(IntermediateOutputPath)netwiv-package-version.txt" Lines="$(Version)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+</Project>

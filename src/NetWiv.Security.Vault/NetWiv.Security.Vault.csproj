@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Description>Typed secret storage and authenticated snapshots using the libsodium C ABI.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="NetWiv.Security.Vault.Tests" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <EmbeddedResource Include="Derivation/english.txt" LogicalName="NetWiv.Security.Vault.bip39.english" />
+    <None Include="Derivation/LICENSE-python-mnemonic.txt" Pack="true" PackagePath="third-party-notices/bip39/" />
+    <None Include="../../native/LIBSODIUM-LICENSE.txt" Pack="true" PackagePath="native-notices/libsodium/" />
+    <None Include="$(NetWivSodiumLibraryPath)" Condition="'$(NetWivSodiumLibraryPath)' != ''" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="%(Filename)%(Extension)" Pack="true" PackagePath="runtimes/$(NetWivSodiumRuntimeIdentifier)/native/" />
+    <None Include="$(NetWivSodiumNativeAssetsDirectory)/runtimes/**/*" Condition="'$(NetWivSodiumNativeAssetsDirectory)' != ''" Pack="true" PackagePath="runtimes/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+  <Target Name="ValidateSodiumAsset" BeforeTargets="GenerateNuspec" Condition="'$(NetWivSodiumLibraryPath)' != ''">
+    <Error Condition="!Exists('$(NetWivSodiumLibraryPath)')" Text="NetWivSodiumLibraryPath must identify a prebuilt libsodium 1.0.22 library." />
+    <Error Condition="'$(NetWivSodiumRuntimeIdentifier)' != 'win-x64' And '$(NetWivSodiumRuntimeIdentifier)' != 'linux-x64' And '$(NetWivSodiumRuntimeIdentifier)' != 'osx-arm64'" Text="NetWivSodiumRuntimeIdentifier must identify a supported native asset RID." />
+  </Target>
+  <Target Name="ValidateSodiumReleaseAssets" BeforeTargets="GenerateNuspec" Condition="'$(NetWivSodiumNativeAssetsDirectory)' != ''">
+    <Error Condition="!Exists('$(NetWivSodiumNativeAssetsDirectory)/runtimes/win-x64/native/libsodium.dll')" Text="The pinned win-x64 libsodium asset is missing." />
+    <Error Condition="!Exists('$(NetWivSodiumNativeAssetsDirectory)/runtimes/linux-x64/native/libsodium.so')" Text="The pinned linux-x64 libsodium asset is missing." />
+    <Error Condition="!Exists('$(NetWivSodiumNativeAssetsDirectory)/runtimes/osx-arm64/native/libsodium.dylib')" Text="The pinned osx-arm64 libsodium asset is missing." />
+  </Target>
+</Project>

@@ -1,0 +1,80 @@
+using System.Runtime.InteropServices;
+
+namespace NetWiv.Desktop.Linux;
+
+// Signatures follow the GTK3, GLib, WebKitGTK 4.1 and libsoup 3 C headers.
+// Widgets are explicitly ref-sunk; borrowed signal arguments never outlive callbacks.
+internal static unsafe partial class Native
+{
+    private const string Gtk = "libgtk-3.so.0", Glib = "libglib-2.0.so.0", Object = "libgobject-2.0.so.0";
+    private const string WebKit = "libwebkit2gtk-4.1.so.0", Jsc = "libjavascriptcoregtk-4.1.so.0";
+    [LibraryImport(Gtk)] internal static partial int gtk_init_check(nint argc, nint argv);
+    [LibraryImport(Gtk)] internal static partial nint gtk_window_new(int type);
+    [LibraryImport(Gtk, StringMarshalling = StringMarshalling.Utf8)] internal static partial void gtk_window_set_title(nint window, string title);
+    [LibraryImport(Gtk)] internal static partial void gtk_window_set_default_size(nint window, int width, int height);
+    [LibraryImport(Gtk)] internal static partial void gtk_window_resize(nint window, int width, int height);
+    [LibraryImport(Gtk)] internal static partial void gtk_container_add(nint parent, nint child);
+    [LibraryImport(Gtk)] internal static partial void gtk_widget_show_all(nint widget);
+    [LibraryImport(Gtk)] internal static partial void gtk_widget_hide(nint widget);
+    [LibraryImport(Gtk)] internal static partial void gtk_widget_destroy(nint widget);
+    [LibraryImport(Gtk)] internal static partial void gtk_window_present(nint window);
+    [LibraryImport(Object)] internal static partial nint g_object_ref(nint obj);
+    [LibraryImport(Object)] internal static partial nint g_object_ref_sink(nint obj);
+    [LibraryImport(Object)] internal static partial void g_object_unref(nint obj);
+    [LibraryImport(Object, StringMarshalling = StringMarshalling.Utf8)] internal static partial ulong g_signal_connect_data(nint obj, string name, nint callback, nint data, nint destroy, int flags);
+    [LibraryImport(Object)] internal static partial void g_signal_handler_disconnect(nint obj, ulong id);
+    [LibraryImport(Glib)] internal static partial nint g_main_context_default();
+    [LibraryImport(Glib)] internal static partial nint g_main_loop_new(nint context, int running);
+    [LibraryImport(Glib)] internal static partial void g_main_loop_run(nint loop);
+    [LibraryImport(Glib)] internal static partial void g_main_loop_quit(nint loop);
+    [LibraryImport(Glib)] internal static partial void g_main_loop_unref(nint loop);
+    [LibraryImport(Glib)] internal static partial nint g_idle_source_new();
+    [LibraryImport(Glib)] internal static partial void g_source_set_callback(nint source, nint callback, nint data, nint destroy);
+    [LibraryImport(Glib)] internal static partial uint g_source_attach(nint source, nint context);
+    [LibraryImport(Glib)] internal static partial void g_source_destroy(nint source);
+    [LibraryImport(Glib)] internal static partial void g_source_unref(nint source);
+    [LibraryImport(Glib)] internal static partial void g_free(nint data);
+    [LibraryImport(Glib)] internal static partial nint g_malloc(nuint size);
+    [LibraryImport(Glib)] internal static partial void g_error_free(nint error);
+    [LibraryImport(WebKit)] internal static partial nint webkit_web_context_new_ephemeral();
+    [LibraryImport(WebKit)] internal static partial nint webkit_web_context_get_security_manager(nint context);
+    [LibraryImport(WebKit, StringMarshalling = StringMarshalling.Utf8)] internal static partial void webkit_security_manager_register_uri_scheme_as_secure(nint manager, string scheme);
+    [LibraryImport(WebKit, StringMarshalling = StringMarshalling.Utf8)] internal static partial void webkit_security_manager_register_uri_scheme_as_cors_enabled(nint manager, string scheme);
+    [LibraryImport(WebKit, StringMarshalling = StringMarshalling.Utf8)] internal static partial void webkit_web_context_register_uri_scheme(nint context, string scheme, nint callback, nint data, nint destroy);
+    [LibraryImport(WebKit)] internal static partial nint webkit_web_view_new_with_context(nint context);
+    [LibraryImport(WebKit)] internal static partial nint webkit_web_view_get_user_content_manager(nint view);
+    [LibraryImport(WebKit)] internal static partial nint webkit_web_view_get_settings(nint view);
+    [LibraryImport(WebKit)] internal static partial void webkit_settings_set_enable_developer_extras(nint settings, int enabled);
+    [LibraryImport(WebKit, StringMarshalling = StringMarshalling.Utf8)] internal static partial int webkit_user_content_manager_register_script_message_handler(nint manager, string name);
+    [LibraryImport(WebKit, StringMarshalling = StringMarshalling.Utf8)] internal static partial void webkit_user_content_manager_unregister_script_message_handler(nint manager, string name);
+    [LibraryImport(WebKit)] internal static partial void webkit_user_content_manager_remove_all_scripts(nint manager);
+    [LibraryImport(WebKit, StringMarshalling = StringMarshalling.Utf8)] internal static partial nint webkit_user_script_new(string source, int frames, int time, nint allow, nint deny);
+    [LibraryImport(WebKit)] internal static partial void webkit_user_content_manager_add_script(nint manager, nint script);
+    [LibraryImport(WebKit)] internal static partial void webkit_user_script_unref(nint script);
+    [LibraryImport(WebKit, StringMarshalling = StringMarshalling.Utf8)] internal static partial void webkit_web_view_load_uri(nint view, string uri);
+    [LibraryImport(WebKit)] internal static partial nint webkit_web_view_get_uri(nint view);
+    [LibraryImport(WebKit)] internal static partial void webkit_web_view_stop_loading(nint view);
+    [LibraryImport(WebKit, StringMarshalling = StringMarshalling.Utf8)] internal static partial void webkit_web_view_evaluate_javascript(nint view, string script, nint length, nint world, nint uri, nint cancellable, nint callback, nint data);
+    [LibraryImport(WebKit, EntryPoint = "webkit_web_view_evaluate_javascript")] internal static unsafe partial void webkit_web_view_evaluate_javascript_utf8(nint view, byte* script, nint length, nint world, nint uri, nint cancellable, nint callback, nint data);
+    [LibraryImport(WebKit)] internal static partial nint webkit_web_view_evaluate_javascript_finish(nint view, nint result, out nint error);
+    [LibraryImport(WebKit)] internal static partial nint webkit_javascript_result_get_js_value(nint result);
+    [LibraryImport(Jsc)] internal static partial nint jsc_value_to_string(nint value);
+    [LibraryImport(WebKit)] internal static partial nint webkit_uri_scheme_request_get_uri(nint request);
+    [LibraryImport(WebKit)] internal static partial nint webkit_uri_scheme_request_get_http_method(nint request);
+    [LibraryImport(WebKit)] internal static partial nint webkit_uri_scheme_request_get_http_headers(nint request);
+    [LibraryImport(WebKit)] internal static partial nint webkit_uri_scheme_request_get_web_view(nint request);
+    [LibraryImport(WebKit)] internal static partial nint webkit_uri_scheme_response_new(nint stream, long length);
+    [LibraryImport(WebKit, StringMarshalling = StringMarshalling.Utf8)] internal static partial void webkit_uri_scheme_response_set_status(nint response, uint code, string? reason);
+    [LibraryImport(WebKit, StringMarshalling = StringMarshalling.Utf8)] internal static partial void webkit_uri_scheme_response_set_content_type(nint response, string mime);
+    [LibraryImport(WebKit)] internal static partial void webkit_uri_scheme_response_set_http_headers(nint response, nint headers);
+    [LibraryImport(WebKit)] internal static partial void webkit_uri_scheme_request_finish_with_response(nint request, nint response);
+    [LibraryImport("libgio-2.0.so.0")] internal static partial nint g_memory_input_stream_new_from_data(nint data, nint length, nint destroy);
+    [LibraryImport("libgio-2.0.so.0")] internal static partial nint g_cancellable_new();
+    [LibraryImport("libgio-2.0.so.0")] internal static partial void g_cancellable_cancel(nint cancellable);
+    [LibraryImport("libgio-2.0.so.0")] internal static partial int g_cancellable_is_cancelled(nint cancellable);
+    [LibraryImport("libsoup-3.0.so.0")] internal static partial nint soup_message_headers_new(int type);
+    [LibraryImport("libsoup-3.0.so.0", StringMarshalling = StringMarshalling.Utf8)] internal static partial void soup_message_headers_append(nint headers, string name, string value);
+    [LibraryImport("libsoup-3.0.so.0")] internal static partial void soup_message_headers_unref(nint headers);
+    [LibraryImport("libsoup-3.0.so.0")] internal static partial void soup_message_headers_foreach(nint headers, nint callback, nint data);
+    internal static string Utf8(nint value) => Marshal.PtrToStringUTF8(value) ?? string.Empty;
+}

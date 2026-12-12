@@ -1,0 +1,83 @@
+using System.Diagnostics;
+using NetWiv.Desktop;
+using NetWiv.Desktop.Generated;
+#if EXPECT_PLUGIN
+using ApplicationPlugins;
+#endif
+
+foreach (var grant in new[] { false, true })
+{
+    var backend = new PluginBackend();
+    var builder = DesktopApplication.CreateBuilder(backend);
+    if (grant) builder.Permissions.AllowLocal("com.example.installed-plugin.echo");
+    var installed = InstalledPlugins.Install(builder);
+    #if EXPECT_PLUGIN
+    if (installed is null) throw new InvalidOperationException("Installed plugin did not produce an owned host.");
+    PluginTrace.Events.Clear();
+    #else
+    if (installed is not null) throw new InvalidOperationException("Removed plugin registration survived rebuilding.");
+    #endif
+    try
+    {
+        using var application = builder.Build();
+        application.Run(async session =>
+        {
+            try
+            {
+                #if EXPECT_PLUGIN
+                if (!PluginTrace.Events.SequenceEqual(new[] { "start" })) throw new InvalidOperationException("Plugin startup was not connected to the application lifecycle.");
+                #endif
+                await session.CreateWindowAsync(new WindowOptions());
+                await session.Dispatcher.InvokeAsync(() => { backend.Send(); return true; });
+                var result = await backend.Result.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                #if EXPECT_PLUGIN
+                var expected = grant;
+                #else
+                var expected = false;
+                #endif
+                if (result.Contains("\"ok\":true", StringComparison.Ordinal) != expected
+                    || !expected && !result.Contains("permission_denied", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Installed plugin endpoint permission or dispatch differed from expectation.");
+            }
+            finally { await session.StopAsync(); }
+        });
+    }
+    finally { installed?.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+    #if EXPECT_PLUGIN
+    if (!PluginTrace.Events.SequenceEqual(grant ? new[] { "start", "echo", "stop" } : new[] { "start", "stop" }))
+        throw new InvalidOperationException("Plugin invocation, default denial or owned lifecycle teardown was lost.");
+    #endif
+}
+Console.WriteLine("PASS installed plugin consumer: static registration, explicit/default permissions, lifecycle and removal state");
+
+internal sealed class PluginBackend : IDesktopBackend, IWindowHost, IWebViewHost
+{
+    private WebViewCallbacks callbacks = null!;
+    private DocumentActivation activation = null!;
+    private bool stopped;
+    public TaskCompletionSource<string> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public IWebViewHost WebView => this;
+    public void Run(DesktopBackendContext context)
+    {
+        var dispatcher = new QueuedUiDispatcher(() => { });
+        context.Start(dispatcher, new Uri("https://netwiv.localhost/"));
+        var watch = Stopwatch.StartNew();
+        while (!stopped && watch.Elapsed < TimeSpan.FromSeconds(10)) { dispatcher.Drain(); Thread.Sleep(1); }
+        if (!stopped) throw new TimeoutException("Plugin consumer pump did not stop.");
+        context.Stopping(); dispatcher.Stop(); context.Stopped();
+    }
+    public void Send() => callbacks.MessageReceived(new(
+        "{\"version\":1,\"type\":\"invoke\",\"id\":\"check\",\"endpoint\":\"com.example.installed-plugin.echo\",\"args\":\"value\",\"epoch\":\"" + activation.Epoch
+        + "\",\"capability\":\"" + activation.Capability + "\"}", new Uri("https://netwiv.localhost/"), NativeFrameKind.MainFrame));
+    public ValueTask<IWindowHost> CreateWindowAsync(WindowOptions window, WebViewOptions view, WebViewCallbacks value, CancellationToken cancellation = default)
+    { callbacks = value; activation = callbacks.CommitDocument(new Uri("https://netwiv.localhost/"), "plugin-test"); return ValueTask.FromResult<IWindowHost>(this); }
+    public void RequestStop() => stopped = true;
+    public ValueTask EvaluateAsync(string script) { if (script.Contains("\"type\":\"result\"", StringComparison.Ordinal)) Result.TrySetResult(script); return ValueTask.CompletedTask; }
+    public ValueTask EvaluateDocumentAsync(string nonce, string script) => EvaluateAsync(script);
+    public ValueTask CloseAsync() { callbacks.Closed(); return ValueTask.CompletedTask; }
+    public ValueTask NavigateAsync(Uri destination) => ValueTask.CompletedTask;
+    public ValueTask SetTitleAsync(string title) => ValueTask.CompletedTask;
+    public ValueTask SetBoundsAsync(int width, int height) => ValueTask.CompletedTask;
+    public ValueTask ShowAsync() => ValueTask.CompletedTask;
+    public ValueTask FocusAsync() => ValueTask.CompletedTask;
+}

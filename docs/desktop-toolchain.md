@@ -1,0 +1,405 @@
+# 독립 .NET 데스크톱 툴체인
+
+이 작업 경로는 `NetWiv.sln`과 `netwiv`이다. C#이 이벤트 수명,
+디스패치, IPC 권한, 자산, 도구를 소유하며 Windows/GTK/AppKit ABI를 직접 사용한다.
+기존 Rust 어댑터, `NetWiv.Core`, Tauri 프런트엔드 구현을 호출하는 fallback은 없다.
+
+이 구현이 저장소의 기본 제품 경로다. 루트의 유일한 `NetWiv.sln`은 독립 프로젝트만
+빌드한다. 이전 솔루션과 workflow는 `compatibility/legacy`에 실행되지 않는 텍스트로
+보존한다. 기존 Core/Platform/CLI, Rust 소스와 이전 frontend는 참조 자료이며 새
+제품의 fallback이 아니다. 전환은 개발 preview이며 전체 플랫폼 acceptance 선언이 아니다.
+
+남은 작업 순서는 [구현 우선순위](dotnet-toolchain-design/12-implementation-priorities.ko.md)를 따른다.
+
+이것은 [대체 설계](dotnet-toolchain-design/README.md)를 구현하는 독립 개발 경로다.
+기존 API·설정·프로필·Stronghold 파일 형식과 호환되지 않는다. 이전 데이터를
+자동으로 열거나 변환하지 않는다. 미구현 기능을 기존 Rust 코드로 우회하지 않는다.
+
+## 앱 생성과 개발
+
+`netwiv init Demo --framework net10.0`은 WinExe 앱을 만든다. `net8.0`,
+`net9.0`, `net10.0` 중 선택한다. 터미널에서 버전을 생략하면 입력을 받고
+`--yes` 또는 비대화형 실행은 기존 기본값인 `net8.0`을 사용한다.
+`netwiv --version`은 CLI 버전을 표시하고 `init --version`은 참조할
+NetWiv 패키지 버전을 정한다.
+
+패키지 기반 앱은 루트의 `dotnet-tools.json`에 같은 버전의 `NetWiv.Toolchain`을
+고정한다. 앱 루트에서 `dotnet tool restore` 후 `dotnet tool run netwiv -- dev`로
+실행한다. `--integrate`는 루트나 `.config`에 기존 도구 매니페스트가 있으면
+파일을 변경하기 전에 중단한다. `--framework-source`는 패키지 매니페스트를
+생성하지 않으므로 소스 트리의 CLI를 사용한다.
+
+기존 Rust 기반 앱은 `maintenance/rust`의 NetWiv Classic과 `NetWiv.Cli`,
+`@netwiv/api`를 유지한다. 두 CLI가 같은 명령 이름을 쓰므로 프로젝트마다
+하나만 등록한다. 신규 기능은 `main`의 .NET 엔진에서만 개발한다.
+
+`netwiv init Demo --blazor --yes`는 Razor SDK와 내장 카운터 예제로
+관리형 앱을 만든다. 별도 템플릿 설치가 필요 없다. Blazor는 NativeAOT
+게시와 기존 프런트엔드 통합 모드(`--integrate`)를 지원하지 않는다.
+
+`netwiv dev --directory Demo --hot-reload`는 관리형 앱에서
+`dotnet watch`로 지원되는 C# 및 Razor 변경을 실행 중에 적용한다.
+지원되지 않는 편집이나 설정 변경은 앱을 다시 시작할 수 있다.
+`--no-watch` 및 `--aot`와 함께 사용할 수 없다.
+
+## 읽기 전용 MCP
+
+`netwiv mcp --directory Demo`는 지정한 폴더를 루트로 stdio 서버를 연다.
+생략하면 현재 폴더를 사용한다. 프로젝트 도구의 `directory` 인수는 루트
+아래의 상대 경로만 허용한다. 앱 코드나 빌드 훅을 실행하지 않는다.
+
+- `netwiv_project_info`는 기본 설정 파일에서 프로젝트와 자산 위치를 읽는다.
+- `netwiv_commands`는 지정된 계약 출력 폴더 또는 프로젝트의 `obj` 아래에서
+  최근 생성된 `netwiv-frontend/endpoints.schema.json`을 읽는다.
+  소스 변경 후에는 먼저 다시 빌드한다.
+- `netwiv_capabilities`는 앱 폴더의 `permissions.json` 작성 규칙을 읽는다.
+  런타임에 코드로 부여하는 권한은 포함되지 않는다.
+- `netwiv_docs_read`와 `netwiv_docs_search`는 내장된 `toolchain`, `endpoints`,
+  `bindings` 문서를 읽거나 검색한다.
+
+## 구성
+
+| 구성 | 책임 |
+| --- | --- |
+| `NetWiv.Desktop` | typed application/session/window, bounded UI dispatcher, 명시적 endpoint 권한, 문서 수명 |
+| `NetWiv.Desktop.Windows` | Win32 메시지 루프, source-generated COM, WebView2, HTTPS local assets |
+| `NetWiv.Desktop.Linux` | GTK3/GLib, WebKitGTK 4.1, local URI scheme, native callback 수명 |
+| `NetWiv.Desktop.MacOS` | AppKit/WKWebView, `native/netwiv-apple`의 좁은 Objective-C ABI |
+| `NetWiv.Desktop.Assets` | 신뢰하는 빌드 출력의 크기 제한 immutable snapshot, MIME/CSP/origin 경계 |
+| `NetWiv.Desktop.Services` | 공유 메뉴·네이티브 attachment, 지원하는 OS 서비스 |
+| `NetWiv.Desktop.Bindings` | 명시적으로 허용하는 데스크톱 endpoint, 문서 소유 resource와 typed guest API |
+| `NetWiv.Desktop.Generators` | 정적 endpoint/plugin 등록, JSON codec, TypeScript·schema 생성 |
+| `NetWiv.Desktop.Extensions` | 파일·네트워크·프로세스·저장소·SQLite와 명시적 plugin 수명 |
+| `NetWiv.Desktop.Integration` | 단일 인스턴스, 프로토콜·파일 연결, 자동 시작과 재시작 |
+| `NetWiv.Desktop.Blazor` | 공식 Razor renderer를 사용하는 managed·untrimmed WebView hosting |
+| `NetWiv.Security.Vault` | libsodium C ABI를 사용하는 독립 비밀 저장소 |
+| `NetWiv.Toolchain` / `NetWiv.Desktop.Sdk` | 앱 생성·개발 실행·publish·MSBuild 자산 배치 |
+| `@netwiv/desktop` | Tauri 의존성이 없는 새 TypeScript IPC client |
+
+일반 .NET 빌드는 Node나 Cargo를 실행하지 않는다. TypeScript SDK 자체를 수정하는
+유지보수 작업에는 Node/npm이 필요하다. 그 결과는 starter의 생성된 JavaScript
+resource로 저장한다. macOS shim을 빌드하는 유지보수 작업에는 Apple compiler/SDK가
+필요하며, 소비자 NuGet에는 빌드된 shim을 넣어야 한다.
+
+## 로컬 개발
+
+Linux의 `BrowserContextOptions.Language`는 프로세스 전체에서 같은 값을 사용해야 한다.
+WebKitGTK는 선호 언어를 전역 상태와 모든 network process에 적용하므로 컨텍스트별
+언어 격리를 제공하지 않는다. 처음 생성한 컨텍스트의 선택을 고정하고, 이후 다른 언어는
+네이티브 컨텍스트를 할당하기 전에 거부한다. `null`인 엔진 기본값과 명시적 언어는
+서로 다른 선택이다. 모든 창·컨텍스트·세션을 종료해도 선택은 유지되며, 다른 언어로
+바꾸려면 새 프로세스가 필요하다. 프록시와 프로필 저장소는 계속 컨텍스트별로 적용한다.
+
+.NET 8 이상을 사용한다. 플랫폼별 엔진과 NativeAOT compiler/linker 전제 조건은
+계속 필요하다. Rust 제거가 WebView 엔진이나 OS toolkit을 제거하지는 않는다.
+
+```sh
+dotnet build NetWiv.sln -c Release
+dotnet run --project src/NetWiv.Toolchain -- init artifacts/DesktopDemo --framework-source .
+dotnet run --project src/NetWiv.Toolchain -- dev --directory artifacts/DesktopDemo --no-watch
+dotnet run --project src/NetWiv.Toolchain -- build --directory artifacts/DesktopDemo --aot
+```
+
+`init --framework-source`는 이 checkout의 새 프로젝트만 참조한다. NuGet 소비자는
+`init --version <package-version> --source <feed>`로 package reference와 앱 범위의
+`NuGet.Config`를 생성한다. 새 패키지를 배포하기 전에는 검증한 로컬 feed를 지정해야 한다. 이 문서가 공개 feed에 해당
+버전이 게시되었다는 뜻은 아니다.
+
+`build` 기본값은 managed self-contained publish다. `--aot`와
+`--framework-dependent`는 함께 사용할 수 없다. RID는 `win-x64`, `linux-x64`,
+`osx-arm64`다. NativeAOT와 네이티브 ABI shim은 대상 OS에서 빌드·실행하여 검증한다.
+
+`init`과 `init --integrate`는 .NET 8 NativeAOT의 기본 런타임 버전을 앱 프로젝트에
+지정한다. NuGet 복원과 게시가 같은 런타임 팩과 컴파일러를 사용하도록 하기 위해서다.
+기존 앱은 `App.csproj`(통합 앱은 `src-netwiv/App.csproj`)의 `TargetFramework`와
+`PublishAot` 선언 뒤에 다음 속성 그룹을 추가한 뒤 `netwiv build --aot`를 실행한다.
+
+```xml
+<PropertyGroup Condition="'$(TargetFramework)' == 'net8.0' and '$(PublishAot)' == 'true'">
+  <RuntimeFrameworkVersion Condition="'$(RuntimeFrameworkVersion)' == ''">8.0.34</RuntimeFrameworkVersion>
+</PropertyGroup>
+```
+
+명시한 버전은 덮어쓰지 않으며 NuGet 보안 검사는 유지한다. .NET 9와 .NET 10의
+NativeAOT 기본값 `9.0.22`와 `10.0.14`는 저장소 내부 빌드에만 적용한다.
+
+`build`는 앱 publish다. `bundle`은 선언한 형식의 installer 또는 앱 번들을 만든다.
+플랫폼별 외부 packaging/signing 도구가 필요하며, 생성 성공과 실제 설치·실행·제거
+검증은 별개다. `bundle --publish-directory <directory>`는 이미 publish한 앱을 사용한다.
+이 경로에는 `NetWiv.Desktop.Sdk`가 publish할 때 생성하는 `netwiv.deployment.json`이
+필요하다. schemaVersion 1의 파일은 `runtimeIdentifier`와 `backend`
+(`none`, `windows`, `linux`, `macos`)만 선언하며 개인 경로를 포함하지 않는다.
+일반 콘솔 앱은 `backend: "none"`으로 사용할 수 있다. SDK 외부에서 만든 게시물은
+`DeploymentPayload.Write(directory, rid, backend)`로 실제 대상 정보를 선언한다.
+누락되거나 RID와 맞지 않는 선언은 번들 출력 생성 전에 거부한다. `macos` 게시물은
+`libnetwiv-apple.dylib`도 포함해야 하며 thin arm64 Mach-O dylib 헤더를 검사한다.
+이 검사는 실제 Apple ABI 호출·서명·앱 실행 검증을 대신하지 않는다.
+
+macOS 앱 번들의 실제 apphost/NativeAOT 실행 파일과 네이티브 라이브러리는
+`Contents/MacOS`에 둔다. `CFBundleExecutable`이 이 실행 파일을 직접 가리키며
+셸 launcher를 거치지 않는다. managed assembly, JSON, `wwwroot`, 선언한 `resources/`
+및 자산·리소스 소유권 manifest는 `Contents/Resources`에 둔다. 이 경로는 `NSBundle`이 제공하는 리소스
+기준 경로이기도 하다. 새 starter는 번들 안에서 이 기준 경로의 `wwwroot`를 읽고,
+번들 밖에서는 기존 publish 폴더를 사용한다. 사용자 작성 시작 코드도 번들에서는
+`AppContext.BaseDirectory`가 아닌 이 리소스 기준 경로를 사용해야 한다.
+선언한 실행 가능한 리소스 파일은 `Contents/Resources/resources/<선언 경로>`에
+있으며 상대 경로와 실행 권한을 유지한다. .NET apphost가 managed 진입점의 실제
+경로를 기준으로 runtime을 찾으므로, `MacOS`에는 managed assembly/runtimeconfig/deps의
+상대 심볼릭 링크를, `Resources`에는 네이티브 로드 파일의 상대 링크를 둔다.
+물리 파일은 한 번만 저장하고, 링크도 번들 서명에 포함한다. SDK/도구만 읽는 배포
+대상 manifest는 리소스 기준 경로에 둔다.
+publish 폴더의 별도 `.dSYM` 디버그 심볼 번들은 앱 번들에 포함하지 않는다.
+현재 검증한 로드 구성은 .NET apphost/CoreCLR, NetWiv Apple shim 및 해당 native
+라이브러리다. 라이브러리가 `@loader_path` 기준으로 인접한 별도 데이터 파일을 찾는
+동작은 자동으로 재작성하지 않는다. 그런 데이터는 선언한 리소스 기준 경로를 해당
+라이브러리에 명시적으로 전달해야 한다. 선언한 `resources/` 안의 실행 파일과 데이터는
+같은 상대 경로를 유지한다.
+
+macOS의 실제 실행 검증은 ad-hoc 서명으로 수행했다. `deployment.macOS.signingIdentity`에
+실제 identity를 지정하면 timestamp와 hardened runtime 옵션을 사용하며, 필요한 권한은
+`deployment.macOS.entitlements` 파일로 제공한다. managed JIT 실행에는 hardened runtime의
+[`com.apple.security.cs.allow-jit`](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.allow-jit)
+권한이 필요하다. .NET apphost를 다시 서명할 때 권한이 자동으로 유지된다고 가정하지
+말아야 한다([.NET runtime 안내](https://github.com/dotnet/runtime/issues/113707)). 필요한
+최소 권한과 라이브러리 검증 조건은 배포 앱별로 검토하고, 실제 배포 identity로 실행을
+검증해야 한다. ad-hoc 실행 성공은 이 검증을 대신하지 않는다.
+
+`plugin init`은 정적 등록과 명시적 권한 helper가 있는 .NET plugin을 생성한다.
+`completions`는 shell completion을 출력하고 `info`는 프로젝트 설정을 확인한다.
+`icon`은 설치된 ImageMagick 도구를 사용해 PNG/ICO/ICNS를 만든다. 소비자 앱의
+실행에 이 개발 도구가 필요한 것은 아니다.
+
+`plugin install <name> --entry Namespace.Registration` adds an explicit package
+(`--package` and literal `--version`) or project (`--project`) reference to the
+configured host. `plugin remove <name>` removes that CLI-owned declaration.
+Registration is generated as direct C# calls; normal build/restore resolves the
+reference. No guest permissions are granted. Generated starters call
+`InstalledPlugins.Install(builder)` once and dispose its returned asynchronous
+lifetime even if startup fails. Custom application entry points must wire that
+generated call and lifetime explicitly; the command does not rewrite them.
+
+로컬 feed는 PowerShell 7에서 `pwsh -File scripts/pack-desktop.ps1 -Platform windows -Version 0.1.0-preview.1`
+처럼 만든다. `linux`, `macos`, `all`을 선택할 수 있다. macOS를 포함하면 실제
+빌드된 Apple shim이 필요하며, 없으면 packing 전에 실패한다. 선택형 vault는
+검증한 해당 RID의 `-SodiumLibraryPath`를 제공할 때만 포함한다. 이 스크립트는
+native library를 다운로드하지 않으며 패키지를 공개 feed로 업로드하지 않는다.
+`-Version`은 모든 패키지·assembly와 설치된 CLI의 기본 starter 버전에 적용된다.
+all-RID vault는 `-SodiumNativeAssetsDirectory`의 완전한 `runtimes/` tree가 필요하다.
+
+## Existing frontend integration and development
+
+`netwiv init <existing-directory> --integrate --assets dist` adds a host under
+`src-netwiv/` and a root `netwiv.conf.json`. The existing frontend files,
+`package.json`, README, ignore rules and NuGet configuration remain intact.
+Reserved-path conflicts fail before installing the host. Supplying `--source`
+requires that no application `NuGet.Config` already exists.
+
+The frontend directory remains the application root: project, assets, icons,
+resources and selected config paths are relative to it. The generated host's
+`frontend/` directory contains the SDK modules and an invocation example for the
+existing frontend to bundle. Integration does not rewrite arbitrary application
+source. Configure the frontend build command or a loopback dev server explicitly.
+
+`netwiv dev --directory <application> --aot` publishes Debug NativeAOT and runs
+the native executable. Managed development remains the default. Both modes use
+the same restart, readiness and child-process cleanup path. A failed build waits
+for a repair in watch mode; it does not launch a previous successful build.
+Generated frontend-contract output and declared frontend build/dev-server assets
+are excluded from restart inputs, along with `.netwiv`, `obj`, `bin` and
+`artifacts`. Frontend source changes remain inputs; the frontend server owns its
+own browser refresh behavior.
+
+## Platform configuration through MSBuild
+
+The CLI evaluates the project's `NetWivConfigPath` for the requested
+`RuntimeIdentifier`, using MSBuild property evaluation without running targets.
+For example, a frontend-root `Directory.Build.props` can select a complete file:
+
+```xml
+<Project>
+  <PropertyGroup>
+    <NetWivApplicationRoot>$(MSBuildThisFileDirectory)</NetWivApplicationRoot>
+    <NetWivConfigPath Condition="'$(RuntimeIdentifier)' == 'win-x64'">$(MSBuildThisFileDirectory)config/windows.json</NetWivConfigPath>
+    <NetWivConfigPath Condition="'$(RuntimeIdentifier)' == 'linux-x64'">$(MSBuildThisFileDirectory)config/linux.json</NetWivConfigPath>
+    <NetWivConfigPath Condition="'$(RuntimeIdentifier)' == 'osx-arm64'">$(MSBuildThisFileDirectory)config/macos.json</NetWivConfigPath>
+  </PropertyGroup>
+</Project>
+```
+
+`--config config/windows.json` explicitly selects a file for `build`, `bundle`,
+`dev` or `info`. Every selected file is a full schema-1 configuration, uses the
+same project as root `netwiv.conf.json`, and resolves paths against the explicit
+application root. Files are not merged. Invalid, missing or escaping selections
+fail rather than falling back. CLI publishing, SDK metadata/assets/resources and
+bundling use the same exact file. MSBuild's evaluation interface is available in
+[MSBuild 17.8 and later](https://learn.microsoft.com/en-us/visualstudio/msbuild/evaluate-items-and-properties),
+including the .NET 8 SDK.
+
+## 권한·문서 수명
+
+endpoint 등록은 source-generated `JsonTypeInfo<T>`를 받는다. 등록 자체가 권한
+부여는 아니다. `Permissions.AllowLocal("endpoint")`처럼 별도 허용이 필요하다.
+설정 파일이 없어도 기본 거부이며, deny가 allow보다 우선한다.
+
+네이티브 엔진이 보낸 source와 main-frame 정보, 문서마다 새로 생성한 nonce와
+capability를 검증한다. 탐색은 이전 문서의 요청을 무효화한다. 응답은 UI queue
+안의 상태 확인과 실제 JavaScript 실행 시점의 nonce guard를 모두 거친다.
+동일 origin의 악성 앱 코드 자체를 격리하는 sandbox로 이해해서는 안 된다.
+Linux의 script-message API에는 Windows/WK와 같은 frame provenance가 없으므로
+main-frame에만 설치한 capability bootstrap에 의존한다.
+
+추가 입력 검증이 필요한 앱은 [trusted host request policy](desktop-endpoint-policy.md)를
+등록한다. 기존 endpoint 권한 검사를 통과한 요청의 인수만 .NET에서 거부하거나
+변환한다. guest iframe의 payload hook을 host로 옮긴 설계이며, endpoint 권한을
+넓히거나 동일 origin의 모든 JavaScript를 격리하는 기능은 아니다.
+
+TypeScript client는 비동기 bridge 준비를 기다린 뒤 사용한다. cancellation은
+요청 의사 전달이며 이미 수행한 native mutation을 되돌리지 않는다. 종료·탐색으로
+버려진 응답을 다른 문서에 전달하지 않는다. credit 기반 JSON·바이너리 응답 스트림은
+문서별 예산과 cancellation을 적용한다. JSON DTO에는 정적 serializer metadata를
+사용한다. endpoint descriptor를 직접 선언하거나
+[generator](../src/NetWiv.Desktop.Generators/README.md)로 C# 등록과 TypeScript 계약을
+함께 생성할 수 있다. wire 크기와 buffering 제한은 SDK·protocol 테스트에서 확인한다.
+
+사용자의 창 닫기는 `DesktopWindow.Closing`에서 취소하거나 deferral로 보류할 수 있다.
+보류 시간은 `WindowOptions.CloseDeferralTimeout`으로 제한하며, 시간 초과는 창을
+강제로 닫는 대신 오류로 알린다. 앱의 명시적 `CloseAsync`와 session 종료는 이 정책을
+우회하여 자원을 정리한다. `ExitOnLastWindowClose = false`는 tray 상주 앱을 지원한다.
+
+Windows의 기본 프로필은 창마다 분리한 임시 디렉터리다. 창을 닫은 뒤 엔진의
+프로세스 종료를 최대 5초 관찰하며, 종료가 확인된 경우에만 해당 디렉터리를 정리한다.
+종료가 지연되면 앱 종료를 막지 않고 임시 파일을 남긴다. 이것은 데이터가 디스크에
+남지 않는 private browsing 보장이 아니다. 명시적으로 지정한 프로필은 삭제하지 않는다.
+[WebView2의 종료 이벤트](https://learn.microsoft.com/en-us/dotnet/api/microsoft.web.webview2.core.corewebview2environment.browserprocessexited)는
+엔진 리소스 해제가 끝났음을 알리지만, 일정 시간 안의 종료를 보장하지 않는다.
+
+## WebView에서 JavaScript 결과 받기
+
+호스트 C# 코드에서는 기본 뷰와 자식 뷰 모두 `DesktopWebView.EvaluateScriptAsync`를
+사용한다. 기존 `EvaluateAsync`는 결과가 필요 없는 문장 실행에 그대로 사용할 수 있다.
+
+```csharp
+var result = await window.WebView.EvaluateScriptAsync(
+    "Promise.resolve({ title: document.title })", cancellationToken);
+var title = result.GetProperty("title").GetString();
+```
+
+표현식 하나를 전달하며 여러 문장은 `(() => { return 42; })()` 형태로 감싼다.
+반환된 Promise를 기다리고 JSON 값을 `JsonElement`로 돌려준다. `undefined`는
+JSON `null`로 변환한다. 순환 참조·BigInt·예외·Promise 거부는
+`NetWiv.Desktop.JavaScriptException`으로 전달하며 가능한 경우 `Name`, `Message`,
+`JavaScriptStackTrace`를 보존한다. 엔진이 구문 오류를 보고하지 않고 시작 확인도
+보내지 않으면 5초 후 `JavaScriptEvaluationError`로 처리한다.
+
+문서가 아직 준비되지 않았거나 뷰가 닫힌 경우 `InvalidOperationException`이 발생한다.
+첫 문서가 준비된 후 다시 호출한다. 한 문서에서 동시에 최대 64개를 처리하며
+응답은 직렬화된 IPC 메시지 전체 기준 1 MiB, 결과 JSON 깊이는 64로 제한한다.
+호출자 취소·문서 교체·뷰 닫기·앱 종료 시 대기를 취소한다. 이미 실행된 효과는
+유지되며 Promise 자체의 완료 시간에는 제한이 없으므로 필요한 경우 호출자가
+시간 제한을 지정한다.
+
+호스트가 신뢰하는 코드만 전달한다. 문서 endpoint 실행 중에는 호출할 수 없다.
+페이지의 CSP에 `unsafe-eval`을 추가할 필요가 없다. 결과는 해당 문서에서
+보낸 데이터이므로 권한 판정에 사용하지 않는다.
+
+## 자산
+
+`AssetBundle.FromDirectory`는 신뢰하는 앱 빌드 폴더를 시작할 때 읽는다. 브라우저
+요청 중 파일시스템을 읽지 않는다. 심볼릭 링크/reparse point, 잘못된 상대 경로,
+과도한 파일 수·크기를 거부한다. 이것은 외부 공격자가 동시에 바꾸는 디렉터리를
+안전하게 탐색하기 위한 OS sandbox가 아니다.
+
+빌드 자산 staging은 전용 `wwwroot` 출력에서 이전 파일 이름과 비어 있는 이전
+하위 폴더를 정리한 뒤 새 파일을 복사한다. 대소문자만 바꾼 이름도 같은 순서로
+처리한다. staging이 실패하면 빌드를 다시 실행해 출력을 완성한다.
+소스 폴더는 같은 경로에 서로 다른 대소문자 표기를 섞을 수 없다. 수동으로 추가한
+빈 출력 폴더가 정확한 이름 변경을 막으면 해당 폴더를 삭제하지 않고 명시적으로 실패한다.
+
+기본 origin은 Windows `https://netwiv.localhost/`, Linux/macOS `netwiv://app/`다.
+알 수 없는 origin, 메서드, 파일은 명시적 오류로 응답한다. 기본 CSP는 same-origin
+외부 script/style만 허용하므로 inline script가 필요하면 정책을 의도적으로 정해야 한다.
+
+외부 선택 파일은 [FileAssetRegistry](../src/NetWiv.Desktop.Assets/README.md)로
+문서에 한정된 opaque URL을 발급한다. 열린 파일 handle을 보유하며 bounded byte
+range로 읽는다. 선택 파일의 HTML/SVG에는 sandbox CSP를 적용한다. guest가 전달한
+임의 경로를 그대로 승인하는 파일 endpoint로 사용해서는 안 된다.
+
+## 기능 경계
+
+이 경로는 전체 기존 기능의 대체 완료나 GA 선언이 아니다. 각 플랫폼의 실제 실행과
+패키지 설치 경로는 별도 검증 대상이다. 특히 macOS의 managed 코드 컴파일은
+Objective-C shim의 native compile 또는 WKWebView 실장치 실행을 대신하지 않는다.
+Linux X11/WSLg 결과는 physical Wayland acceptance를 대신하지 않는다.
+
+Windows 데스크톱 서비스 구현을 Linux/macOS에서도 지원한다고 추정하지 않는다.
+서비스의 capability 표시와 해당 component README를 확인한다. 기능별 구현 상태와
+실행 검증은 [고정 기능 목록](desktop-replacement-coverage.md)에서 분리해서 집계한다.
+일부 구현이나 선언만 있는 기능에는 완료 점수를 주지 않는다. 지원하지 않는 호출은
+성공한 것처럼 반환하지 않는다. Blazor는 공식 renderer를 사용하는 managed·untrimmed
+경로이며 NativeAOT와 trimming은 명시적으로 거부한다.
+
+Windows에서 명시한 `WebViewOptions.ProfileDirectory`는 호출자가 소유한다.
+앱 종료는 자신이 만든 컨트롤러와 콜백을 해제하며, 같은 프로필을 사용하는 다른
+프로세스의 브라우저 종료를 기다리거나 프로필을 삭제하지 않는다. 이 경로를 별도로
+삭제하려는 호출자는 브라우저가 사용을 끝낸 뒤 처리해야 한다. 프레임워크가 직접
+만든 임시 프로필만 제한된 브라우저 종료 관찰 후 정리한다.
+
+vault는 [component 안내](../src/NetWiv.Security.Vault/README.md)의 정확한 libsodium
+버전과 native asset 준비가 필요하다. 기능 테스트와 알려진 벡터 통과는 독립적인
+암호 보안 감사의 대체가 아니다. Stronghold reader나 자동 migration은 제공하지 않는다.
+
+## 검사 명령
+
+```sh
+dotnet run --project tests/NetWiv.Desktop.Tests -c Release
+dotnet run --project tests/NetWiv.Desktop.Protocol.Tests -c Release
+dotnet run --project tests/NetWiv.Desktop.Assets.Tests -c Release
+dotnet run --project tests/NetWiv.Toolchain.Tests -c Release
+node tests/desktop-api/run.mjs
+node tests/desktop-api/bootstrap.test.mjs
+node tests/desktop-api/raw-bootstrap.test.mjs
+node scripts/sync-desktop-sdk.mjs --check
+node tests/desktop-api/dependency-closure.mjs
+node scripts/desktop-replacement-coverage.mjs --check
+node --test tests/desktop-coverage/inventory.test.mjs
+```
+
+두 bootstrap 검사는 위에서 빌드한 실제 Core·Protocol 스크립트를 JavaScript VM에서
+실행한다. 별도 `--artifacts-path`로 .NET을 빌드했다면 각 Node 명령에도 같은
+`--artifacts-path <directory>`를 지정한다. 이 검사는 네이티브 브라우저의 frame·origin
+검증이나 앱 종료 검사를 대신하지 않는다.
+
+Toolchain 테스트의 `--headless-consumers-only`는 선택한 `--permissions-consumer`,
+`--plugin-install-consumer`, `--dev-managed` 또는 `--dev-aot`를 기존 fixture로 실행한다.
+권한·플러그인에 `--aot-consumer`를 함께 주면 NativeAOT 실행도 검사한다.
+선택한 consumer가 없거나 GUI·게시 gate 플래그를 섞으면 실패하며, `--workflow-only`는 별도로 실행한다.
+
+Windows의 `dotnet run --project tests/NetWiv.Toolchain.Windows.Integration.Tests -c Release -- --upgrade-recovery`는
+managed self-contained·NativeAOT 앱을 각각 게시하고, 현재 사용자 범위의 MSI 업그레이드·파일 복구·다운그레이드 거부와
+NSIS 업그레이드·동일 버전 재설치 복구를 검사한다. 설치한 앱의 실제 IPC와 런타임 모드, 사용자 파일 보존 및 제거를 확인한다.
+WiX와 NSIS가 필요하며 per-machine 설치나 서명 검증을 대신하지 않는다.
+새 package feed를 소비하려면 같은 명령에 `--package-feed <새-feed> --package-version <정확한-version>`을 추가한다.
+이 경우 프로젝트 참조 없이 fixture 전용 NuGet cache에서 해당 버전의 desktop·SDK·generator 패키지를 복원했는지도 확인한다.
+
+Linux에서는 Toolchain 테스트에 `--consumer --desktop-packages --linux-packages --linux-upgrade-recovery --appimage-runtime <검증한-runtime>`을
+주면 managed·AOT 앱의 격리 DEB/RPM 설치·업그레이드·재설치 복구·제거를 검사한다. AppImage는 테스트 소유 파일의 교체와
+재추출 복구를 검사하며 OS 설치기로 취급하지 않는다. 패키지 DB와 metadata cache는 테스트 root 안에 두고,
+dependency 검사를 우회하므로 clean-OS dependency 해결 검증은 아니다. 실제 GTK 실행을 위한 display가 필요하다.
+
+마지막 검사는 새 솔루션의 **restore된** project graph와 npm 의존성을 검사한다.
+선택적으로 publish 폴더를 인수로 주면 교체 대상 runtime 파일도 검사한다.
+이는 모든 native binary의 import를 분석하는 검사와 동일하지 않다.
+
+성능은 [비교 fixture](../benchmarks/README.md)로 측정한다. 고정한 기존 구현과
+같은 OS·디스플레이 백엔드·WebView 엔진 버전·배포 모드·작업량을 사용하고
+warmup을 버린 뒤 순서를 교차한다.
+최소 다섯 번의 측정에서 latency·throughput·startup·창 수명·host 자원 사용량을
+비교한다. host 수치에는 브라우저 자식 프로세스와 Rust heap이 포함되지 않는다.
+반복되는 큰 저하는 fixture 오류인지 구현 비용인지 구분해 수정한 뒤 재측정한다.
+단일 워밍업이나 진단 실행은 완료 판정에 사용하지 않는다.
+
+플랫폼 smoke는 `tests/NetWiv.Desktop.Windows.Smoke`,
+`tests/NetWiv.Desktop.Linux.Smoke`, `tests/NetWiv.Desktop.MacOS.Smoke`다.
+각 대상 OS에서 managed 실행과 `dotnet publish -r <rid> -p:PublishAot=true` 후
+생성된 실행파일의 실행을 모두 수행한다. 서비스·vault 테스트는 해당 native dependency와
+선택한 테스트 옵션을 확인하고 실행한다. 로그/환경 inventory를 저장소에 남기지 않는다.

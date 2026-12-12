@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><IsAotCompatible>true</IsAotCompatible><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/NetWiv.Desktop.Linux/NetWiv.Desktop.Linux.csproj" />
+    <Compile Include="../NetWiv.Desktop.Benchmarks/Program.cs" Link="Program.cs" />
+    <Compile Include="../NetWiv.Desktop.Benchmarks/Measurements.cs" Link="Measurements.cs" />
+    <Compile Include="../NetWiv.Desktop.Benchmarks/Memory.Desktop.cs" Link="Memory.Desktop.cs" />
+    <EmbeddedResource Include="../NetWiv.Desktop.Benchmarks/workload.js" LogicalName="workload.js" />
+    <EmbeddedResource Include="../NetWiv.Desktop.Benchmarks/tail-diagnostics.mjs" LogicalName="tail-diagnostics.js" />
+    <EmbeddedResource Include="../../packages/desktop-api/lib/*.js" LogicalName="sdk/%(Filename)%(Extension)" />
+  </ItemGroup>
+  <Target Name="RequireFrontendSdk" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('../../packages/desktop-api/lib/index.js') Or !Exists('../../packages/desktop-api/lib/streams.js')" Text="Build packages/desktop-api before building the native benchmark." />
+  </Target>
+</Project>

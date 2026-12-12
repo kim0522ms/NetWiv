@@ -1,0 +1,116 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace NetWiv.Toolchain;
+
+public sealed record AssetEntry(string Key, string Sha256, long Length, string ContentType);
+public sealed record AssetManifest(int SchemaVersion, AssetEntry[] Assets);
+
+public static class AssetPipeline
+{
+    public static AssetManifest Inspect(string directory)
+    {
+        var root = Path.GetFullPath(directory);
+        if (!Directory.Exists(root)) throw new DirectoryNotFoundException("The application asset directory does not exist.");
+        ValidateAncestors(root);
+        var entries = new List<AssetEntry>();
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var directories = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        Visit(root);
+        return new(1, entries.OrderBy(entry => entry.Key, StringComparer.Ordinal).ToArray());
+
+        void Visit(string current)
+        {
+            if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("Asset symbolic links and reparse points are not supported.");
+            var directoryKey = Path.GetRelativePath(root, current);
+            if (directories.TryGetValue(directoryKey, out var spelling) && spelling != directoryKey)
+                throw new InvalidDataException("Asset directory names must use consistent casing.");
+            directories[directoryKey] = directoryKey;
+            foreach (var child in Directory.EnumerateFileSystemEntries(current))
+            {
+                var attributes = File.GetAttributes(child);
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidDataException("Asset symbolic links and reparse points are not supported.");
+                if ((attributes & FileAttributes.Directory) != 0) { Visit(child); continue; }
+                var relative = Path.GetRelativePath(root, child);
+                if (Path.DirectorySeparatorChar != '\\' && relative.Contains('\\'))
+                    throw new InvalidDataException("Asset filenames cannot contain backslashes.");
+                var key = relative.Replace('\\', '/');
+                if (!keys.Add(key)) throw new InvalidDataException("Asset names must be unique without case distinctions.");
+                ResolveAsset(root, key);
+                using var stream = File.OpenRead(child);
+                entries.Add(new(key, Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant(), stream.Length, Mime(key)));
+            }
+        }
+    }
+
+    public static void Stage(string source, string destination)
+    {
+        var manifest = Inspect(source);
+        var sourceRoot = Path.GetFullPath(source).TrimEnd(Path.DirectorySeparatorChar);
+        var targetRoot = Path.GetFullPath(destination).TrimEnd(Path.DirectorySeparatorChar);
+        if (sourceRoot.Equals(targetRoot, StringComparison.OrdinalIgnoreCase) ||
+            targetRoot.StartsWith(sourceRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+            sourceRoot.StartsWith(targetRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Asset source and output directories must not overlap.");
+        ValidateAncestors(targetRoot);
+        Directory.CreateDirectory(targetRoot);
+        // Inspect the destination too, so no existing link can redirect a copy or cleanup.
+        var previous = Inspect(targetRoot);
+        // Remove old spellings before copying: on case-insensitive filesystems a later
+        // stale deletion would otherwise delete the replacement that shares its path.
+        var current = manifest.Assets.Select(entry => entry.Key).ToHashSet(StringComparer.Ordinal);
+        foreach (var entry in previous.Assets)
+        {
+            if (current.Contains(entry.Key)) continue;
+            var stale = ResolveAsset(targetRoot, entry.Key);
+            File.Delete(stale);
+            for (var parent = Path.GetDirectoryName(stale); parent != targetRoot && parent is not null &&
+                Directory.Exists(parent) && !Directory.EnumerateFileSystemEntries(parent).Any(); parent = Path.GetDirectoryName(parent))
+                Directory.Delete(parent);
+        }
+        foreach (var entry in manifest.Assets)
+        {
+            var target = ResolveAsset(targetRoot, entry.Key);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(ResolveAsset(sourceRoot, entry.Key), target, overwrite: true);
+            using var copied = File.OpenRead(target);
+            if (!Convert.ToHexString(SHA256.HashData(copied)).Equals(entry.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("An asset changed while staging. Run the build again.");
+        }
+        // An existing nonempty parent may prevent a case-only directory rename. Keep
+        // its contents and reject the mismatched physical spelling instead of publishing it.
+        if (!Inspect(targetRoot).Assets.Select(entry => entry.Key).SequenceEqual(manifest.Assets.Select(entry => entry.Key), StringComparer.Ordinal))
+            throw new InvalidDataException("Asset output path casing does not match the source. Choose an empty dedicated asset output directory.");
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(targetRoot)!, "netwiv.assets.json"),
+            JsonSerializer.Serialize(manifest, ConfigurationJsonContext.Default.AssetManifest) + "\n");
+    }
+
+    private static string ResolveAsset(string root, string key)
+    {
+        if (Path.IsPathRooted(key) || key.Split('/').Any(part => part is "" or "." or ".." ||
+            part.Contains(':') || part.Contains('\\') || part.EndsWith('.') || part.EndsWith(' ')))
+            throw new InvalidDataException("Asset names must be portable relative paths.");
+        var full = Path.GetFullPath(Path.Combine(root, key.Replace('/', Path.DirectorySeparatorChar)));
+        var relative = Path.GetRelativePath(root, full);
+        if (relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) || Path.IsPathRooted(relative))
+            throw new InvalidDataException("Asset paths must remain inside the asset directory.");
+        return full;
+    }
+
+    private static void ValidateAncestors(string directory)
+    {
+        for (var current = new DirectoryInfo(directory); current is not null; current = current.Parent)
+            if (current.Exists && (current.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("Asset directory ancestors cannot be symbolic links or reparse points.");
+    }
+
+    private static string Mime(string key) => Path.GetExtension(key).ToLowerInvariant() switch
+    {
+        ".html" => "text/html; charset=utf-8", ".js" or ".mjs" => "text/javascript; charset=utf-8",
+        ".css" => "text/css; charset=utf-8", ".json" => "application/json", ".svg" => "image/svg+xml",
+        ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg", ".webp" => "image/webp",
+        ".woff2" => "font/woff2", ".wasm" => "application/wasm", _ => "application/octet-stream"
+    };
+}

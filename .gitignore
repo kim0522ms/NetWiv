@@ -29,6 +29,7 @@ Thumbs.db
 *.rpm
 *.AppImage
 target/
+scripts/__pycache__/
 
 # Local development notes and documentation archives
 /.local-docs/

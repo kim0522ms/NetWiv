@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>NetWiv AppKit and WKWebView desktop backend.</Description>
+    <NetWivAppleLibraryPath Condition="'$(NetWivAppleLibraryPath)' == ''">$(MSBuildThisFileDirectory)../../native/netwiv-apple/runtimes/osx-arm64/native/libnetwiv-apple.dylib</NetWivAppleLibraryPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="NetWiv.Desktop.MacOS.Smoke" />
+    <InternalsVisibleTo Include="NetWiv.Desktop.MacOS.Services.Tests" />
+    <ProjectReference Include="../NetWiv.Desktop/NetWiv.Desktop.csproj" />
+    <None Include="$(NetWivAppleLibraryPath)"
+          Condition="Exists('$(NetWivAppleLibraryPath)')"
+          Pack="true" PackagePath="runtimes/osx-arm64/native/"
+          Link="libnetwiv-apple.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="RequireAppleNativeAssetForPack" BeforeTargets="GenerateNuspec">
+    <Error Condition="!Exists('$(NetWivAppleLibraryPath)')" Text="Build the macOS arm64 shim with native/netwiv-apple/build.sh before packing, or provide NetWivAppleLibraryPath. A package without the native asset cannot run." />
+  </Target>
+</Project>

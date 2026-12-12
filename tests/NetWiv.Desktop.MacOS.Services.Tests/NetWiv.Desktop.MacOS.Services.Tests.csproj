@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/ImageDecodeChecks.cs" Link="ImageDecodeChecks.cs" />
+    <ProjectReference Include="../../src/NetWiv.Desktop.Services/NetWiv.Desktop.Services.csproj" />
+    <ProjectReference Include="../../src/NetWiv.Desktop.MacOS/NetWiv.Desktop.MacOS.csproj" />
+  </ItemGroup>
+</Project>

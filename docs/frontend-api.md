@@ -1,5 +1,11 @@
 # NetWiv desktop frontend SDK
 
+> Historical reference for the retired Rust-adapter implementation. These commands,
+> APIs and validation results do not describe the independent .NET runtime.
+> Use the [current toolchain guide](desktop-toolchain.md) and
+> [replacement inventory](desktop-replacement-coverage.md) for the active product.
+
+
 `@netwiv/api` is the single supported JavaScript/TypeScript entry point for
 NetWiv desktop core and plugin APIs. It is maintained in `packages/api` in this
 monorepo. Direct `@tauri-apps/api` and `@tauri-apps/plugin-*` use is no longer a

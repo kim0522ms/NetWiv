@@ -1,0 +1,10 @@
+<Project>
+  <Target Name="NetWivDesktopBlazorManagedOnly" BeforeTargets="PrepareForBuild;PrepareForPublish">
+    <Error Condition="'$(PublishAot)' == 'true'" Text="NetWiv.Desktop.Blazor uses Microsoft's managed WebView renderer, which requires runtime reflection and is not supported with NativeAOT. Publish this Blazor application with PublishAot=false." />
+    <Error Condition="'$(PublishTrimmed)' == 'true'" Text="NetWiv.Desktop.Blazor does not support trimmed publishing. Publish this Blazor application with PublishTrimmed=false." />
+  </Target>
+  <ItemGroup Condition="Exists('$(MSBuildThisFileDirectory)../licenses/dotnet-runtime-MIT.txt')">
+    <None Include="$(MSBuildThisFileDirectory)../licenses/dotnet-runtime-MIT.txt" Link="NetWiv.Desktop.Blazor.MIT.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)../licenses/THIRD-PARTY-NOTICES.txt" Link="NetWiv.Desktop.Blazor.THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,63 @@
+namespace NetWiv.Desktop;
+
+/// <summary>One permit per bounded outstanding item. Acknowledgements are strictly sequential.</summary>
+internal sealed class StreamCredit(int capacity, SemaphoreSlim documentBudget) : IDisposable
+{
+    private readonly object gate = new();
+    private readonly SemaphoreSlim available = new(capacity, capacity);
+    private long produced;
+    private long acknowledged;
+    private int reserved;
+    private bool revoked;
+
+    internal async ValueTask TakeAsync(CancellationToken cancellation)
+    {
+        await available.WaitAsync(cancellation).ConfigureAwait(false);
+        await documentBudget.WaitAsync(cancellation).ConfigureAwait(false);
+        lock (gate)
+        {
+            if (revoked) { documentBudget.Release(); throw new OperationCanceledException(); }
+            reserved++;
+        }
+    }
+
+    internal long Produced()
+    {
+        lock (gate)
+        {
+            if (revoked) throw new OperationCanceledException();
+            return checked(produced++);
+        }
+    }
+
+    internal bool Acknowledge(long sequence)
+    {
+        lock (gate)
+        {
+            if (revoked || sequence != acknowledged || sequence >= produced) return false;
+            acknowledged++;
+            reserved--;
+            documentBudget.Release();
+            available.Release();
+            return true;
+        }
+    }
+
+    internal long Count { get { lock (gate) return produced; } }
+    internal bool IsRevoked { get { lock (gate) return revoked; } }
+    internal void Revoke()
+    {
+        lock (gate)
+        {
+            if (revoked) return;
+            revoked = true;
+            if (reserved != 0) documentBudget.Release(reserved);
+            reserved = 0;
+        }
+    }
+    public void Dispose()
+    {
+        Revoke();
+        available.Dispose();
+    }
+}

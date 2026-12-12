@@ -1,0 +1,71 @@
+using System.Diagnostics;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using NetWiv.Desktop;
+using NetWiv.Desktop.Generated;
+
+foreach (var test in new[] {
+    ("local", "https://netwiv.localhost/", true),
+    ("local", "https://trusted.invalid:444/", false),
+    ("denied", "https://netwiv.localhost/", false),
+    ("remote", "https://trusted.invalid:444/", true),
+    ("remote", "https://trusted.invalid/", false),
+    ("missing", "https://netwiv.localhost/", false) })
+{
+    var backend = new PermissionBackend(test.Item1, new Uri(test.Item2));
+    var builder = DesktopApplication.CreateBuilder(backend);
+    foreach (var endpoint in new[] { "local", "denied", "remote", "missing" })
+        builder.Endpoints.Add(endpoint, ConsumerJson.Default.String, ConsumerJson.Default.String,
+            static (value, _, _) => ValueTask.FromResult(value));
+    ApplicationPermissions.Apply(builder.Permissions);
+    using var application = builder.Build();
+    application.Run(async session =>
+    {
+        await session.CreateWindowAsync(new WindowOptions());
+        await session.Dispatcher.InvokeAsync(() => { backend.Send(); return true; });
+        try
+        {
+            var result = await backend.Result.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (result.Contains("\"ok\":true", StringComparison.Ordinal) != test.Item3 ||
+                !test.Item3 && !result.Contains("permission_denied", StringComparison.Ordinal))
+                throw new InvalidOperationException("Compiled permission rules differed from runtime dispatch.");
+        }
+        finally { await session.StopAsync(); }
+    });
+}
+Console.WriteLine("PASS compiled permission grants: local, exact origin/port, denial and default denial");
+
+[JsonSerializable(typeof(string))]
+internal partial class ConsumerJson : JsonSerializerContext;
+
+internal sealed class PermissionBackend(string endpoint, Uri origin) : IDesktopBackend, IWindowHost, IWebViewHost
+{
+    private WebViewCallbacks callbacks = null!;
+    private DocumentActivation activation = null!;
+    private bool stopped;
+    public TaskCompletionSource<string> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public IWebViewHost WebView => this;
+    public void Run(DesktopBackendContext context)
+    {
+        var dispatcher = new QueuedUiDispatcher(() => { });
+        context.Start(dispatcher, new Uri("https://netwiv.localhost/"));
+        var watch = Stopwatch.StartNew();
+        while (!stopped && watch.Elapsed < TimeSpan.FromSeconds(10)) { dispatcher.Drain(); Thread.Sleep(1); }
+        if (!stopped) throw new TimeoutException("Permission consumer pump did not stop.");
+        context.Stopping(); dispatcher.Stop(); context.Stopped();
+    }
+    public void Send() => callbacks.MessageReceived(new(
+        "{\"version\":1,\"type\":\"invoke\",\"id\":\"check\",\"endpoint\":" + JsonSerializer.Serialize(endpoint, ConsumerJson.Default.String) +
+        ",\"args\":\"value\",\"epoch\":\"" + activation.Epoch + "\",\"capability\":\"" + activation.Capability + "\"}", origin, NativeFrameKind.MainFrame));
+    public ValueTask<IWindowHost> CreateWindowAsync(WindowOptions window, WebViewOptions view, WebViewCallbacks value, CancellationToken cancellation = default)
+    { callbacks = value; activation = callbacks.CommitDocument(origin, "permission-test"); return ValueTask.FromResult<IWindowHost>(this); }
+    public void RequestStop() => stopped = true;
+    public ValueTask EvaluateAsync(string script) { if (script.Contains("\"type\":\"result\"", StringComparison.Ordinal)) Result.TrySetResult(script); return ValueTask.CompletedTask; }
+    public ValueTask EvaluateDocumentAsync(string nonce, string script) => EvaluateAsync(script);
+    public ValueTask CloseAsync() { callbacks.Closed(); return ValueTask.CompletedTask; }
+    public ValueTask NavigateAsync(Uri destination) => ValueTask.CompletedTask;
+    public ValueTask SetTitleAsync(string title) => ValueTask.CompletedTask;
+    public ValueTask SetBoundsAsync(int width, int height) => ValueTask.CompletedTask;
+    public ValueTask ShowAsync() => ValueTask.CompletedTask;
+    public ValueTask FocusAsync() => ValueTask.CompletedTask;
+}

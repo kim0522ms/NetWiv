@@ -3,7 +3,7 @@ namespace NetWiv.Desktop;
 public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
 {
     private DesktopWindow parent;
-    private readonly DocumentSession? document;
+    private readonly DocumentSession document;
     private readonly TaskCompletionSource<IChildWebViewHost> hostReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly SemaphoreSlim ownership = new(1, 1);
     private readonly CancellationTokenSource lifetime = new();
@@ -13,9 +13,10 @@ public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
     private long ownershipGeneration;
     private int ownershipParentPublished;
     private int deferredDocumentCommit;
-    internal DesktopWebView(DesktopWindow parent)
+    internal DesktopWebView(DesktopWindow parent, DocumentSession document)
     {
         this.parent = parent;
+        this.document = document;
         Id = parent.WebViewId;
         IsPrimary = true;
         Lifetime = parent.Lifetime;
@@ -47,7 +48,7 @@ public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
     public DesktopWindow Parent => Volatile.Read(ref parent);
     public bool IsClosed => IsPrimary ? Parent.IsClosed : Volatile.Read(ref closed) != 0;
     public CancellationToken Lifetime { get; }
-    public CancellationToken DocumentLifetime => IsPrimary ? Parent.DocumentLifetime : document!.Lifetime;
+    public CancellationToken DocumentLifetime => document.Lifetime;
     /// <summary>Captures this view's current ownership independently of its page's navigation/readiness.
     /// Compose IsCurrent and Lifetime with UiExecutionContext.Constrain for every selected-view operation.</summary>
     public WebViewOwnershipAdmission CaptureOwnership()
@@ -72,15 +73,15 @@ public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
             Volatile.Write(ref deferredDocumentCommit, 1);
             return DocumentActivation.Deferred;
         }
-        return document!.Commit(uri, nonce, features);
+        return document.Commit(uri, nonce, features);
     }
     public IWebViewHost Host => IsPrimary ? Parent.Host.WebView : hostReady.Task.IsCompletedSuccessfully ? hostReady.Task.Result
         : throw new InvalidOperationException("The native WebView is not ready.");
     public IUiDispatcher Dispatcher => Parent.Dispatcher;
     internal WebViewCallbacks Callbacks { get; } = null!;
     internal void Attach(IChildWebViewHost host) => hostReady.TrySetResult(host);
-    internal void CreationFailed(Exception error) { document?.Invalidate(); hostReady.TrySetException(error); }
-    public bool IsDocumentCurrent(string epoch) => !IsClosed && (IsPrimary ? Parent.IsDocumentCurrent(epoch) : document!.IsCurrent(epoch));
+    internal void CreationFailed(Exception error) { document.Invalidate(); hostReady.TrySetException(error); }
+    public bool IsDocumentCurrent(string epoch) => !IsClosed && document.IsCurrent(epoch);
     string IDocumentOwner.WindowId => Parent.Id;
     string IDocumentOwner.WebViewId => Id;
     Uri IDocumentOwner.LocalBase => Parent.LocalBase;
@@ -218,8 +219,8 @@ public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
                 BeginInputTransition();
                 Interlocked.Increment(ref ownershipGeneration);
                 invalidated = true;
-                reactivate = document!.CurrentEpoch is not null;
-                document!.Invalidate();
+                reactivate = document.CurrentEpoch is not null;
+                document.Invalidate();
                 using var scope = UiExecutionContext.Suppress();
                 return host.ReparentAsync(target, bounds);
             }, beforeAdmission).ConfigureAwait(false);
@@ -306,7 +307,7 @@ public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
                 if (closing is not null) return closing;
                 if (Interlocked.Exchange(ref closed, 1) != 0) return Task.CompletedTask;
                 ClearInputEvents();
-                document!.Invalidate();
+                document.Invalidate();
                 _ = CancelLifetimeAsync();
                 return closing = CloseCommittedAsync();
             }
@@ -343,7 +344,7 @@ public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
         Interlocked.Exchange(ref nativeClosed, 1);
         Interlocked.Exchange(ref closed, 1);
         ClearInputEvents();
-        document!.Invalidate();
+        document.Invalidate();
         _ = CancelLifetimeAsync();
         Parent.RemoveChild(this);
         Parent.Session.RemoveWebView(this);

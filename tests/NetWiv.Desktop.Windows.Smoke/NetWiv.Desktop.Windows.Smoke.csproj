@@ -5,6 +5,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/ScriptEvaluationSmoke.cs" Link="ScriptEvaluationSmoke.cs" />
     <ProjectReference Include="../../src/NetWiv.Desktop.Windows/NetWiv.Desktop.Windows.csproj" />
     <ProjectReference Include="../../src/NetWiv.Desktop.Bindings/NetWiv.Desktop.Bindings.csproj" />
     <ProjectReference Include="../../src/NetWiv.Desktop.Services/NetWiv.Desktop.Services.csproj" />

@@ -21,7 +21,7 @@ public sealed partial class DesktopWindow : IAsyncDisposable, IDocumentOwner
         this.closeDeferralTimeout = closeDeferralTimeout ?? TimeSpan.FromSeconds(30);
         Lifetime = closedLifetime.Token;
         document = new DocumentSession(this, endpoints, permissions);
-        WebView = new DesktopWebView(this);
+        WebView = new DesktopWebView(this, document);
         Callbacks = new WebViewCallbacks
         {
             CommitDocument = (uri, nonce, features) => { using var scope = UiExecutionContext.Suppress(); WebView.InvalidateInputEvents(); return document.Commit(uri, nonce, features); },

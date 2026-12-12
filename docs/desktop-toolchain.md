@@ -221,6 +221,35 @@ Windows의 기본 프로필은 창마다 분리한 임시 디렉터리다. 창�
 [WebView2의 종료 이벤트](https://learn.microsoft.com/en-us/dotnet/api/microsoft.web.webview2.core.corewebview2environment.browserprocessexited)는
 엔진 리소스 해제가 끝났음을 알리지만, 일정 시간 안의 종료를 보장하지 않는다.
 
+## WebView에서 JavaScript 결과 받기
+
+호스트 C# 코드에서는 기본 뷰와 자식 뷰 모두 `DesktopWebView.EvaluateScriptAsync`를
+사용한다. 기존 `EvaluateAsync`는 결과가 필요 없는 문장 실행에 그대로 사용할 수 있다.
+
+```csharp
+var result = await window.WebView.EvaluateScriptAsync(
+    "Promise.resolve({ title: document.title })", cancellationToken);
+var title = result.GetProperty("title").GetString();
+```
+
+표현식 하나를 전달하며 여러 문장은 `(() => { return 42; })()` 형태로 감싼다.
+반환된 Promise를 기다리고 JSON 값을 `JsonElement`로 돌려준다. `undefined`는
+JSON `null`로 변환한다. 순환 참조·BigInt·예외·Promise 거부는
+`NetWiv.Desktop.JavaScriptException`으로 전달하며 가능한 경우 `Name`, `Message`,
+`JavaScriptStackTrace`를 보존한다. 엔진이 구문 오류를 보고하지 않고 시작 확인도
+보내지 않으면 5초 후 `JavaScriptEvaluationError`로 처리한다.
+
+문서가 아직 준비되지 않았거나 뷰가 닫힌 경우 `InvalidOperationException`이 발생한다.
+첫 문서가 준비된 후 다시 호출한다. 한 문서에서 동시에 최대 64개를 처리하며
+응답은 직렬화된 IPC 메시지 전체 기준 1 MiB, 결과 JSON 깊이는 64로 제한한다.
+호출자 취소·문서 교체·뷰 닫기·앱 종료 시 대기를 취소한다. 이미 실행된 효과는
+유지되며 Promise 자체의 완료 시간에는 제한이 없으므로 필요한 경우 호출자가
+시간 제한을 지정한다.
+
+호스트가 신뢰하는 코드만 전달한다. 문서 endpoint 실행 중에는 호출할 수 없다.
+페이지의 CSP에 `unsafe-eval`을 추가할 필요가 없다. 결과는 해당 문서에서
+보낸 데이터이므로 권한 판정에 사용하지 않는다.
+
 ## 자산
 
 `AssetBundle.FromDirectory`는 신뢰하는 앱 빌드 폴더를 시작할 때 읽는다. 브라우저

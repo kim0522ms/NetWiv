@@ -6,6 +6,7 @@ using NetWiv.Desktop;
 using NetWiv.Desktop.Linux;
 
 if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Run this smoke on Linux with GTK3/WebKitGTK 4.1 and a display.");
+if (args is ["--script-evaluation"]) { ScriptEvaluationSmoke.Run(new LinuxDesktopBackend()); return; }
 if (args.SequenceEqual(new[] { "--synthetic-dispatcher-pressure" })) { DispatcherPressureChecks.Run(); return; }
 if (args.SequenceEqual(new[] { "--synthetic-focus-policy" })) { FocusChecks.Run(); return; }
 if (args.SequenceEqual(new[] { "--synthetic-events-create" })) { EventChecks.Run(); CreationChecks.Run(); return; }

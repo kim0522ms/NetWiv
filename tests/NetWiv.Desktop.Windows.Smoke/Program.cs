@@ -13,6 +13,7 @@ internal static partial class Program
     {
         try
         {
+            if (args is ["--script-evaluation"]) return ScriptEvaluationSmoke.Run(new WindowsDesktopBackend());
             if (args.Length == 1 && args[0] == "--window-state-persistence") { RunWindowStatePersistence(); Console.WriteLine("PASS: published native window-state persistence across processes"); return 0; }
             if (args.Length == 4 && args[0] == "--window-state-phase") { RunWindowStatePhase(args[1], args[2], args[3]); return 0; }
             if (args.Length == 1 && args[0] == "--restart-check") { RunRestartCheck(); Console.WriteLine("PASS: published native application restart"); return 0; }

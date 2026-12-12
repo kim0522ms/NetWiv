@@ -118,6 +118,11 @@ jobs:
               $binary = Join-Path (Resolve-Path $output) "$project${{ matrix.exe }}"
               if ($IsLinux) { bash scripts/run-desktop-x11.sh $binary } else { & $binary }
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              if ($project -ne 'NetWiv.Security.Vault.Tests') {
+                if ($IsLinux) { bash scripts/run-desktop-x11.sh $binary --script-evaluation }
+                else { & $binary --script-evaluation }
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              }
               if ($project -eq 'NetWiv.Desktop.Linux.Smoke') {
                 bash scripts/run-desktop-x11.sh $binary --navigation-failures
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

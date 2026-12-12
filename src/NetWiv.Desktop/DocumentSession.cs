@@ -97,6 +97,7 @@ internal sealed partial class DocumentSession
             documentLifetime = null;
             abandoned = pending.Values.ToArray();
             pending.Clear();
+            evaluations.Clear();
         }
         foreach (var request in abandoned) request.Cancel();
         if (oldLifetime is not null) _ = RevokeDocumentAsync(oldLifetime);
@@ -140,6 +141,11 @@ internal sealed partial class DocumentSession
                 if (native.Frame == NativeFrameKind.MainFrame && native.Source is null) return;
                 if (native.Source is not null && !EndpointPermissions.SameOrigin(native.Source, source)) return;
                 origin = source;
+                if (type == "script-result")
+                {
+                    if (evaluations.TryGetValue(id, out var evaluation)) evaluation.Receive(root);
+                    return;
+                }
                 if (type == "cancel")
                 {
                     pending.TryGetValue(id, out request);
@@ -357,6 +363,7 @@ internal sealed partial class DocumentSession
         type = "";
         if (!root.TryGetProperty("type", out var value) || value.ValueKind != JsonValueKind.String) return false;
         if (value.ValueEquals("invoke"u8)) type = "invoke";
+        else if (value.ValueEquals("script-result"u8)) type = "script-result";
         else if (value.ValueEquals("stream"u8)) type = "stream";
         else if (value.ValueEquals("upload"u8)) type = "upload";
         else if (value.ValueEquals("credit"u8)) type = "credit";

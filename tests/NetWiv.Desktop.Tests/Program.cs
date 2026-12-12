@@ -14,6 +14,8 @@ if (args is ["--print-bootstrap"] or ["--print-bootstrap-binary"])
 var tests = new (string Name, Action Run)[]
 {
     ("dispatcher queues on owner and preserves accepted cancellation semantics", DispatcherAdmission),
+    ("script results require a live document and cancel before queued execution", ScriptAdmission),
+    ("script results authenticate replies and retire pending evaluations on navigation", ScriptReplies),
     ("dispatcher bounds work and completes rejected work during shutdown", DispatcherShutdown),
     ("dispatcher contains wake and posted callback failures", DispatcherFaults),
     ("dispatcher concurrent producers cannot lose wakeups", DispatcherConcurrency),
@@ -52,6 +54,52 @@ foreach (var test in tests)
     Console.WriteLine("PASS " + test.Name);
 }
 Console.WriteLine($"PASS {tests.Length} desktop core checks");
+
+static void ScriptAdmission()
+{
+    using var f = new Fixture();
+    var view = f.Window.WebView;
+    using (UiExecutionContext.Constrain(() => true, CancellationToken.None))
+        Throws<InvalidOperationException>(() => view.EvaluateScriptAsync("1").GetAwaiter().GetResult());
+    using var caller = new CancellationTokenSource();
+    var queued = view.EvaluateScriptAsync("1", caller.Token);
+    caller.Cancel();
+    f.Until(() => queued.IsCompleted);
+    var early = view.EvaluateScriptAsync("2", caller.Token);
+    f.Dispatcher.Drain();
+    Check(queued.IsCanceled && early.IsCanceled && f.Host.Evaluations.Count == 0, "Canceled evaluation reached the engine.");
+    f.Window.Invalidate();
+    Throws<InvalidOperationException>(() => view.EvaluateScriptAsync("3").GetAwaiter().GetResult());
+}
+
+static void ScriptReplies()
+{
+    using var f = new Fixture();
+    var view = f.Window.WebView;
+    var first = view.EvaluateScriptAsync("40+2");
+    f.Until(() => f.Host.Evaluations.Count == 1);
+    var script = f.Host.Evaluations.Single();
+    var id = script.Split("const id = \"", StringSplitOptions.None)[1].Split('"')[0];
+    var activation = f.Activation;
+    void Reply(string token, NativeFrameKind frame, Uri source, int value = 0)
+    {
+        var json = $$"""{"version":1,"type":"script-result","id":"{{id}}","epoch":"{{activation.Epoch}}","capability":"{{token}}","json":"{{value}}"}""";
+        f.Window.Callbacks.MessageReceived(new(json, source, frame));
+    }
+    Reply("wrong", NativeFrameKind.MainFrame, Fixture.Local);
+    Reply(activation.Capability, NativeFrameKind.Subframe, Fixture.Local);
+    Reply(activation.Capability, NativeFrameKind.MainFrame, new Uri("https://foreign.invalid/"));
+    Check(!first.IsCompleted, "A foreign message completed a script evaluation.");
+    Reply(activation.Capability, NativeFrameKind.MainFrame, Fixture.Local, 42);
+    f.Until(() => first.IsCompleted);
+    Check(first.GetAwaiter().GetResult().GetInt32() == 42, "Lost script result.");
+    var pending = Enumerable.Range(0, 64).Select(_ => view.EvaluateScriptAsync("0")).ToArray();
+    Throws<InvalidOperationException>(() => view.EvaluateScriptAsync("0").GetAwaiter().GetResult());
+    f.Activate(Fixture.Local);
+    f.Until(() => pending.All(task => task.IsCompleted));
+    Check(pending.All(task => task.IsCanceled), "A replacement document retained a script evaluation.");
+    Check(!f.Host.Evaluations.Any(code => code.Contains("const id =") && code != script), "Stale code ran in the replacement document.");
+}
 
 static void DispatcherAdmission()
 {

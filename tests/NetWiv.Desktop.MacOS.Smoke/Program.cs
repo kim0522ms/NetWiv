@@ -8,6 +8,7 @@ if (!OperatingSystem.IsMacOS() || System.Runtime.InteropServices.RuntimeInformat
     Console.Error.WriteLine("UNAVAILABLE: this smoke requires an interactive macOS arm64 session.");
     return 2;
 }
+if (args is ["--script-evaluation"]) return ScriptEvaluationSmoke.Run(new MacOSDesktopBackend());
 if (args.Contains("--activation-startup", StringComparer.Ordinal)) return MacActivationSmoke.Run();
 if (args.Contains("--focus-policy", StringComparer.Ordinal)) return MacFocusSmoke.Run(args.Contains("--active-focus", StringComparer.Ordinal));
 if (args.Contains("--focus-entry", StringComparer.Ordinal)) return MacFocusEntryChecks.Run(args.Contains("--wait-for-activation", StringComparer.Ordinal));

@@ -10,6 +10,9 @@ internal static class ConsumerProcess
         foreach (var argument in command.Arguments) info.ArgumentList.Add(argument);
         // Only fixture children ignore a host override; their NuGet.Config selects a fresh cache.
         info.Environment.Remove("NUGET_PACKAGES");
+        // The SDK caches local tool paths by version, even after a previous fixture was deleted.
+        if (command.FileName == "dotnet" && command.Arguments is ["tool", "restore" or "run", ..])
+            info.Environment["DOTNET_CLI_HOME"] = Path.Combine(directory, ".netwiv", "cli");
         return info;
     }
 

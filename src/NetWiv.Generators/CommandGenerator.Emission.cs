@@ -179,6 +179,9 @@ public sealed partial class CommandGenerator
             .AppendLine("(global::NetWiv.InvokeContext context, global::System.Text.Json.JsonElement arguments, global::System.Threading.CancellationToken cancellationToken)");
         builder.AppendLine("        {");
 
+        if (command.Parameters.Any(static parameter => parameter.Injection == "Body"))
+            builder.AppendLine("            if (!context.Request.Body().IsBinary) throw new global::NetWiv.InvokeException(\"This command requires a binary request body.\");");
+
         for (var parameterIndex = 0; parameterIndex < command.Parameters.Length; parameterIndex++)
         {
             var parameter = command.Parameters[parameterIndex];
@@ -284,6 +287,7 @@ public sealed partial class CommandGenerator
                     "AppHandle" => "context.App",
                     "InvokeContext" => "context",
                     "Request" => "context.Request",
+                    "Body" => "context.Request.Body().Bytes",
                     "CancellationToken" => "cancellationToken",
                     _ => "value_" + parameterIndex.ToString(CultureInfo.InvariantCulture),
                 });

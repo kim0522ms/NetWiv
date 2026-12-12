@@ -67,7 +67,11 @@ internal static class OsPluginTests
                 Assert.Equal(allowed ? "ok" : "error", response.Headers!["Tauri-Response"]);
                 if (allowed) Assert.Equal(JsonValue.From(command == "locale" ? System.Globalization.CultureInfo.CurrentCulture.Name
                     : Environment.MachineName).GetRawText(), GuestIpc.Body(response));
-                else Assert.Contains("not allowed", GuestIpc.Body(response));
+                else
+                {
+                    Assert.Contains(guarded.Handle.DebugAssertions && policy == "deny" ? "explicitly denied" : "not allowed", GuestIpc.Body(response));
+                    if (guarded.Handle.DebugAssertions && policy == "deny") Assert.Contains("permission: os:deny-" + command, GuestIpc.Body(response));
+                }
             }
         }
 

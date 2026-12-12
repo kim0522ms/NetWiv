@@ -72,6 +72,10 @@ are not exported. Consumers deliberately installing upstream code are outside th
 supported contract; the export map is not a security sandbox. Backend authorization
 remains authoritative. Internal wire names are implementation details.
 
+For native file-drop payloads, WebView-local physical coordinates, zoom-aware
+DOM hit testing, and the Windows HTML drag-and-drop trade-off, see
+[desktop drag and drop](drag-and-drop.md).
+
 ## Desktop boundary
 
 Mobile targets and the updater runtime are excluded, not deferred. Core exports
@@ -89,6 +93,39 @@ platforms. macOS SDK sandbox/bookmark APIs are separate and unchanged.
 Neither `isTauri` nor `isNetWiv` is exported or injected as a window marker.
 No replacement detection helper or runtime version API is introduced.
 `app.getVersion()` continues to return the application's version.
+
+## Cancellable commands and binary requests
+
+`invoke`, `invokeJson`, `invokeBinary` and generated JavaScript command wrappers
+accept `InvokeOptions.signal`:
+
+```ts
+import { invoke, Channel } from '@netwiv/api/core';
+const controller = new AbortController();
+const updates = new Channel<string>();
+updates.onmessage = value => console.log(value);
+const completion = invoke('watch', { updates }, { signal: controller.signal });
+// When the user stops this operation:
+controller.abort();
+try { await completion; } catch (error) {
+  if (!(error instanceof DOMException && error.name === 'AbortError')) throw error;
+}
+```
+
+Aborting rejects the frontend promise with `AbortError` and requests cancellation
+of that invocation's injected C# `CancellationToken`. Another invocation, including
+one using the same command, remains active. A pre-aborted signal does not dispatch
+the command. Handlers must observe the token and dispose their channels/resources;
+abort does not roll back side effects or guarantee that a handler has finished.
+The command promise provides completion/error and `Channel<T>` provides updates;
+there is no automatic `IAsyncEnumerable<T>` frontend mapping.
+
+`invokeBinary<T>(command, args, body, options?)` sends JSON arguments and one
+`ArrayBuffer` or `Uint8Array` to a generated `[Body] ReadOnlyMemory<byte>` parameter.
+See [generated bindings](frontend-generator.md#integer-dictionary-keys-and-binary-requests)
+for examples, factory injection and transport boundaries. Ordinary capabilities
+still apply. A matching SDK/runtime is required; older runtimes reject these new
+operations explicitly instead of ignoring cancellation or changing body encoding.
 
 ## Installation and migration
 

@@ -212,6 +212,10 @@ jobs:
           ./artifacts/ci/desktop-aot/NetWiv.Desktop.Smoke.exe --lifetime-smoke default
           ./artifacts/ci/desktop-aot/NetWiv.Desktop.Smoke.exe --lifetime-smoke resident
           ./artifacts/ci/desktop-aot/NetWiv.Desktop.Smoke.exe --exit-request-smoke
+          ./artifacts/ci/desktop-aot/NetWiv.Desktop.Smoke.exe --fs-guest-smoke
+          for mode in --backend-invocation-smoke --script-evaluation-smoke --file-path-smoke --file-path-timeout-smoke; do
+            ./artifacts/ci/desktop-aot/NetWiv.Desktop.Smoke.exe "$mode"
+          done
 
       - name: Windows managed lifetime and persistent WebView profiles
         if: runner.os == 'Windows'
@@ -222,6 +226,10 @@ jobs:
           ./artifacts/ci/desktop-managed/NetWiv.Desktop.Smoke.exe --lifetime-smoke default
           ./artifacts/ci/desktop-managed/NetWiv.Desktop.Smoke.exe --lifetime-smoke resident
           ./artifacts/ci/desktop-managed/NetWiv.Desktop.Smoke.exe --exit-request-smoke
+          ./artifacts/ci/desktop-managed/NetWiv.Desktop.Smoke.exe --fs-guest-smoke
+          for mode in --backend-invocation-smoke --script-evaluation-smoke --file-path-smoke --file-path-timeout-smoke; do
+            ./artifacts/ci/desktop-managed/NetWiv.Desktop.Smoke.exe "$mode"
+          done
           pwsh -NoProfile -File scripts/test-windows-webview-profile.ps1 -ManagedDirectory artifacts/ci/desktop-managed -AotDirectory artifacts/ci/desktop-aot
 
       - name: Managed Blazor Hybrid native WebView
@@ -231,12 +239,14 @@ jobs:
           executable="$PWD/artifacts/ci/blazor-managed/NetWiv.BlazorHybrid.Aot.Tests${{ matrix.exe }}"
           if [[ "$RUNNER_OS" == Linux ]]; then
             xvfb-run -a -s '-screen 0 1280x800x24' bash scripts/run-linux-smoke-desktop.sh "$executable" x11 --managed-host --native-webview --back-forward
+            xvfb-run -a -s '-screen 0 1280x800x24' bash scripts/run-linux-smoke-desktop.sh "$executable" x11 --managed-host --multi-webview
             xvfb-run -a -s '-screen 0 1280x800x24' bash scripts/run-linux-smoke-desktop.sh "$executable" x11 --managed-rcl --native-webview
             xvfb-run -a -s '-screen 0 1280x800x24' bash scripts/run-linux-smoke-desktop.sh "$executable" x11 --transport-navigation
             xvfb-run -a -s '-screen 0 1280x800x24' bash scripts/run-linux-smoke-desktop.sh "$executable" x11 --registered-ipc
             xvfb-run -a -s '-screen 0 1280x800x24' bash scripts/run-linux-smoke-desktop.sh "$executable" x11 --hostless-ipc
           else
             "$executable" --managed-host --native-webview --back-forward
+            "$executable" --managed-host --multi-webview
             "$executable" --managed-rcl --native-webview
             "$executable" --registered-ipc
           fi
@@ -249,10 +259,12 @@ jobs:
           "$executable"
           if [[ "$RUNNER_OS" == Linux ]]; then
             xvfb-run -a -s '-screen 0 1280x800x24' bash scripts/run-linux-smoke-desktop.sh "$executable" x11 --native-webview --back-forward
+            xvfb-run -a -s '-screen 0 1280x800x24' bash scripts/run-linux-smoke-desktop.sh "$executable" x11 --multi-webview
             xvfb-run -a -s '-screen 0 1280x800x24' bash scripts/run-linux-smoke-desktop.sh "$executable" x11 --registered-ipc
             xvfb-run -a -s '-screen 0 1280x800x24' bash scripts/run-linux-smoke-desktop.sh "$executable" x11 --hostless-ipc
           else
             "$executable" --native-webview --back-forward
+            "$executable" --multi-webview
             "$executable" --registered-ipc
           fi
 
@@ -270,6 +282,12 @@ jobs:
           done
           xvfb-run -a -s '-screen 0 1280x800x24' \
             bash scripts/run-linux-smoke-desktop.sh "$(realpath artifacts/ci/desktop-aot/NetWiv.Desktop.Smoke)" x11 --exit-request-smoke
+          xvfb-run -a -s '-screen 0 1280x800x24' \
+            bash scripts/run-linux-smoke-desktop.sh "$(realpath artifacts/ci/desktop-aot/NetWiv.Desktop.Smoke)" x11 --fs-guest-smoke
+          for mode in --backend-invocation-smoke --script-evaluation-smoke; do
+            xvfb-run -a -s '-screen 0 1280x800x24' \
+              bash scripts/run-linux-smoke-desktop.sh "$(realpath artifacts/ci/desktop-aot/NetWiv.Desktop.Smoke)" x11 "$mode"
+          done
 
       - name: Build Linux managed dialog regression host
         if: runner.os == 'Linux'
@@ -313,6 +331,9 @@ jobs:
           ./artifacts/ci/desktop-aot/NetWiv.Desktop.Smoke --lifetime-smoke default
           ./artifacts/ci/desktop-aot/NetWiv.Desktop.Smoke --lifetime-smoke resident
           ./artifacts/ci/desktop-aot/NetWiv.Desktop.Smoke --exit-request-smoke
+          ./artifacts/ci/desktop-aot/NetWiv.Desktop.Smoke --fs-guest-smoke
+          ./artifacts/ci/desktop-aot/NetWiv.Desktop.Smoke --backend-invocation-smoke
+          ./artifacts/ci/desktop-aot/NetWiv.Desktop.Smoke --script-evaluation-smoke
 
       - name: Publish macOS isolation smoke with NativeAOT
         if: runner.os == 'macOS'
@@ -425,6 +446,7 @@ jobs:
             tests/NetWiv.Isolation.Smoke/*.test.mjs \
             compatibility/scripts/upstream-test-inventory.test.mjs \
             native/netwiv-native/src/runtime/ipc.test.mjs \
+            native/netwiv-native/src/runtime/script_evaluation.test.mjs \
             native/license-provenance.test.mjs
       - name: Windows owned-host cleanup tests
         if: runner.os == 'Windows' && matrix.group == 'contracts'
@@ -476,7 +498,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: '24'
+          node-version: '^24.15.0'
       - name: Frontend API runtime tests
         run: |
           npm ci --prefix packages/api --no-audit --no-fund

@@ -73,6 +73,11 @@ dotnet publish tests/NetWiv.Desktop.Smoke -c Release -r win-x64
 # On Linux, use -r linux-x64; on macOS, use -r osx-arm64.
 ```
 
+Repository .NET 8 NativeAOT executables default to the patched 8.0.34 compiler
+and runtime through `Directory.Build.targets`, including the CLI and smoke hosts.
+Explicit `RuntimeFrameworkVersion` selections and other target frameworks retain
+their own versions. NuGet vulnerability auditing remains enabled.
+
 On macOS, keep `App.Run()` on the process's original main thread and use a
 logged-in desktop session with an awake display. A sleeping display may be online
 while CoreGraphics reports no active monitors, causing the desktop smoke's
@@ -93,6 +98,32 @@ Run the published executable in a desktop session. Set
 alone is not a GUI test. See [conformance](../tests/conformance/README.md),
 [isolation](isolation.md) and [consumer verification](frontend-generator.md#verification)
 for separate validation paths.
+
+Run `NetWiv.Desktop.Smoke --fs-guest-smoke` from both managed and NativeAOT
+outputs to check the shipped frontend file API against the real WebView bridge.
+It covers UTF-8/UTF-16 text and lines, empty files, omitted write options,
+binary preservation, append/exclusive creation, generated command error messages
+and typed backend events with exact large-integer payloads.
+The fixture uses synthetic files and removes its owned temporary directory.
+
+Run `NetWiv.Desktop.Smoke --command-interop-smoke` and
+`--command-interop-isolation-smoke` from both managed and NativeAOT outputs.
+These checks use the shipped frontend SDK and generated C# handlers to verify
+integer dictionary keys, 12 MiB binary requests with Unicode metadata, two
+independent cancellable channels and command errors through the real WebView.
+The second mode enables the encrypted isolation transport. Headless checks are
+available with `dotnet run --project tests/NetWiv.Core.Tests -- --filter "command interop"`;
+they also cover malformed frames, ownership, permissions and message fallback.
+
+On Windows, `NetWiv.Desktop.Smoke --file-path-smoke` checks `core.getFilePath`
+through the shipped frontend and WebView2 AdditionalObjects bridge in managed
+and NativeAOT outputs. Its hidden WebView uses an isolated temporary profile and
+loopback DevTools connection to supply an owned synthetic file to a file input.
+The host compares the returned path in memory. This checks browser-backed File
+resolution and rejection/permission boundaries; it does not verify OS drag or
+file-chooser interactions. Use `--file-path-interactive` for those interactions,
+HTML5 reordering and the native-drop comparison. Complete its displayed steps
+in a Windows desktop session; do not count generated DOM events as OS drops.
 
 On Windows, run the managed and NativeAOT desktop smoke executables with
 `--notification-smoke` to exercise a windowless native notification request and
@@ -328,7 +359,10 @@ Validate package-only consumers against the exact packages intended for release,
 including NativeAOT execution, frontend IPC and installer lifecycle on each
 supported platform. The Windows package-consumer check runs each managed
 deployment from a separate copy, keeping WebView2 profile locks out of the
-build output that the next deployment mode cleans. State the checks performed,
+build output that the next deployment mode cleans. On macOS, it resolves the
+temporary workspace to its physical path before building so successive consumers
+use the same MSBuild paths for shared Razor library outputs.
+State the checks performed,
 results, skips and missing dependencies in the PR; do not add evidence collection
 or report storage to code or CI/CD.
 See [support and validation](implementation-status.md) for outstanding coverage.

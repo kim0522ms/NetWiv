@@ -219,9 +219,12 @@ public sealed partial class AppHandle : IDisposable
     public Task<string> ResolveDirectoryAsync(int directory, string? path = null, CancellationToken cancellationToken = default) =>
         _runtime.ResolveDirectoryAsync(directory, path, Metadata.Identifier, cancellationToken);
 
-    internal async ValueTask<RuntimeInvokeResponse> InvokePlatformAsync(string command, JsonElement args, InvokeContext context, CancellationToken cancellationToken) =>
-        await _runtime.InvokeResponseAsync(command, args, new RuntimeCommandContext(context.WebviewLabel, context.Source,
+    internal async ValueTask<RuntimeInvokeResponse> InvokePlatformAsync(string command, JsonElement args, InvokeContext context, CancellationToken cancellationToken)
+    {
+        RequireGuestOrTrustedBackend(context);
+        return await _runtime.InvokeResponseAsync(command, args, new RuntimeCommandContext(context.WebviewLabel, context.Source,
             true, context.WindowLabel, context.Scope, context.DocumentId, context.IsTrusted), cancellationToken);
+    }
 
     public void Emit(string eventName, JsonElement payload, string? label = null)
         => Emit(eventName, payload, label is null ? RuntimeEventTarget.Any : new("AnyLabel", label));
@@ -275,6 +278,17 @@ public sealed partial class AppHandle : IDisposable
                 "tauri://focus" or "tauri://blur" or "tauri://scale-change" or "tauri://theme-changed")
                 EmitMatching(runtimeEvent.EventName, runtimeEvent.Payload, target, listener => listener.Kind == "Any" ||
                     listener.Kind is "Window" or "WebviewWindow" && listener.Label == target.Label);
+            else if (target.Kind == "Webview" && runtimeEvent.EventName is
+                "tauri://drag-enter" or "tauri://drag-over" or "tauri://drag-drop" or "tauri://drag-leave")
+            {
+                string? parentWindow;
+                lock (_registryGate)
+                    parentWindow = target.Label is not null && _webviews.TryGetValue(target.Label, out var view)
+                        ? view.ParentWindowLabel : null;
+                EmitMatching(runtimeEvent.EventName, runtimeEvent.Payload, target, listener =>
+                    RuntimeEventTarget.Matches(listener, target) || parentWindow is not null &&
+                    listener.Kind is "Window" or "WebviewWindow" && listener.Label == parentWindow);
+            }
             else Emit(runtimeEvent.EventName, runtimeEvent.Payload, target);
         },
         _assetResolver,
@@ -382,9 +396,12 @@ public sealed partial class AppHandle : IDisposable
         string command,
         JsonElement args,
         InvokeContext context,
-        CancellationToken cancellationToken) =>
-        _runtime.InvokeAsync(command, args,
+        CancellationToken cancellationToken)
+    {
+        RequireGuestOrTrustedBackend(context);
+        return _runtime.InvokeAsync(command, args,
             new RuntimeCommandContext(context.WebviewLabel, context.Source, true, context.WindowLabel, context.Scope, context.DocumentId, context.IsTrusted), cancellationToken);
+    }
 
     private async void OnRuntimeMessage(RuntimeMessage message)
     {
@@ -404,6 +421,11 @@ public sealed partial class AppHandle : IDisposable
 
             try
             {
+                if (root.TryGetProperty("__NETWIV_CONTROL__", out var control))
+                {
+                    RunCallback(message.WebviewLabel, callback, ControlInvocation(message, control), message.DocumentId);
+                    return;
+                }
                 var command = root.GetProperty("cmd").GetString() ?? throw new InvokeException("IPC command is missing.");
                 var args = root.TryGetProperty("payload", out var payload) ? payload.Clone() : JsonValue.EmptyObject;
                 var fallback = root.TryGetProperty("options", out var transportOptions) && transportOptions.ValueKind == JsonValueKind.Object &&
@@ -411,7 +433,18 @@ public sealed partial class AppHandle : IDisposable
                 var isBinary = Isolation is not null
                     ? args.GetProperty("contentType").GetString() == "application/octet-stream"
                     : root.TryGetProperty("__NETWIV_BODY_TYPE__", out var bodyType) ? bodyType.GetString() == "application/octet-stream" : args.ValueKind == JsonValueKind.Array;
-                if (Isolation is not null) args = Isolation.Decrypt(args);
+                var binaryFrame = transportOptions.ValueKind == JsonValueKind.Object &&
+                    transportOptions.TryGetProperty("__netwivBinary", out var frameFlag) && frameFlag.ValueKind == JsonValueKind.True;
+                InvokeBody? framedBody = null;
+                if (binaryFrame)
+                {
+                    if (Isolation is not null && args.GetProperty("contentType").GetString() != BinaryInvocation.ContentType)
+                        throw new InvokeException("Invalid isolated binary invocation.");
+                    var frame = Isolation is null ? Convert.FromBase64String(args.GetString()!) : Isolation.DecryptBytes(args);
+                    try { (args, framedBody) = BinaryInvocation.Decode(frame); }
+                    finally { if (Isolation is not null) System.Security.Cryptography.CryptographicOperations.ZeroMemory(frame); }
+                }
+                else if (Isolation is not null) args = Isolation.Decrypt(args);
                 var jsonText = root.TryGetProperty("__NETWIV_JSON__", out var jsonMode) && jsonMode.ValueKind == JsonValueKind.True;
                 if (jsonText)
                 {
@@ -435,8 +468,9 @@ public sealed partial class AppHandle : IDisposable
                     headers["tauri-invoke-key"] = _invokeKey;
                     headers["origin"] = message.Source.GetLeftPart(UriPartial.Authority);
                 }
-                var body = isBinary ? InvokeBody.FromBytes(args.EnumerateArray().Select(static item => item.GetByte()).ToArray()) : InvokeBody.FromJson(args);
-                var result = await InvokeCoreAsync(command, args, message.WindowLabel ?? message.WebviewLabel, message.WebviewLabel, message.Source, false, CancellationToken.None, message.DocumentId, new Request(body, headers));
+                var body = framedBody ?? (isBinary ? InvokeBody.FromBytes(args.EnumerateArray().Select(static item => item.GetByte()).ToArray()) : InvokeBody.FromJson(args));
+                var result = await InvokeCoreAsync(command, args, message.WindowLabel ?? message.WebviewLabel, message.WebviewLabel, message.Source, false, CancellationToken.None, message.DocumentId, new Request(body, headers),
+                    options.ValueKind == JsonValueKind.Object && options.TryGetProperty("__netwivInvocation", out var invocation) ? invocation.GetString() : null);
                 if (jsonText)
                 {
                     if (result.IsBinary) throw new InvokeException("invokeJson does not support binary responses; use invoke.");
@@ -469,7 +503,7 @@ public sealed partial class AppHandle : IDisposable
     }
 
     private async ValueTask<RuntimeInvokeResponse> InvokeCoreAsync(
-        string command, JsonElement args, string windowLabel, string webviewLabel, Uri source, bool trusted, CancellationToken cancellationToken, ulong documentId = 0, Request? request = null)
+        string command, JsonElement args, string windowLabel, string webviewLabel, Uri source, bool trusted, CancellationToken cancellationToken, ulong documentId = 0, Request? request = null, string? invocationTicket = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var authorization = trusted
@@ -483,7 +517,18 @@ public sealed partial class AppHandle : IDisposable
                 : $"Command {command} not allowed by ACL");
         }
 
-        var lifetime = BeginInvocation(webviewLabel, documentId, trusted, cancellationToken);
+        CancellationTokenSource lifetime;
+        lock (_invocationGate)
+        {
+            if (invocationTicket is not null)
+                cancellationToken = ClaimGuestCancellation(invocationTicket, webviewLabel, documentId, source);
+            try { lifetime = BeginInvocation(webviewLabel, documentId, trusted, cancellationToken); }
+            catch
+            {
+                if (invocationTicket is not null) ReleaseGuestCancellation(invocationTicket);
+                throw;
+            }
+        }
         try
         {
             lifetime.Token.ThrowIfCancellationRequested();
@@ -514,7 +559,11 @@ public sealed partial class AppHandle : IDisposable
                 throw new InvokeException($"Command {command} not found");
             return await _runtime.InvokeResponseAsync(command, args, new RuntimeCommandContext(webviewLabel, source, true, windowLabel, authorization.Scope, documentId, trusted), lifetime.Token);
         }
-        finally { EndInvocation(lifetime); }
+        finally
+        {
+            EndInvocation(lifetime);
+            if (invocationTicket is not null) ReleaseGuestCancellation(invocationTicket);
+        }
     }
 
     private void RunInvokeCallback(string webviewLabel, uint callbackId, RuntimeInvokeResponse response, ulong documentId = 0)
@@ -539,6 +588,8 @@ public sealed partial class AppHandle : IDisposable
             pending = _invocations.Keys.ToArray();
         }
         foreach (var lifetime in pending) _ = CancelInvocation(lifetime);
+        ClearGuestCancellations();
+        CancelScriptEvaluations(closeAdmission: true);
         Isolation?.Dispose();
         _jsEventListeners.Clear();
         Events.Dispose();

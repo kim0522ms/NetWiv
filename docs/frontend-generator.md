@@ -39,14 +39,15 @@ the CLI. The exporter reads PE metadata, not a loaded assembly; module
 initializers, static constructors and app setup do not execute. It needs the
 managed DLL before NativeAOT compilation, not the final native executable.
 
-The output is `commands.js` plus `commands.d.ts`:
+The output is `commands.js` and `commands.d.ts`, plus the runtime-import-free
+`commands.factory.js` and its adjacent `commands.factory.d.ts` declaration:
 
 ```ts
 import { commands } from './generated/commands.js';
 const greeting = await commands.greet({ name: 'World' });
 ```
 
-Wrappers call `@netwiv/api/core` invoke and pass InvokeOptions through. The
+The default `commands` entry calls `@netwiv/api/core` invoke and passes InvokeOptions through. The
 desktop facade privately bundles the pinned Tauri implementation;
 see [the frontend SDK](frontend-api.md) for package setup and excluded APIs.
 Command names and argument keys are preserved exactly. No-argument
@@ -61,6 +62,47 @@ determine the wire name without executing code (`DTOXGEN011` otherwise).
 Runtime plugin registration has no such constant-name requirement.
 See [plugin commands](plugin-commands.md) for explicit runtime registration.
 
+### Tests and web previews
+
+The existing `commands.js` entry imports NetWiv's `invoke` and creates the same
+frozen command object through the factory. Tests and component previews can
+instead import the factory and supply an application-owned function:
+
+```ts
+import { createCommands } from './generated/commands.factory.js';
+import type { CommandInvoke } from './generated/commands.factory.js';
+
+const invoke: CommandInvoke = async <T,>(cmd: string) => {
+  if (cmd === 'greet') return { message: 'Hello, preview', count: 1 } as T;
+  throw new Error(`Unexpected command: ${cmd}`);
+};
+const commands = createCommands(invoke);
+const greeting = await commands.greet({ name: 'World' });
+```
+
+The factory module has no imports and does not load the NetWiv runtime. Its
+declarations use type-only imports; `ReturnType<typeof createCommands>` is
+`typeof commands` from the existing entry, including DTO results, no-argument
+commands, plugin routes and `InvokeOptions`. The supplied function receives the
+exact command name, argument object and options and owns its results and errors.
+This generic callback is a transport boundary: a mock must provide values matching
+the generated contract; the factory does not validate mock data at runtime.
+
+An injected function receives no NetWiv authorization. Capability checks and
+document-lifetime checks apply when calls reach NetWiv's real `invoke`. There is
+no runtime detection or automatic mock selection. For desktop use, continue
+importing `commands.js`, or explicitly pass `invoke` from `@netwiv/api/core` to
+`createCommands`.
+
+Both MSBuild and `netwiv bindings` export all four files without an additional
+property. Upgrade `NetWiv.Generators`, `NetWiv.Build` and the CLI together; older
+exporters do not extract factory metadata. Keep the factory beside `commands.js`
+when copying or bundling generated modules. Exporting an older assembly still
+produces its original two files and removes stale NetWiv-generated factory files.
+The exporter checks all generated destinations before changing any file and
+refuses to overwrite handwritten outputs. Handwritten factory files remain in
+place when exporting an older assembly that does not produce a factory.
+
 When upgrading an existing project, install the matching `@netwiv/api` package
 before regenerating bindings. The first facade is supplied as a portable local
 package in new starters; it does not require an unpublished npm registry release.
@@ -69,6 +111,61 @@ to use `@netwiv/api/core`; direct upstream imports are no longer supported. Remo
 the old frontend dependencies and runtime-detection guards as described in
 [the migration guide](frontend-api.md#installation-and-migration). Command names,
 permissions and backend registration remain unchanged.
+
+### Event payload types
+
+Register event-only DTOs explicitly; no dummy command is required:
+
+```csharp
+using NetWiv;
+using System.Text.Json.Serialization;
+
+[assembly: GenerateFrontendBindings]
+[assembly: CommandJsonContext(typeof(AppJsonContext))]
+[assembly: EventPayload("batch-progress", typeof(BatchProgress))]
+
+public sealed record BatchProgress(int Completed, int Total);
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(BatchProgress))]
+internal partial class AppJsonContext : JsonSerializerContext;
+```
+
+Emit using the same source-generated metadata, including under NativeAOT:
+
+```csharp
+app.Emit("batch-progress", new BatchProgress(3, 10), AppJsonContext.Default.BatchProgress);
+// EmitTo("main", "batch-progress", payload, typeInfo) targets one label.
+```
+
+`commands.d.ts` contains the event name-to-payload map and the DTO's output shape:
+
+```ts
+import { listen } from '@netwiv/api/event';
+import type { EventPayloads } from './generated/commands.js';
+
+const unlisten = await listen<EventPayloads['batch-progress']>('batch-progress', event => {
+  console.log(event.payload.completed, event.payload.total);
+});
+// Call unlisten() when the owning UI is disposed.
+```
+
+Registrations are local to the application assembly, require both assembly
+attributes above and `[JsonSerializable]` for each registered payload, and work
+without any commands. Duplicate event names or unsupported serializer mappings
+fail generation with `DTOXGEN009`. Naming policies, ignored properties and number
+handling follow the selected JSON context. Event `byte[]` payloads use ordinary
+JSON Base64 strings, including at the root; the command-specific byte-array
+codec does not apply. Preserve large integers with `WriteAsString` when JavaScript
+must retain their exact value.
+
+This is a compile-time payload map, not runtime event-name/type enforcement or
+a listener generator. Emit with the declared type and context; using different
+metadata can produce a different wire contract. Names still undergo the normal
+runtime event-name validation. C#-client-only builds do not emit this map.
+Generation does not grant permissions: frontend registration needs
+`core:event:allow-listen` and cleanup needs `core:event:allow-unlisten`.
+See [event delivery](csharp-api.md#event-delivery) for capability setup and lifetime.
 
 ### Typed C# client for .NET frontends
 
@@ -104,9 +201,9 @@ plugin assemblies. A command whose parameters and result are only `byte[]` or
 `JsonElement` (or none) needs no shared context.
 
 When `NetWivCSharpBindingsDirectory` is set and `NetWivFrontendBindingsDirectory`
-is not, the app emits only the C# client: `commands.js` and `commands.d.ts` are
-not generated, so wire types that the TypeScript mapping rejects (for example a
-custom `[JsonConverter]`) do not fail the app build. `netwiv bindings` reports
+is not, the app emits only the C# client: the command JavaScript modules and
+declarations are not generated, so wire types that the TypeScript mapping rejects
+(for example a custom `[JsonConverter]`) do not fail the app build. `netwiv bindings` reports
 that such an app has no JavaScript bindings.
 
 Method names are the C# method name plus `Async`; two methods with the same name
@@ -230,12 +327,53 @@ of old names such as `Dto17Output` with the corresponding named interface. Do no
 edit generated files. Callers that infer results from `commands` need no naming
 change. JavaScript command names, argument keys and JSON wire shapes are unchanged.
 
+## Integer dictionary keys and binary requests
+
+Dictionaries keyed by `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`
+or `ulong` export as `Record<string, TValue>`. JSON object keys are strings;
+keep them as strings in JavaScript to preserve large integer keys. System.Text.Json
+validates their range and syntax when binding C# arguments. Floating-point and enum
+keys remain unsupported by the frontend generator (`DTOXGEN009`).
+
+Use `[Body] ReadOnlyMemory<byte>` for one binary request body alongside ordinary
+JSON parameters:
+
+```csharp
+[Command("upload")]
+public static int Upload(string name, [Body] ReadOnlyMemory<byte> content)
+    => content.Length;
+```
+
+```ts
+const length = await commands.upload(
+  { name: file.name }, await file.arrayBuffer(), { signal: controller.signal });
+```
+
+The generated signature takes `(args, body, options?)`, including an empty `{}`
+argument object for commands with only a body. The body accepts `ArrayBuffer`
+or `Uint8Array`; convert a `Blob` explicitly with `arrayBuffer()`. Only one body
+is allowed, its C# type must be `ReadOnlyMemory<byte>`, and it cannot also use
+service injection. JSON-only requests to a body command are rejected.
+
+Generated factories containing body commands require a second binary invocation
+delegate: `createCommands(invoke, invokeBinary)`. Supply both functions from
+`@netwiv/api/core` for desktop use. The generated C# frontend client
+currently skips body commands with a diagnostic comment; its JSON bridge does not
+carry binary bodies. Binary response typing is outside this addition.
+
+These calls retain command registration, capabilities and document-lifetime
+checks. They use a binary frame for protocol IPC and base64 for message fallback
+and encrypted isolation envelopes, avoiding JSON number arrays for the body.
+Buffer allocation and copying remain; this is not a zero-copy or chunked upload API.
+Existing `byte[]` command serialization is unchanged. Update the runtime, generator
+and frontend SDK together before using this feature.
+
 ## Serialization and current boundaries
 
 - Command injection parameters (AppHandle, State, InvokeContext, cancellation)
   do not appear in JS arguments. Channel inputs use the official Channel type.
 - Primitive values, standard date/time/Guid/Uri strings, nullable values,
-  arrays, supported generic collections, string-keyed dictionaries and ordinary
+  arrays, supported generic collections, string/integer-keyed dictionaries and ordinary
   DTO properties have frontend shapes. Void commands resolve to JSON null.
 - Input/output DTO declarations are distinct. JSON names honor the default or
   all six built-in context naming policies and JsonPropertyName. JsonIgnore

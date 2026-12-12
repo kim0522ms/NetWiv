@@ -48,20 +48,24 @@ public static class BlazorExtensions
     }
 
     /// <summary>
-    /// Hosts Razor components in one existing webview. Configure services with
+    /// Hosts Razor components in one registered webview. Configure services with
     /// AddNetWivBlazorHybrid or AddNetWivBlazorHybridAot and supply a root provider through
     /// NetWiv.Hosting or UseServiceProvider.
     /// </summary>
     public static Builder UseBlazor(this Builder builder, IDesktopRuntime runtime, BlazorWebViewOptions options)
+        => UseBlazor(builder, runtime, [options]);
+
+    /// <summary>Registers Blazor pages for initial or runtime-created webviews with unique labels.</summary>
+    public static Builder UseBlazor(this Builder builder, IDesktopRuntime runtime, params BlazorWebViewOptions[] options)
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(runtime);
         ArgumentNullException.ThrowIfNull(options);
-        options.Validate();
+        var snapshot = BlazorDesktopRuntime.SnapshotOptions(options);
         // Register the private scheme with Core as well as the runtime so normal NetWiv IPC
         // recognizes this bundled origin. The runtime decorator serves its actual assets.
         builder.RegisterUriSchemeProtocol("netwiv-blazor", static (_, _) =>
             new AssetResponse(404, "text/plain", "Not found"u8.ToArray()));
-        return builder.UseRuntime(services => new BlazorDesktopRuntime(runtime, services, options));
+        return builder.UseRuntime(services => new BlazorDesktopRuntime(runtime, services, snapshot));
     }
 }

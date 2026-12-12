@@ -15,6 +15,9 @@ var tests = new List<(string Name, Func<Task> Run)>
 };
 if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
 {
+    tests.Add(("Hybrid registration may wait for a runtime-created webview", RuntimeTests.DeferredRegistration));
+    tests.Add(("Hybrid registrations reject duplicates and invalid collections before native startup", MultiWebviewTests.Registration));
+    tests.Add(("Hybrid webviews route independently and retire only their own scopes", MultiWebviewTests.RoutingAndRetirement));
     tests.Add(("Hybrid assets retain configured response policy and reject isolation", HybridSecurityTests.AssetsAndIsolation));
     tests.Add(("Hybrid transport rejects foreign windows origins and stale documents", RuntimeTests.TransportBoundaries));
     tests.Add(("Hybrid native protocol preserves asset paths and queries and rejects untrusted authorities", RuntimeTests.ProtocolAssets));

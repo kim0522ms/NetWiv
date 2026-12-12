@@ -4,6 +4,11 @@ namespace NetWiv.Generators;
 
 public sealed partial class CommandGenerator
 {
+    private static readonly DiagnosticDescriptor InvalidBodyParameter = new(
+        "DTOXGEN014", "Invalid binary body parameter",
+        "Parameter '{0}' must use [Body] on ReadOnlyMemory<byte> without a service attribute",
+        "NetWiv.Generators", DiagnosticSeverity.Error, true);
+
     private static readonly DiagnosticDescriptor InvalidMethod = new(
         "DTOXGEN001", "Invalid command method",
         "Command method '{0}' must be non-generic, non-async-void, accessible from generated code, and static or declared on a concrete class",

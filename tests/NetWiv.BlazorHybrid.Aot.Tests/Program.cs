@@ -7,6 +7,8 @@ internal static class Program
     {
         try
         {
+            if (args.Contains("--multi-webview", StringComparer.Ordinal))
+                return MultiWebviewProof.Run(args.Contains("--managed-host", StringComparer.Ordinal));
 #if NETWIV_MANAGED_RCL_TEST
             if (args.Contains("--managed-rcl", StringComparer.Ordinal))
             {

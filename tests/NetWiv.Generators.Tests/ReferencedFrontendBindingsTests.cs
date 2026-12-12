@@ -40,12 +40,15 @@ public sealed class ReferencedFrontendBindingsTests
                 public void Initialize(PluginContext context) { }
                 [Command("item.fetch")] public static Item Fetch(Item request, AppHandle app) => request;
             }
-            public static class Commands { [Command("app.external")] public static Item Echo(Item value) => value; }
+            public static class Commands {
+                [Command("app.external")] public static Item Echo(Item value) => value;
+                [Command("app.upload")] public static int Upload([Body] ReadOnlyMemory<byte> bytes) => bytes.Length;
+            }
             """), referenceAssembly);
         var consumer = Generate("Consumer", "using NetWiv; [assembly: GenerateFrontendBindings]", producer);
         Assert.Empty(consumer.Errors);
         var bindings = Read(consumer.Compilation);
-        Assert.Contains("invoke(\"plugin:catalog|item.fetch\", args, options)", bindings.JavaScript);
+        Assert.Contains("invoke(\"plugin:catalog|item.fetch\", args, options)", bindings.FactoryJavaScript!);
         Assert.Contains("\"app.external\"", bindings.TypeScript);
         Assert.Contains("\"display_name\": string;", bindings.TypeScript);
         Assert.DoesNotContain("\"display_name\": string | null;", bindings.TypeScript);
@@ -54,6 +57,7 @@ public sealed class ReferencedFrontendBindingsTests
         Assert.Contains("\"input_only\"?: string;", bindings.TypeScript);
         Assert.Contains("\"output_only\": string;", bindings.TypeScript);
         Assert.DoesNotContain("\"app\":", bindings.TypeScript);
+        Assert.Contains("\"app.upload\": (args: Record<string, never>, body: ArrayBuffer | Uint8Array", bindings.TypeScript);
         Assert.DoesNotContain("NetWiv.Commands.g.cs", consumer.Sources);
         var input = bindings.TypeScript.Split("export interface ItemInput")[1].Split("}")[0];
         var output = bindings.TypeScript.Split("export interface ItemOutput")[1].Split("}")[0];
@@ -111,7 +115,7 @@ public sealed class ReferencedFrontendBindingsTests
             """));
         var result = Generate("Consumer", "using NetWiv; [assembly: GenerateFrontendBindings]", producer);
         Assert.Empty(result.Errors);
-        Assert.Contains("invoke(\"exact.name\\u000asecond-line\", args, options)", Read(result.Compilation).JavaScript);
+        Assert.Contains("invoke(\"exact.name\\u000asecond-line\", args, options)", Read(result.Compilation).FactoryJavaScript!);
     }
 
     [Fact]
@@ -128,7 +132,7 @@ public sealed class ReferencedFrontendBindingsTests
             """));
         var consumer = Generate("Consumer", "using NetWiv; [assembly: GenerateFrontendBindings]", producer);
         Assert.Empty(consumer.Errors);
-        var js = Read(consumer.Compilation).JavaScript;
+        var js = Read(consumer.Compilation).FactoryJavaScript!;
         Assert.Contains("\"public\"", js);
         Assert.Contains("\"nested_public\"", js);
         Assert.DoesNotContain("\"internal\"", js);
@@ -144,7 +148,7 @@ public sealed class ReferencedFrontendBindingsTests
         var runtimeOnly = Reference("RuntimeOnly", Generate("RuntimeOnly", "using NetWiv; public static class Commands { [Command] public static void RuntimeOnly() { } }"));
         var consumer = Generate("Consumer", "using NetWiv; [assembly: GenerateFrontendBindings]", middle, runtimeOnly);
         Assert.Empty(consumer.Errors);
-        var js = Read(consumer.Compilation).JavaScript;
+        var js = Read(consumer.Compilation).FactoryJavaScript!;
         Assert.Contains("\"middle\"", js);
         Assert.DoesNotContain("\"leaf\"", js);
         Assert.DoesNotContain("\"runtime_only\"", js);
@@ -235,6 +239,8 @@ public sealed class ReferencedFrontendBindingsTests
         Assert.Equal(4, original.TypeScript.Split('\n').Where(line => line.StartsWith("export interface ")).Distinct().Count());
         Assert.Equal(original.TypeScript, upgraded.TypeScript);
         Assert.Equal(original.JavaScript, upgraded.JavaScript);
+        Assert.Equal(original.FactoryJavaScript, upgraded.FactoryJavaScript);
+        Assert.Equal(original.FactoryTypeScript, upgraded.FactoryTypeScript);
     }
 
     [Theory]

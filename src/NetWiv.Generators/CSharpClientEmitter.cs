@@ -168,6 +168,7 @@ internal static class CSharpClientEmitter
     // Reasons a command cannot get a typed C# call; null means it can.
     private static string? Unsupported(IAssemblySymbol application, FrontendCommand command)
     {
+        if (command.HasBody) return "binary bodies require the JavaScript invokeBinary API";
         var types = WireTypes(command).ToArray();
         foreach (var type in types)
         {

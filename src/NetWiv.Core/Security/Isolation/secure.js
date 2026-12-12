@@ -42,7 +42,7 @@
    * @param {object} data
    * @return {Promise<{nonce: number[], payload: number[]}>}
    */
-  async function encrypt(payload) {
+  async function encrypt(payload, binaryFrame) {
     const algorithm = Object.create(null)
     algorithm.name = 'AES-GCM'
     algorithm.iv = window.crypto.getRandomValues(new Uint8Array(12))
@@ -61,8 +61,13 @@
       .then((payload) => {
         const result = Object.create(null)
         result.nonce = Array.from(new Uint8Array(algorithm.iv))
-        result.payload = Array.from(new Uint8Array(payload))
-        result.contentType = contentType
+        if (binaryFrame) {
+          const bytes = new Uint8Array(payload)
+          let text = ''
+          for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192))
+          result.payload = btoa(text)
+        } else result.payload = Array.from(new Uint8Array(payload))
+        result.contentType = binaryFrame ? 'application/x-netwiv-binary' : contentType
         return result
       })
   }
@@ -125,7 +130,7 @@
     message.options = data.options
     message.__NETWIV_JSON__ = data.__NETWIV_JSON__ === true
     message.__NETWIV_CLIENT_GENERATION__ = clientGeneration
-    message.payload = await encrypt(data.payload)
+    message.payload = await encrypt(data.payload, data.options?.__netwivBinary === true)
     sendMessage(message)
   }
 

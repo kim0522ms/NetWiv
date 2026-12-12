@@ -1,7 +1,8 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 const windows = process.platform === 'win32'
@@ -19,9 +20,29 @@ const filename = macos ? 'minisign-0.12.tar.gz'
 const lock = JSON.parse(await readFile(path.join(root, 'packages/cli/native-tools.json'), 'utf8')).minisign
 const expected = (macos ? lock.sources.darwin : lock.archives[process.platform]).toLowerCase()
 const url = `https://github.com/jedisct1/minisign/releases/download/0.12/${filename}`
-const response = await fetch(url, { signal: AbortSignal.timeout(120_000) })
-if (!response.ok) throw new Error(`Download failed (${response.status}): ${url}`)
-const bytes = Buffer.from(await response.arrayBuffer())
+let bytes
+for (let attempt = 1; attempt <= 3; attempt++) {
+  try {
+    // Refresh the release redirect instead of replaying a cached, expired asset URL (HTTP 618).
+    const requestUrl = attempt === 1 ? url : `${url}?netwiv_retry=${randomUUID()}`
+    const response = await fetch(requestUrl, { signal: AbortSignal.timeout(120_000) })
+    if (!response.ok) {
+      await response.body?.cancel()
+      throw new Error(`Download failed (${response.status}): ${url}`, { cause: { status: response.status } })
+    }
+    bytes = Buffer.from(await response.arrayBuffer())
+    break
+  } catch (error) {
+    const status = error.cause?.status
+    const transient = status === 618 || status === 408 || status === 429 || (status >= 500 && status <= 599) ||
+      error.name === 'TimeoutError' || error.name === 'AbortError' ||
+      ['UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT',
+        'UND_ERR_SOCKET', 'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN'].includes(error.cause?.code)
+    if (!transient || attempt === 3) throw error
+    console.warn(`minisign download attempt ${attempt}/3 failed temporarily; retrying`)
+    await setTimeout(attempt * 1000)
+  }
+}
 if (createHash('sha256').update(bytes).digest('hex') !== expected)
   throw new Error(`SHA-256 mismatch: ${filename}`)
 await mkdir(output, { recursive: true })

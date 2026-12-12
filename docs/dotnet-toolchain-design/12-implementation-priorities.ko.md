@@ -23,8 +23,8 @@
   간주하지 않는다. 이는 [테스트 도우미](../../tests/NetWiv.Desktop.Windows.Smoke/FocusActivationSmoke.cs)의 수정이다.
 - .NET 8 NativeAOT는 [저장소](../../Directory.Build.targets)와
   [소비자 SDK](../../src/NetWiv.Desktop.Sdk/buildTransitive/NetWiv.Desktop.Sdk.targets)에서
-  기본 `RuntimeFrameworkVersion`을 `8.0.34`로 선택한다. 명시한 버전과 다른
-  대상 프레임워크는 덮어쓰지 않으며 NuGet 보안 검사는 유지한다.
+  기본 `RuntimeFrameworkVersion`을 `8.0.34`로 선택한다. .NET 9·10 기본값은
+  저장소 내부에만 적용한다. 명시한 버전과 NuGet 보안 검사는 유지한다.
 - Windows 포커스·커서·호스팅의 구현 공백과 실제 IME·터치·펜 입력의 검증
   공백은 구분한다. Windows 결과를 다른 OS의 실행 검증으로 전용하지 않는다.
 

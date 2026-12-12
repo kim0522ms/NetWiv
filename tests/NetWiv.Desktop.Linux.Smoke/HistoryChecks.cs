@@ -169,6 +169,9 @@ internal static class HistoryChecks
 
     private static async Task<HistoryProbe> ProbeHistory(DesktopWebView view, HistoryPageSource pages, string page, string? previousDocument = null)
     {
+        // Navigation commands return before WebKit commits the new document. A probe
+        // issued during that transition can cross the document nonce boundary.
+        await SettledHistory(view, pages, page);
         string tag = Guid.NewGuid().ToString("N");
         var deadline = Stopwatch.StartNew();
         do

@@ -23,6 +23,16 @@
 `netwiv --version`은 CLI 버전을 표시하고 `init --version`은 참조할
 NetWiv 패키지 버전을 정한다.
 
+패키지 기반 앱은 루트의 `dotnet-tools.json`에 같은 버전의 `NetWiv.Toolchain`을
+고정한다. 앱 루트에서 `dotnet tool restore` 후 `dotnet tool run netwiv -- dev`로
+실행한다. `--integrate`는 루트나 `.config`에 기존 도구 매니페스트가 있으면
+파일을 변경하기 전에 중단한다. `--framework-source`는 패키지 매니페스트를
+생성하지 않으므로 소스 트리의 CLI를 사용한다.
+
+기존 Rust 기반 앱은 `maintenance/rust`의 NetWiv Classic과 `NetWiv.Cli`,
+`@netwiv/api`를 유지한다. 두 CLI가 같은 명령 이름을 쓰므로 프로젝트마다
+하나만 등록한다. 신규 기능은 `main`의 .NET 엔진에서만 개발한다.
+
 `netwiv init Demo --blazor --yes`는 Razor SDK와 내장 카운터 예제로
 관리형 앱을 만든다. 별도 템플릿 설치가 필요 없다. Blazor는 NativeAOT
 게시와 기존 프런트엔드 통합 모드(`--integrate`)를 지원하지 않는다.

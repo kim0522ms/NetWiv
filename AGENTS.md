@@ -48,6 +48,10 @@ and npm identifiers use lowercase `netwiv`.
 
 ## Product direction and references
 
+- Develop new features on `main` for the independent .NET engine. No Rust
+  implementation or Tauri parity review is required for a new desktop API.
+  Keep NetWiv Classic on `maintenance/rust`. Backport only applicable security
+  fixes, major regression fixes and necessary OS or dependency updates.
 - C# owns policy, public SDK, dispatch, object lifetimes, source generation,
   tooling and packaging. Bind Windows/Linux OS ABIs directly; the macOS arm64
   Objective-C shim is limited to the documented ABI boundary.

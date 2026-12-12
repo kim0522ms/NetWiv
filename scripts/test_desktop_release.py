@@ -39,7 +39,7 @@ class DesktopReleaseTests(unittest.TestCase):
 
     def test_versions(self):
         self.assertEqual(release.version_from_tag('v1.2.3-preview.1'), self.version)
-        for value in ('1.2.3', 'v01.2.3', 'v1.2.3-preview.01', 'v1.2.3+private', 'v1.2'):
+        for value in ('classic-v1.2.3', '1.2.3', 'v01.2.3', 'v1.2.3-preview.01', 'v1.2.3+private', 'v1.2'):
             with self.assertRaises(ValueError):
                 release.version_from_tag(value)
 

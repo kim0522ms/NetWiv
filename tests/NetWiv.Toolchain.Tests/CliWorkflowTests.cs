@@ -69,17 +69,19 @@ internal static class CliWorkflowTests
             var original = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).ToDictionary(file => file, File.ReadAllBytes);
             Check(await ToolchainCli.RunAsync(["init", root, "--yes", "--integrate", "--assets", "dist", "--version", "0.1.0-dev", "--framework-source", RepositoryRoot()]) == 0);
             foreach (var pair in original) Check(File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value));
+            Check(!File.Exists(Path.Combine(root, "dotnet-tools.json")));
             var configuration = DesktopConfiguration.Load(root);
             Check(configuration.Project == "src-netwiv/App.csproj" && configuration.AssetsDirectory == "dist");
             Check(File.Exists(Path.Combine(root, "src-netwiv/frontend/netwiv-desktop/index.js")));
             Passed("existing frontend integration preserves every original file");
 
-            foreach (var conflict in new[] { "src-netwiv", "netwiv.conf.json", "NuGet.Config" })
+            foreach (var conflict in new[] { "src-netwiv", "netwiv.conf.json", "NuGet.Config", "dotnet-tools.json", ".config/dotnet-tools.json" })
             {
-                var target = Path.Combine(temporary, "conflict-" + conflict.Replace('.', '-'));
-                Directory.CreateDirectory(target);
+                var target = Path.Combine(temporary, "conflict-" + conflict.Replace('.', '-').Replace('/', '-'));
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(target, conflict))!);
                 File.WriteAllText(Path.Combine(target, conflict), "preserve");
                 Throws<IOException>(() => Starter.Integrate(target, "dist", "0.1.0-dev", source: "https://example.invalid/feed"));
+                Check(File.ReadAllText(Path.Combine(target, conflict)) == "preserve");
                 Check(Directory.EnumerateFileSystemEntries(target).Count() == 1);
             }
             var invalid = Path.Combine(temporary, "invalid"); Directory.CreateDirectory(invalid);

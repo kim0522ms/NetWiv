@@ -21,6 +21,8 @@ test('the sole root solution owns the product graph and the legacy solution is t
 test('default CI and release cannot route back into the retired build', async () => {
   const ci = await read('.github/workflows/ci.yml');
   const release = await read('.github/workflows/release.yml');
+  assert.match(ci, /push:\s+branches: \[main\]\s+pull_request:\s+branches: \[main\]/);
+  assert.match(release, /push:\s+tags: \['v\*'\]/);
   for (const workflow of [ci, release]) {
     assert.doesNotMatch(workflow, /rustup|cargo\s|build-native|pack-integration|NetWiv\.(?:Core|Platform|Cli|BlazorHybrid)\b|packages\/api|tests\/frontend-api/);
     assert.match(workflow, /osx-arm64/);

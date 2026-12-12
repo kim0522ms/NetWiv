@@ -130,9 +130,11 @@ history that others are using. Delete the topic branch after merge when no work
 still depends on it. This convention applies to new branches; existing PRs do
 not need renaming just to comply.
 
-Releases currently come from version tags on `main`, so routine packaging work
-uses `ci/*`, not `release/*`. Reserve `backport/*` for an agreed fix to an older
-maintained release line, not for adding support for an older .NET runtime.
+Target `main` for new .NET features. Use `v*` tags there and `classic-v*` tags
+on `maintenance/rust`. Use `ci/*` for routine packaging work. Target Classic
+with focused `backport/*` changes for security fixes, major regressions or
+necessary OS and dependency updates. Never merge the whole of `main` back
+into Classic. Validate each fix against the target branch's own contracts.
 
 ## Developing a change
 

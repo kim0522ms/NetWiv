@@ -24,6 +24,22 @@ opened or migrated automatically. Missing behavior never falls back to the old
 runtime. Consult the [fixed replacement inventory](docs/desktop-replacement-coverage.md)
 for implemented features, missing behavior and execution limits.
 
+## Choose a toolchain
+
+| Project | Branch | Local .NET tool | Frontend SDK | New release tags |
+| --- | --- | --- | --- | --- |
+| NetWiv Desktop (.NET) | `main` | `NetWiv.Toolchain` | `@netwiv/desktop` | `v*` |
+| NetWiv Classic (Rust adapter) | `maintenance/rust` | `NetWiv.Cli` | `@netwiv/api` | `classic-v*` |
+
+New features ship on Desktop. Classic receives security fixes, major regression
+fixes and necessary OS or dependency updates. Existing Classic apps can keep
+their current packages. Moving to Desktop requires porting the app.
+
+Both tools provide `netwiv`. Keep one tool in each project's local manifest.
+From the app root, run `dotnet tool restore` and `dotnet tool run netwiv -- dev`.
+See [package setup](docs/release-packages.md#use-a-verified-local-feed) for feed
+and version selection.
+
 ## Quick start
 
 Use .NET SDK 8 or later with the .NET 8 runtime and the target platform's WebView

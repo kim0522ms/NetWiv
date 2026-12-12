@@ -29,16 +29,18 @@ stability while considering complexity and long-term maintenance cost.
   Platform OS ABIs and the narrow Apple shim are permitted. The default product
   must not depend on Rust adapters or silently fall back to the retired runtime.
 
-## When compatibility conflicts with an independent design
+## New features and compatibility
 
-NetWiv may choose a different design when compatibility would impose
-substantial complexity or maintenance cost, even when matching upstream is
-technically possible. An unfinished implementation or a failing test alone does
-not justify declaring an intentional difference.
+Design new features against the .NET SDK and `@netwiv/desktop` contracts.
+Rust implementations and Tauri equivalents are optional references. New
+features ship on `main` only. NetWiv Classic on `maintenance/rust` receives
+security fixes, major regression fixes and necessary OS or dependency updates.
 
-Document deliberate differences in the relevant API or design reference:
+For changes to an existing contract or a claimed replacement, document the
+following in the API or design reference. A failing test or unfinished feature
+alone does not justify declaring an intentional difference.
 
-- The observable difference from Tauri and affected platforms/versions.
+- The observable change and affected platforms and versions.
 - The rationale and compatible alternatives considered.
 - The impact on existing applications and validation results.
 - A migration path or replacement API for breaking changes.

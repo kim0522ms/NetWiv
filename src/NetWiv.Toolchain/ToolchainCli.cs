@@ -141,6 +141,8 @@ public static class ToolchainCli
                     Starter.Create(options.Positionals[0], options.Value("version") ?? CurrentPackageVersion, options.Value("framework-source"), options.Value("source"), framework, options.Has("blazor"));
                 }
                 Console.WriteLine("Created independent NetWiv desktop application.");
+                if (!options.Has("framework-source"))
+                    Console.WriteLine("From the application root, run 'dotnet tool restore' then 'dotnet tool run netwiv -- dev'.");
                 return 0;
             }
             RequireOptions(options, args[0] switch { "info" => ["directory", "config", "rid"], "dev" => ["directory", "config", "aot", "no-watch", "hot-reload"], "bundle" => ["directory", "config", "rid", "aot", "framework-dependent", "output", "formats", "publish-directory", "no-sign"], _ => ["directory", "config", "rid", "aot", "framework-dependent", "output"] });

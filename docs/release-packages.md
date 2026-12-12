@@ -5,6 +5,11 @@ It only creates or updates **unpublished GitHub Release drafts** after its gates
 pass. It never uploads packages to NuGet.org and never edits a published Release.
 No release or registry publication is implied by this source change.
 
+Use new `v*` tags on `main` for NetWiv Desktop and `classic-v*` tags on
+`maintenance/rust` for NetWiv Classic. Earlier releases retain their original
+tags. Check the CLI package ID when using an older feed. Keep feeds and tool
+directories separate because both packages expose the same `netwiv` command.
+
 This is a development preview, not a GA or complete platform-acceptance claim.
 Hosted validation does not substitute for physical-device acceptance. Existing
 license, warranty and support terms are [unchanged](../README.md#license).
@@ -59,12 +64,21 @@ $feed = (Resolve-Path './packages').Path
 $version = 'REPLACE_WITH_THE_ACTUAL_VERSION'
 dotnet tool install NetWiv.Toolchain --tool-path ./tools --version $version --add-source $feed
 ./tools/netwiv init MyApp --version $version --source $feed
+Set-Location MyApp
+dotnet tool restore
+dotnet tool run netwiv -- --version
+dotnet tool run netwiv -- build
 ```
 
 `init --source` writes the application-scoped `MyApp/NuGet.Config` with the feed
 and nuget.org. Tool installation's `--add-source` alone does not configure the
-generated app's restore. Do not assume preview packages exist on nuget.org. Use the generated
-`netwiv.conf.json`, then run `dev`, `build` or `bundle` with `--directory MyApp`.
+generated app's restore. Do not assume preview packages exist on nuget.org.
+Commit the generated `dotnet-tools.json` so contributors restore the same
+`NetWiv.Toolchain` version as the app packages. For an existing Desktop app
+without a manifest, run `dotnet new tool-manifest` in the app root and then
+`dotnet tool install --local NetWiv.Toolchain --version $version --add-source $feed`.
+Keep the feed available to restores through NuGet configuration. Classic apps
+should keep their own `NetWiv.Cli` manifest and matching Classic feed.
 See the [toolchain guide](desktop-toolchain.md) for build modes and OS prerequisites.
 
 ## Maintainer gates

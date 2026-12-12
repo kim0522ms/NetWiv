@@ -465,6 +465,11 @@ try
         var app = Path.Combine(directory, "feed starter");
         Assert(await ToolchainCli.RunAsync(["init", app, "--yes", "--version", packageVersion, "--source", feed]) == 0);
         var config = System.Xml.Linq.XDocument.Load(Path.Combine(app, "NuGet.Config"));
+        using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(app, "dotnet-tools.json")));
+        Assert(manifest.RootElement.GetProperty("isRoot").GetBoolean());
+        var tool = manifest.RootElement.GetProperty("tools").EnumerateObject().Single();
+        Assert(tool.Name == "netwiv.toolchain" && tool.Value.GetProperty("version").GetString() == packageVersion);
+        Assert(tool.Value.GetProperty("commands").EnumerateArray().Single().GetString() == "netwiv");
         Assert(config.Descendants("add").Single(element => element.Attribute("key")?.Value == "netwiv").Attribute("value")!.Value == "../local & feed");
         Assert(config.Descendants("package").Any(element => element.Attribute("pattern")?.Value == "NetWiv.*"));
         Assert(File.ReadAllText(Path.Combine(app, "App.csproj")).Contains("Version=\"" + packageVersion + "\"", StringComparison.Ordinal));
@@ -606,6 +611,9 @@ try
                 await ConsumerProcess.RunAsync(new() { FileName = tool, Arguments = ["init", app, "--yes", "--integrate", "--assets", "dist", "--version", packageVersion, "--source", packageFeed!] }, directory, timeout.Token);
             var host = Path.Combine(app, "src-netwiv");
             var project = System.Xml.Linq.XDocument.Load(Path.Combine(host, "App.csproj"));
+            await ConsumerProcess.RunAsync(new() { FileName = "dotnet", Arguments = ["tool", "restore"] }, app, default);
+            var localTool = await CaptureDotNetAsync(app, ["tool", "run", "netwiv", "--", "--version"]);
+            Assert(localTool.ExitCode == 0 && localTool.Output.Trim() == packageVersion);
             Assert(!project.Descendants("ProjectReference").Any());
             Assert(project.Descendants("PackageReference").All(reference => reference.Attribute("Version")?.Value == packageVersion));
             foreach (var file in Directory.EnumerateFiles(Path.Combine(host, "frontend"), "*", SearchOption.AllDirectories))

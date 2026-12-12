@@ -71,6 +71,19 @@ public static partial class Starter
         File.WriteAllText(Path.Combine(root, "netwiv.conf.json"), JsonSerializer.Serialize(new DesktopConfiguration { SchemaVersion = 1 }, ConfigurationJsonContext.Default.DesktopConfiguration) + "\n");
         if (blazor) WriteBlazorStarter(root);
         else WriteWebStarter(root);
+        if (frameworkSource is null)
+            File.WriteAllText(Path.Combine(root, "dotnet-tools.json"), $$"""
+                {
+                  "version": 1,
+                  "isRoot": true,
+                  "tools": {
+                    "netwiv.toolchain": {
+                      "version": "{{JsonEncodedText.Encode(packageVersion)}}",
+                      "commands": ["netwiv"]
+                    }
+                  }
+                }
+                """ + "\n");
         if (feed is not null)
             File.WriteAllText(Path.Combine(root, "NuGet.Config"), "<configuration><config><add key=\"globalPackagesFolder\" value=\".netwiv/packages\"/></config><fallbackPackageFolders><clear/></fallbackPackageFolders>" +
                 "<packageSources><clear/><add key=\"netwiv\" value=\"" + SecurityElement.Escape(feed) + "\"/><add key=\"nuget\" value=\"https://api.nuget.org/v3/index.json\"/></packageSources>" +
@@ -121,9 +134,18 @@ public static partial class Starter
         var assets = DesktopConfiguration.ResolveChild(root, assetsDirectory);
         if (File.Exists(assets) || Path.GetRelativePath(root, assets).Split(Path.DirectorySeparatorChar)[0].Equals("src-netwiv", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("The frontend assets must be a separate application directory.");
-        var reserved = new[] { "src-netwiv", "netwiv.conf.json" }.Concat(source is null ? [] : new[] { "NuGet.Config" }).ToArray();
+        var rootFiles = new List<string> { "netwiv.conf.json" };
+        if (source is not null) rootFiles.Add("NuGet.Config");
         var existing = Directory.EnumerateFileSystemEntries(root).Select(Path.GetFileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (reserved.Any(existing.Contains)) throw new IOException("Integration would overwrite an existing host, configuration or NuGet source file.");
+        if (existing.Contains("src-netwiv") || rootFiles.Any(existing.Contains))
+            throw new IOException("Integration would overwrite an existing host, configuration or NuGet source file.");
+        if (frameworkSource is null)
+        {
+            const string manifest = "dotnet-tools.json";
+            if (existing.Contains(manifest) || Path.Exists(DesktopConfiguration.ResolveChild(root, ".config/" + manifest)))
+                throw new IOException("Integration would conflict with an existing local tool manifest.");
+            rootFiles.Add(manifest);
+        }
         var host = DesktopConfiguration.ResolveChild(root, "src-netwiv");
         var temporary = DesktopConfiguration.ResolveChild(root, ".netwiv-init-" + Guid.NewGuid().ToString("N"));
         var movedHost = false;
@@ -157,7 +179,6 @@ public static partial class Starter
                 Add artifacts/, .netwiv/, src-netwiv/bin/ and src-netwiv/obj/ to your own
                 ignore rules as needed. Existing ignore and NuGet configuration are preserved.
                 """ + "\n");
-            var rootFiles = new[] { "netwiv.conf.json" }.Concat(source is null ? [] : new[] { "NuGet.Config" }).ToArray();
             var stagedHost = Path.Combine(temporary, "host"); Directory.CreateDirectory(stagedHost);
             foreach (var name in new[] { "App.csproj", "Program.cs", ".gitignore", "README.md", "frontend" })
             {

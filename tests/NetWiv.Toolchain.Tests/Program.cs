@@ -146,9 +146,8 @@ try
     count += PluginCommandTests.Run(directory);
     await TestAsync("NativeAOT defaults respect repository and consumer targets, managed builds and explicit versions", async () =>
     {
-        var app = Path.Combine(directory, "aot runtime selection"); Directory.CreateDirectory(app);
-        var sdkTargets = System.Security.SecurityElement.Escape(Path.Combine(RepositoryRoot(), "src", "NetWiv.Desktop.Sdk", "buildTransitive", "NetWiv.Desktop.Sdk.targets"));
-        File.WriteAllText(Path.Combine(app, "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><Import Project=\"" + sdkTargets + "\"/></Project>");
+        var app = Path.Combine(directory, "aot runtime selection");
+        Starter.Create(app, packageVersion);
         var consumer = Path.Combine(app, "App.csproj");
         foreach (var project in new[] { consumer, Path.Combine(RepositoryRoot(), "tests", "NetWiv.Desktop.Windows.Smoke", "NetWiv.Desktop.Windows.Smoke.csproj") })
         {
@@ -161,8 +160,10 @@ try
                 ("net10.0", ["-p:PublishAot=true"], project == consumer ? "" : "10.0.14")
             })
             {
-                var result = await CaptureDotNetAsync(app, ["msbuild", project, "-nologo", "-getProperty:RuntimeFrameworkVersion", "-p:TargetFramework=" + test.Framework, ..test.Properties]);
-                Assert(result.ExitCode == 0 && result.Output.Trim() == test.Expected);
+                var result = await CaptureDotNetAsync(app, ["msbuild", project, "-nologo", "-getProperty:RuntimeFrameworkVersion",
+                    "-p:ExcludeRestorePackageImports=true", "-p:TargetFramework=" + test.Framework, ..test.Properties]);
+                if (result.ExitCode != 0 || result.Output.Trim() != test.Expected)
+                    throw new InvalidOperationException($"Incorrect restore-time runtime version for {Path.GetFileName(project)} ({test.Framework}). Expected '{test.Expected}'.");
             }
         }
     });
@@ -613,13 +614,15 @@ try
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!); File.Copy(file, target);
             }
             PrepareDesktopPackageFixture(app, host, assetsDirectory);
-            foreach (var aot in new[] { false, true })
+            // Publish AOT first, before a managed restore can populate the app-local cache.
+            foreach (var aot in new[] { true, false })
             {
                 var arguments = new List<string> { "build", "--directory", app };
                 if (aot) arguments.Add("--aot");
                 using (var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5)))
                     await ConsumerProcess.RunAsync(new() { FileName = tool, Arguments = arguments.ToArray() }, app, timeout.Token);
                 using var restored = JsonDocument.Parse(File.ReadAllText(Path.Combine(host, "obj", "project.assets.json")));
+                if (aot) AssertAotRestore(restored.RootElement);
                 Assert(!restored.RootElement.GetProperty("libraries").EnumerateObject().Any(library => library.Value.GetProperty("type").GetString() == "project"));
                 var netwiv = restored.RootElement.GetProperty("libraries").EnumerateObject().Where(library => library.Name.StartsWith("NetWiv.", StringComparison.Ordinal)).ToArray();
                 Assert(netwiv.Length > 0 && netwiv.All(library => library.Name.EndsWith("/" + packageVersion, StringComparison.Ordinal)));
@@ -677,6 +680,8 @@ try
             if (args.Contains("--aot-consumer"))
             {
                 await PublishConsumerAsync(app, true, false);
+                using var restored = JsonDocument.Parse(File.ReadAllText(Path.Combine(app, "obj", "project.assets.json")));
+                AssertAotRestore(restored.RootElement);
                 if (packageFeed is not null) AssertIsolatedPackages(app);
                 Assert(File.Exists(Path.Combine(app, "artifacts", ToolchainCli.HostRid(), "aot", "wwwroot", "index.html")));
                 Assert(File.ReadAllText(Path.Combine(app, "artifacts", ToolchainCli.HostRid(), "aot", "resources", "support data", "helper.bin")) == "declared resource");
@@ -859,6 +864,15 @@ string? Option(string name)
     if (index < 0) return null;
     if (index + 1 >= args.Length || args[index + 1].StartsWith("--", StringComparison.Ordinal)) throw new ArgumentException(name + " requires a value.");
     return args[index + 1];
+}
+static void AssertAotRestore(JsonElement assets)
+{
+    const string version = "8.0.34";
+    var rid = ToolchainCli.HostRid();
+    var downloads = assets.GetProperty("project").GetProperty("frameworks").GetProperty("net8.0").GetProperty("downloadDependencies");
+    var runtime = downloads.EnumerateArray().Single(item => item.GetProperty("name").GetString() == "Microsoft.NETCore.App.Runtime." + rid);
+    Assert(runtime.GetProperty("version").GetString() == $"[{version}, {version}]");
+    Assert(assets.GetProperty("libraries").TryGetProperty("Microsoft.DotNet.ILCompiler/" + version, out _));
 }
 void AssertIsolatedPackages(string app)
 {

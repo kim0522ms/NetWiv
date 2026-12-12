@@ -98,11 +98,21 @@ dotnet run --project src/NetWiv.Toolchain -- build --directory artifacts/Desktop
 `build` 기본값은 managed self-contained publish다. `--aot`와
 `--framework-dependent`는 함께 사용할 수 없다. RID는 `win-x64`, `linux-x64`,
 `osx-arm64`다. NativeAOT와 네이티브 ABI shim은 대상 OS에서 빌드·실행하여 검증한다.
-.NET 8 NativeAOT는 저장소와 소비자 SDK에서 기본 `RuntimeFrameworkVersion`을
-`8.0.34`로 지정해 이전 SDK의 취약한 compiler/runtime pack 선택을 피한다.
-저장소 내부 NativeAOT 빌드는 .NET 9에서 `9.0.22`, .NET 10에서 `10.0.14`를
-기본값으로 사용한다. 소비자 SDK는 .NET 8에만 기본값을 지정한다.
-명시한 버전은 덮어쓰지 않으며 NuGet 보안 검사는 유지한다.
+
+`init`과 `init --integrate`는 .NET 8 NativeAOT의 기본 런타임 버전을 앱 프로젝트에
+지정한다. NuGet 복원과 게시가 같은 런타임 팩과 컴파일러를 사용하도록 하기 위해서다.
+기존 앱은 `App.csproj`(통합 앱은 `src-netwiv/App.csproj`)의 `TargetFramework`와
+`PublishAot` 선언 뒤에 다음 속성 그룹을 추가한 뒤 `netwiv build --aot`를 실행한다.
+
+```xml
+<PropertyGroup Condition="'$(TargetFramework)' == 'net8.0' and '$(PublishAot)' == 'true'">
+  <RuntimeFrameworkVersion Condition="'$(RuntimeFrameworkVersion)' == ''">8.0.34</RuntimeFrameworkVersion>
+</PropertyGroup>
+```
+
+명시한 버전은 덮어쓰지 않으며 NuGet 보안 검사는 유지한다. .NET 9와 .NET 10의
+NativeAOT 기본값 `9.0.22`와 `10.0.14`는 저장소 내부 빌드에만 적용한다.
+
 `build`는 앱 publish다. `bundle`은 선언한 형식의 installer 또는 앱 번들을 만든다.
 플랫폼별 외부 packaging/signing 도구가 필요하며, 생성 성공과 실제 설치·실행·제거
 검증은 별개다. `bundle --publish-directory <directory>`는 이미 publish한 앱을 사용한다.

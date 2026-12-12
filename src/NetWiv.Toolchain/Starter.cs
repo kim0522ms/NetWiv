@@ -56,6 +56,7 @@ public static partial class Starter
                 <DefineConstants Condition="'$(RuntimeIdentifier)' == 'linux-x64'">$(DefineConstants);NETWIV_LINUX</DefineConstants>
                 <DefineConstants Condition="'$(RuntimeIdentifier)' == 'osx-arm64'">$(DefineConstants);NETWIV_MACOS</DefineConstants>
                 <PublishAot>false</PublishAot>
+                <RuntimeFrameworkVersion Condition="'$(TargetFramework)' == 'net8.0' and '$(PublishAot)' == 'true' and '$(RuntimeFrameworkVersion)' == ''">8.0.34</RuntimeFrameworkVersion>
               </PropertyGroup>
               <ItemGroup>
             {{string.Join("\n", references)}}

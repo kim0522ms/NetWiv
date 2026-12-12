@@ -1,8 +1,4 @@
 <Project>
-  <!-- Keep package consumers on the patched .NET 8 NativeAOT compiler as well. -->
-  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0' and '$(PublishAot)' == 'true'">
-    <RuntimeFrameworkVersion Condition="'$(RuntimeFrameworkVersion)' == ''">8.0.34</RuntimeFrameworkVersion>
-  </PropertyGroup>
   <PropertyGroup>
     <NetWivApplicationRoot Condition="'$(NetWivApplicationRoot)' == ''">$(MSBuildProjectDirectory)</NetWivApplicationRoot>
     <NetWivAssetsDirectory Condition="'$(NetWivAssetsDirectory)' == ''">$(NetWivApplicationRoot)/wwwroot</NetWivAssetsDirectory>

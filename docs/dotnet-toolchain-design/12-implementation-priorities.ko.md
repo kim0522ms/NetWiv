@@ -22,7 +22,7 @@
   다음 커서를 복원한다. 포커스 획득 여부만으로 비동기 입력 전달을 완료로
   간주하지 않는다. 이는 [테스트 도우미](../../tests/NetWiv.Desktop.Windows.Smoke/FocusActivationSmoke.cs)의 수정이다.
 - .NET 8 NativeAOT는 [저장소](../../Directory.Build.targets)와
-  [소비자 SDK](../../src/NetWiv.Desktop.Sdk/buildTransitive/NetWiv.Desktop.Sdk.targets)에서
+  [생성한 앱 프로젝트](../../src/NetWiv.Toolchain/Starter.cs)에서 복원 단계부터
   기본 `RuntimeFrameworkVersion`을 `8.0.34`로 선택한다. .NET 9·10 기본값은
   저장소 내부에만 적용한다. 명시한 버전과 NuGet 보안 검사는 유지한다.
 - Windows 포커스·커서·호스팅의 구현 공백과 실제 IME·터치·펜 입력의 검증

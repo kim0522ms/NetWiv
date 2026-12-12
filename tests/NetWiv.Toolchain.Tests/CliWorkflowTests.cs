@@ -193,6 +193,13 @@ internal static class CliWorkflowTests
             }
             void Passed(string name) { count++; Console.WriteLine("PASS: " + name); }
 
+            // A polling reader must not prevent the watched process from opening its output on Windows.
+            static string ReadWatcherOutput(string file)
+            {
+                using var reader = new StreamReader(File.Open(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+                return reader.ReadToEnd();
+            }
+
             async Task HotReloadAsync()
             {
                 var app = Path.Combine(temporary, "live edit");
@@ -236,7 +243,7 @@ internal static class CliWorkflowTests
                     while (!running.IsCompleted)
                     {
                         await Task.Delay(100, timeout.Token);
-                        try { if (File.Exists(file) && File.ReadAllText(file) is { Length: 36 } id) return id; }
+                        try { if (File.Exists(file) && ReadWatcherOutput(file) is { Length: 36 } id) return id; }
                         catch (IOException) { }
                     }
                     throw new InvalidOperationException("Hot Reload process exited before applying the update.");
@@ -296,19 +303,19 @@ internal static class CliWorkflowTests
                     Directory.CreateDirectory(Path.Combine(app, ".netwiv/packages"));
                     File.WriteAllText(Path.Combine(app, ".netwiv/packages/ignored.txt"), "ignored cache change");
                     await Task.Delay(500, timeout.Token);
-                    Check(File.ReadAllLines(launched).Length == 1);
+                    Check(ReadLaunches().Length == 1);
                     var held = Path.Combine(app, "bin", "held.cs");
                     File.Move(source, held);
                     await errors.Failed.Task.WaitAsync(timeout.Token);
                     await WaitUntil(() => !Alive(pids[0]));
-                    Check(File.ReadAllLines(launched).Length == 1);
+                    Check(ReadLaunches().Length == 1);
                     File.WriteAllText(held, Program(2));
                     File.Move(held, source);
                     await WaitFor(2);
                     errors.Failed = new(TaskCreationOptions.RunContinuationsAsynchronously);
                     File.WriteAllText(source, "invalid C# source");
                     await errors.Failed.Task.WaitAsync(timeout.Token);
-                    Check(File.ReadAllLines(launched).Length == 2);
+                    Check(ReadLaunches().Length == 2);
                     File.WriteAllText(source, Program(3));
                     await WaitFor(3);
                 }
@@ -324,6 +331,13 @@ internal static class CliWorkflowTests
                 }
                 Passed((feed is null ? "source " : "packaged ") + (aot ? "AOT" : "managed") + " real watcher uses Debug/readiness, handles moves into/out of ignored output, rejects stale builds, repairs and cancels app/server/child processes");
 
+                string[] ReadLaunches()
+                {
+                    var text = ReadWatcherOutput(launched);
+                    // Only a newline commits the PID. A partial number can also parse as an integer.
+                    return text[..(text.LastIndexOf('\n') + 1)].Split('\n', StringSplitOptions.RemoveEmptyEntries);
+                }
+
                 async Task WaitFor(int generation)
                 {
                     await WaitUntil(() =>
@@ -331,7 +345,7 @@ internal static class CliWorkflowTests
                         if (running.IsCompleted) throw new InvalidOperationException("The watcher exited before the expected generation.");
                         if (!File.Exists(launched)) return false;
                         string[] lines;
-                        try { lines = File.ReadAllLines(launched); }
+                        try { lines = ReadLaunches(); }
                         catch (IOException) { return false; }
                         var found = false;
                         foreach (var line in lines)

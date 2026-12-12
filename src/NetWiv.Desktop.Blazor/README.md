@@ -14,6 +14,24 @@ options.AddRoot<App>("#app");
 var window = await host.CreateWindowAsync(session, new WindowOptions(), options);
 ```
 
+Call `CreateWindowAsync` again with another window ID for a separate window.
+To place a Blazor child inside an existing window, create it through the host:
+
+```csharp
+var tool = new BlazorWindowOptions(toolAssets) { HostPage = "tool.html" };
+tool.AddRoot<Tool>("#app");
+var child = await host.CreateWebViewAsync(session, window.Id, "tool", tool,
+    new LogicalRect(0, 0, 320, 240));
+```
+
+Child IDs are unique within the session and cannot contain a colon. Each view
+uses its own asset bundle, root component snapshot, renderer and scoped services.
+The host checks that the host page exists before creating a native view.
+`_framework/` and `_netwiv/` are reserved for embedded assets. Closing a view
+retires its renderer. Reusing its ID creates a fresh scope. All views share the
+root service provider, so shared singletons must support concurrent access.
+Asset routing does not isolate same-origin browser storage.
+
 The host HTML needs `<base href="/">`, the root element, and
 `<script type="module" src="/_netwiv/blazor.js"></script>`. Permit the local base
 in the application's CSP (`base-uri 'self'`). The host serves its embedded,
@@ -23,9 +41,10 @@ fallback to `HostPage`. Stage Razor class-library assets explicitly. Automatic
 discovery of class-library JavaScript initializers is unsupported; the embedded
 default initializer manifest is empty.
 
-Only the registered primary WebView may open `blazor.messages` or call
-`blazor.receive`. Both require explicit local grants installed by this opt-in
-host. Native WebView identity, origin, document epoch and lifetime are checked.
+Only primary and child WebViews created by the Blazor host may open
+`blazor.messages` or call `blazor.receive`. Ordinary child views remain denied.
+Both endpoints require explicit local grants installed by this opt-in host.
+The host checks the current parent, native view, origin, document epoch and lifetime.
 The output stream's first item acknowledges admission before Blazor starts.
 Navigation revokes the stream and disposes the old renderer and DI scope;
 callbacks cannot complete a new document's calls. Pending JS calls end with a
@@ -54,8 +73,10 @@ dotnet run --project samples/NetWiv.Desktop.BlazorApp -c Release -- --smoke
 
 The focused tests exercise the real managed renderer and modeled transport
 admission. The sample smoke performs DOM clicks, input binding, JS interop,
-local routing, child WebView authority denial, native navigation, window ID reuse
-and scoped teardown in the actual platform WebView. The sample was executed with
+local routing, unregistered child denial, native navigation, window ID reuse
+and scoped teardown in the actual platform WebView. It also exercises concurrent
+windows, a registered child and child ID reuse. The original single-window
+checks were executed with
 managed self-contained .NET 8 publishes on Windows x64/WebView2, Linux
 x64/WebKitGTK with X11 and native Wayland under WSLg, and macOS arm64/WKWebView.
 The Linux smoke asserts the actual GTK display backend. Physical Linux desktop

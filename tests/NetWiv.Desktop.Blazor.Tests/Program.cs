@@ -23,7 +23,7 @@ internal static class Program
             Console.WriteLine("PASS: Blazor configuration, official render batches, JS roundtrip, document disconnection and scope disposal (managed renderer tests)");
             return 0;
         }
-        catch (Exception error) { Console.Error.WriteLine("FAIL: " + error.GetType().Name + ": " + error.Message); return 1; }
+        catch (Exception error) { Console.Error.WriteLine("FAIL: " + error.GetType().Name + ": " + error.GetBaseException().Message); return 1; }
     }
 
     private static BlazorWindowOptions NewOptions()

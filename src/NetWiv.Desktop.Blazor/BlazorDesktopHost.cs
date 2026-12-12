@@ -13,11 +13,11 @@ public sealed class BlazorDesktopHost : IAsyncDisposable
 {
     private readonly object gate = new();
     private readonly IServiceProvider services;
-    private readonly Dictionary<string, Window> windows = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, View> views = new(StringComparer.Ordinal);
     private readonly List<Task> cleanup = [];
     private readonly TaskCompletionSource<Exception> failure = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly AssetBundle framework;
-    private bool disposed;
+    private volatile bool disposed;
     private Task? disposal;
 
     public BlazorDesktopHost(DesktopApplicationBuilder builder, IServiceProvider services)
@@ -46,60 +46,89 @@ public sealed class BlazorDesktopHost : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(window);
+        var view = await CreateAsync(session, DesktopWindow.GetPrimaryWebViewId(window.Id), blazor,
+            async options => (await session.CreateWindowAsync(window, options, beforeAdmission).ConfigureAwait(false)).WebView,
+            beforeAdmission).ConfigureAwait(false);
+        return view.Parent;
+    }
+
+    /// <summary>Creates a child with its own Blazor components, assets and document scope.</summary>
+    public ValueTask<DesktopWebView> CreateWebViewAsync(DesktopSession session, string windowId, string id,
+        BlazorWindowOptions blazor, LogicalRect bounds, CancellationToken beforeAdmission = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        var parent = session.GetWindow(windowId);
+        return CreateAsync(session, id, blazor, options => parent.CreateWebViewAsync(id, options, bounds, beforeAdmission),
+            beforeAdmission);
+    }
+
+    private async ValueTask<DesktopWebView> CreateAsync(DesktopSession session, string id, BlazorWindowOptions blazor,
+        Func<WebViewOptions, ValueTask<DesktopWebView>> create, CancellationToken beforeAdmission)
+    {
         ArgumentNullException.ThrowIfNull(blazor);
-        var entry = new Window(session.LocalAssetBase, blazor.Snapshot());
+        var entry = new View(session.LocalAssetBase, blazor.Snapshot());
+        var page = new Uri(entry.Origin, entry.Options.HostPage);
+        if (IsFrameworkAsset(page))
+            throw new ArgumentException("The host page cannot use a reserved Blazor path.", nameof(blazor));
+        var response = await entry.Options.Assets.HandleAsync(new ResourceRequest(page, "HEAD", [], default), beforeAdmission).ConfigureAwait(false);
+        if (response.Status != 200) throw new FileNotFoundException("The Blazor host page is missing.", entry.Options.HostPage);
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            if (windows.TryGetValue(window.Id, out var previous) && previous.Native.Task.IsCompletedSuccessfully
-                && previous.Native.Task.Result.IsClosed) RemoveWindow(window.Id, previous);
-            if (!windows.TryAdd(window.Id, entry)) throw new ArgumentException("The Blazor window ID is already registered.", nameof(window));
+            if (views.TryGetValue(id, out var previous) && previous.Native.Task.IsCompletedSuccessfully
+                && previous.Native.Task.Result.IsClosed) RemoveView(id, previous);
+            if (!views.TryAdd(id, entry)) throw new ArgumentException("The Blazor WebView ID is already registered.", nameof(id));
         }
         try
         {
-            var native = await session.CreateWindowAsync(window, new WebViewOptions
+            var native = await create(new WebViewOptions
             {
                 LocalPath = entry.Options.HostPage,
                 DevTools = entry.Options.DevTools,
                 ResourceHandler = (request, cancellation) => HandleResourceAsync(entry, request, cancellation)
-            }, beforeAdmission).ConfigureAwait(false);
-            entry.Native.TrySetResult(native);
-            bool accepted;
-            lock (gate) accepted = !disposed && windows.TryGetValue(window.Id, out var current) && ReferenceEquals(current, entry);
-            if (!accepted)
-            {
-                await native.CloseAsync().ConfigureAwait(false);
-                throw new ObjectDisposedException(nameof(BlazorDesktopHost));
-            }
-            entry.Lifetime = native.Lifetime.Register(() => RemoveWindow(window.Id, entry));
-            return native;
-        }
-        catch (Exception error)
-        {
-            entry.Native.TrySetException(error);
+            }).ConfigureAwait(false);
             lock (gate)
-                if (windows.TryGetValue(window.Id, out var current) && ReferenceEquals(current, entry)) windows.Remove(window.Id);
-            Retire(entry);
+            {
+                if (!disposed && views.TryGetValue(id, out var current) && ReferenceEquals(current, entry))
+                {
+                    entry.Native.SetResult(native);
+                    entry.Lifetime = native.Lifetime.Register(() => RemoveView(id, entry));
+                    return native;
+                }
+            }
+            if (native.IsPrimary) await native.Parent.CloseAsync().ConfigureAwait(false);
+            else await native.CloseAsync().ConfigureAwait(false);
+            throw new ObjectDisposedException(nameof(BlazorDesktopHost));
+        }
+        catch
+        {
+            entry.Native.TrySetCanceled();
+            RemoveView(id, entry);
             throw;
         }
     }
 
-    private ValueTask<ResourceResponse> HandleResourceAsync(Window window, ResourceRequest request, CancellationToken cancellation)
+    private static bool IsFrameworkAsset(Uri uri) => uri.AbsolutePath.StartsWith("/_framework/", StringComparison.Ordinal)
+        || uri.AbsolutePath.StartsWith("/_netwiv/", StringComparison.Ordinal);
+
+    private ValueTask<ResourceResponse> HandleResourceAsync(View view, ResourceRequest request, CancellationToken cancellation)
     {
-        if (!BlazorRenderer.SameOrigin(window.Origin, request.Uri))
+        if (disposed || view.Native.Task.IsCanceled || (view.Native.Task.IsCompletedSuccessfully && view.Native.Task.Result.IsClosed))
+            return ValueTask.FromResult(new ResourceResponse(410, "text/plain", "Gone"u8.ToArray()));
+        if (!BlazorRenderer.SameOrigin(view.Origin, request.Uri))
             return ValueTask.FromResult(new ResourceResponse(403, "text/plain", "Forbidden"u8.ToArray()));
-        if (request.Uri.AbsolutePath.StartsWith("/_framework/", StringComparison.Ordinal)
-            || request.Uri.AbsolutePath.StartsWith("/_netwiv/", StringComparison.Ordinal))
+        if (IsFrameworkAsset(request.Uri))
             return framework.HandleAsync(request, cancellation);
-        return HandleAppResourceAsync(window, request, cancellation);
+        return HandleAppResourceAsync(view, request, cancellation);
     }
 
-    private static async ValueTask<ResourceResponse> HandleAppResourceAsync(Window window, ResourceRequest request, CancellationToken cancellation)
+    private static async ValueTask<ResourceResponse> HandleAppResourceAsync(View view, ResourceRequest request, CancellationToken cancellation)
     {
-        var response = await window.Options.Assets.HandleAsync(request, cancellation).ConfigureAwait(false);
+        var response = await view.Options.Assets.HandleAsync(request, cancellation).ConfigureAwait(false);
         // Only extensionless local client routes fall back to the explicitly chosen host page.
         if (response.Status == 404 && request.Method is "GET" or "HEAD" && !Path.HasExtension(request.Uri.AbsolutePath))
-            return await window.Options.Assets.HandleAsync(request with { Uri = new Uri(window.Origin, window.Options.HostPage) }, cancellation).ConfigureAwait(false);
+            return await view.Options.Assets.HandleAsync(request with { Uri = new Uri(view.Origin, view.Options.HostPage) }, cancellation).ConfigureAwait(false);
         return response;
     }
 
@@ -107,25 +136,31 @@ public sealed class BlazorDesktopHost : IAsyncDisposable
     {
         cancellation.ThrowIfCancellationRequested();
         RendererSession renderer;
-        Window owner;
+        DesktopWebView native;
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            if (!windows.TryGetValue(context.WindowId, out var window) || window.Renderer is not { } current
-                || context.WebViewId != DesktopWindow.GetPrimaryWebViewId(context.WindowId) || current.DocumentLifetime != context.DocumentLifetime
-                || current.Epoch != context.DocumentEpoch || !current.Active || !BlazorRenderer.SameOrigin(window.Origin, context.Origin))
+            if (!views.TryGetValue(context.WebViewId, out var view) || !view.Native.Task.IsCompletedSuccessfully
+                || view.Renderer is not { } current
+                || current.DocumentLifetime != context.DocumentLifetime || current.Epoch != context.DocumentEpoch
+                || !current.Active || !BlazorRenderer.SameOrigin(view.Origin, context.Origin)
+                || !IsCurrent(view.Native.Task.Result, context))
                 throw new InvalidOperationException("Connect this document's Blazor message stream first.");
             renderer = current;
-            owner = window;
+            native = view.Native.Task.Result;
         }
-        return ReceiveCoreAsync(owner, renderer, message, cancellation);
+        return ReceiveCoreAsync(native, renderer, context, message, cancellation);
     }
 
-    private static async ValueTask<string> ReceiveCoreAsync(Window owner, RendererSession renderer, string message, CancellationToken cancellation)
+    private static bool IsCurrent(DesktopWebView native, EndpointContext context) =>
+        native.Parent.Id == context.WindowId && native.Id == context.WebViewId
+        && native.DocumentLifetime == context.DocumentLifetime && !context.DocumentLifetime.IsCancellationRequested
+        && native.IsDocumentCurrent(context.DocumentEpoch);
+
+    private static async ValueTask<string> ReceiveCoreAsync(DesktopWebView native, RendererSession renderer,
+        EndpointContext context, string message, CancellationToken cancellation)
     {
-        var native = await owner.Native.Task.WaitAsync(cancellation).ConfigureAwait(false);
-        await renderer.ReceiveAsync(message, cancellation,
-            () => native.IsDocumentCurrent(renderer.Epoch) && !renderer.DocumentLifetime.IsCancellationRequested).ConfigureAwait(false);
+        await renderer.ReceiveAsync(message, cancellation, () => IsCurrent(native, context)).ConfigureAwait(false);
         return "";
     }
 
@@ -135,31 +170,33 @@ public sealed class BlazorDesktopHost : IAsyncDisposable
         cancellation.ThrowIfCancellationRequested();
         context.DocumentLifetime.ThrowIfCancellationRequested();
         RendererSession renderer;
-        Window window;
+        View view;
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            if (context.WebViewId != DesktopWindow.GetPrimaryWebViewId(context.WindowId) || !windows.TryGetValue(context.WindowId, out window!)
-                || !BlazorRenderer.SameOrigin(window.Origin, context.Origin))
-                throw new InvalidOperationException("This window is not a local Blazor host.");
-            if (window.Native.Task.IsCompletedSuccessfully && !window.Native.Task.Result.IsDocumentCurrent(context.DocumentEpoch))
-                throw new OperationCanceledException("The Blazor document disconnected.");
-            if (window.Renderer is { } previous)
+            if (!views.TryGetValue(context.WebViewId, out view!) || !BlazorRenderer.SameOrigin(view.Origin, context.Origin))
+                throw new InvalidOperationException("This WebView is not a local Blazor host.");
+        }
+        // A document may connect before native creation returns. Bind to that exact view before admitting it.
+        var native = await view.Native.Task.WaitAsync(cancellation).ConfigureAwait(false);
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (!IsCurrent(native, context))
+                throw new InvalidOperationException("The Blazor document disconnected.");
+            if (view.Renderer is { } previous)
             {
                 if (previous.Active && previous.Epoch == context.DocumentEpoch && !previous.DocumentLifetime.IsCancellationRequested)
-                    throw new InvalidOperationException("This window already has a Blazor stream.");
-                Retire(window);
+                    throw new InvalidOperationException("This view already has a Blazor stream.");
+                Retire(view);
             }
-            renderer = new RendererSession(services, window.Origin, window.Options, context.DocumentEpoch,
+            renderer = new RendererSession(services, view.Origin, view.Options, context.DocumentEpoch,
                 async uri =>
                 {
-                    var native = await window.Native.Task.ConfigureAwait(false);
-                    if (native.IsDocumentCurrent(context.DocumentEpoch) && !context.DocumentLifetime.IsCancellationRequested)
-                        await native.NavigateAsync(uri).ConfigureAwait(false);
-                }, ReportFailure,
-                context.DocumentLifetime, () => window.Native.Task.IsCompletedSuccessfully
-                    && window.Native.Task.Result.IsDocumentCurrent(context.DocumentEpoch));
-            window.Renderer = renderer;
+                    using var lease = UiExecutionContext.Constrain(() => IsCurrent(native, context), context.DocumentLifetime);
+                    await native.NavigateAsync(uri).ConfigureAwait(false);
+                }, ReportFailure, context.DocumentLifetime, () => IsCurrent(native, context));
+            view.Renderer = renderer;
         }
         using var retirement = cancellation.Register(renderer.Retire);
         try
@@ -174,7 +211,7 @@ public sealed class BlazorDesktopHost : IAsyncDisposable
             Task retiring;
             lock (gate)
             {
-                if (ReferenceEquals(window.Renderer, renderer)) window.Renderer = null;
+                if (ReferenceEquals(view.Renderer, renderer)) view.Renderer = null;
                 retiring = RetireAsync(renderer);
                 cleanup.RemoveAll(task => task.IsCompleted);
                 cleanup.Add(retiring);
@@ -185,17 +222,17 @@ public sealed class BlazorDesktopHost : IAsyncDisposable
 
     internal void ReportFailure(Exception error) => failure.TrySetResult(error);
 
-    private void RemoveWindow(string id, Window entry)
+    private void RemoveView(string id, View entry)
     {
         lock (gate)
         {
-            if (windows.TryGetValue(id, out var current) && ReferenceEquals(current, entry)) windows.Remove(id);
+            if (views.TryGetValue(id, out var current) && ReferenceEquals(current, entry)) views.Remove(id);
             entry.Lifetime.Unregister();
             Retire(entry);
         }
     }
 
-    private void Retire(Window entry)
+    private void Retire(View entry)
     {
         lock (gate)
         {
@@ -228,9 +265,9 @@ public sealed class BlazorDesktopHost : IAsyncDisposable
         Task[] pending;
         lock (gate)
         {
-            foreach (var window in windows.Values) Retire(window);
-            foreach (var window in windows.Values) window.Lifetime.Unregister();
-            windows.Clear();
+            foreach (var view in views.Values) Retire(view);
+            foreach (var view in views.Values) view.Lifetime.Unregister();
+            views.Clear();
             pending = cleanup.ToArray();
         }
         await Task.WhenAll(pending).ConfigureAwait(false);
@@ -264,11 +301,11 @@ public sealed class BlazorDesktopHost : IAsyncDisposable
         return AssetBundle.FromFiles(files);
     }
 
-    private sealed class Window(Uri origin, BlazorWindowOptions options)
+    private sealed class View(Uri origin, BlazorWindowOptions options)
     {
         internal Uri Origin { get; } = origin;
         internal BlazorWindowOptions Options { get; } = options;
-        internal TaskCompletionSource<DesktopWindow> Native { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource<DesktopWebView> Native { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal RendererSession? Renderer { get; set; }
         internal CancellationTokenRegistration Lifetime { get; set; }
     }

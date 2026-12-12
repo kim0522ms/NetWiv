@@ -1,0 +1,33 @@
+@namespace NetWiv.Desktop.BlazorApp
+@using Microsoft.AspNetCore.Components
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.JSInterop
+@implements IDisposable
+@inject IJSRuntime JS
+@inject DemoState State
+@inject PageLifetime Lifetime
+
+<button id="tool" @onclick="Increment">@Name @count/@State.Total</button>
+
+@code {
+    [Parameter] public string Name { get; set; } = "";
+    private int count;
+
+    protected override void OnInitialized() => State.Changed += Refresh;
+    private void Increment()
+    {
+        count++;
+        State.Increment(Lifetime);
+    }
+    private void Refresh(PageLifetime source)
+    {
+        if (source != Lifetime) _ = InvokeAsync(StateHasChanged);
+    }
+    public void Dispose() => State.Changed -= Refresh;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var value = await JS.InvokeAsync<string>("checkTool");
+        await State.Tools.Writer.WriteAsync((value, Lifetime));
+    }
+}

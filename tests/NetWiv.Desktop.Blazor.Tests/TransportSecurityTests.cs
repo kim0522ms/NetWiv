@@ -21,6 +21,15 @@ internal static class TransportSecurityTests
             {
                 var options = new BlazorWindowOptions(AssetBundle.FromFiles([new("index.html", "<div id=app></div>"u8.ToArray())]));
                 options.AddRoot<ProbeComponent>("#app");
+                var missing = new BlazorWindowOptions(options.Assets) { HostPage = "missing.html" };
+                missing.AddRoot<ProbeComponent>("#app");
+                try
+                {
+                    await host.CreateWindowAsync(session, new WindowOptions(), missing);
+                    throw new InvalidOperationException("A missing Blazor host page started a native window.");
+                }
+                catch (FileNotFoundException) { }
+                if (backend.Options is not null) throw new InvalidOperationException("Host page validation occurred after native creation.");
                 var window = await host.CreateWindowAsync(session, new WindowOptions { Id = "main" }, options);
                 foreach (string path in new[] { "_framework/blazor.webview.js", "_framework/blazor.modules.json", "_netwiv/blazor.js", "_netwiv/desktop.js", "_netwiv/netwiv-desktop/index.js", "_netwiv/netwiv-desktop/streams.js" })
                 {
@@ -29,12 +38,41 @@ internal static class TransportSecurityTests
                 }
                 var foreign = await backend.Options!.ResourceHandler!(new ResourceRequest(new Uri("https://foreign.invalid/_framework/blazor.webview.js"), "GET", [], ReadOnlyMemory<byte>.Empty), CancellationToken.None);
                 if (foreign.Status != 403) throw new InvalidOperationException("A foreign origin received Blazor resources.");
-                var activation = await session.Dispatcher.InvokeAsync(() => backend.Callbacks!.CommitDocument(ModelBackend.Origin, "main-nonce"));
+                var mainCallbacks = backend.Callbacks!;
+                var activation = await session.Dispatcher.InvokeAsync(() => mainCallbacks.CommitDocument(ModelBackend.Origin, "main-nonce"));
                 var main = new EndpointContext("main", ModelBackend.Origin, activation.Epoch)
                 { WebViewId = window.WebViewId, DocumentLifetime = window.DocumentLifetime };
-                var child = main with { WebViewId = "main:child" };
+                var child = main with { WebViewId = "unregistered" };
                 await using (var stolen = host.Messages("", child, CancellationToken.None).GetAsyncEnumerator())
                     await RejectAsync(async () => await stolen.MoveNextAsync());
+                var mainAssets = backend.Options.ResourceHandler!;
+                try
+                {
+                    await host.CreateWindowAsync(session, new WindowOptions { Id = main.WindowId }, options);
+                    throw new InvalidOperationException("Duplicate Blazor window ID was accepted.");
+                }
+                catch (ArgumentException) { }
+                var other = await host.CreateWindowAsync(session, new WindowOptions { Id = "other" }, options);
+                var otherActivation = await session.Dispatcher.InvokeAsync(() => backend.Callbacks!.CommitDocument(ModelBackend.Origin, "other-nonce"));
+                var otherContext = new EndpointContext(other.Id, ModelBackend.Origin, otherActivation.Epoch)
+                { DocumentLifetime = other.DocumentLifetime };
+                var otherAssets = backend.Options.ResourceHandler!;
+                var request = new ResourceRequest(ModelBackend.Origin, "GET", [], default);
+                await using (var otherStream = host.Messages("", otherContext, CancellationToken.None).GetAsyncEnumerator())
+                {
+                    if (!await otherStream.MoveNextAsync()) throw new InvalidOperationException("Second renderer did not connect.");
+                    foreach (var mixed in new[] { main with { WebViewId = other.WebViewId },
+                        otherContext with { WindowId = main.WindowId }, main with { DocumentLifetime = other.DocumentLifetime },
+                        main with { DocumentEpoch = otherContext.DocumentEpoch }, main with { Origin = new Uri("https://foreign.invalid/") } })
+                    {
+                        await using var rejected = host.Messages("", mixed, CancellationToken.None).GetAsyncEnumerator();
+                        await RejectAsync(async () => await rejected.MoveNextAsync());
+                        await RejectAsync(async () => await host.ReceiveAsync("", mixed, CancellationToken.None));
+                    }
+                    await other.CloseAsync();
+                    if ((await otherAssets(request, default)).Status != 410 || (await mainAssets(request, default)).Status != 200)
+                        throw new InvalidOperationException("Blazor asset handling outlived its view or affected another window.");
+                }
                 using var cancellation = new CancellationTokenSource();
                 await using (var stream = host.Messages("", main, cancellation.Token).GetAsyncEnumerator())
                 {
@@ -60,7 +98,7 @@ internal static class TransportSecurityTests
                     try
                     {
                         await cancellationEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
-                        var nextActivation = await session.Dispatcher.InvokeAsync(() => backend.Callbacks!.CommitDocument(ModelBackend.Origin, "next-nonce"));
+                        var nextActivation = await session.Dispatcher.InvokeAsync(() => mainCallbacks.CommitDocument(ModelBackend.Origin, "next-nonce"));
                         var next = main with { DocumentEpoch = nextActivation.Epoch, DocumentLifetime = window.DocumentLifetime };
                         using var nextCancellation = new CancellationTokenSource();
                         await using var nextStream = host.Messages("", next, nextCancellation.Token).GetAsyncEnumerator();
@@ -139,7 +177,7 @@ internal static class TransportSecurityTests
     {
         try { await operation(); }
         catch (InvalidOperationException) { return; }
-        throw new InvalidOperationException("A child or retired document reached the primary Blazor renderer.");
+        throw new InvalidOperationException("A document reached a Blazor renderer it does not own.");
     }
 
     // Exercises adapter admission and native callback lifetimes only; native rendering is the sample --smoke gate.

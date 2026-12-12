@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <PublishTrimmed>false</PublishTrimmed>
+    <DefineConstants Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(DefineConstants);NETWIV_WINDOWS</DefineConstants>
+    <DefineConstants Condition="$([MSBuild]::IsOSPlatform('Linux'))">$(DefineConstants);NETWIV_LINUX</DefineConstants>
+    <DefineConstants Condition="$([MSBuild]::IsOSPlatform('OSX'))">$(DefineConstants);NETWIV_MACOS</DefineConstants>
+  </PropertyGroup>
+  <Import Project="../../src/NetWiv.Desktop.Blazor/buildTransitive/NetWiv.Desktop.Blazor.targets" />
+  <ItemGroup>
+    <ProjectReference Include="../../src/NetWiv.Desktop.Blazor/NetWiv.Desktop.Blazor.csproj" />
+    <ProjectReference Include="../../src/NetWiv.Desktop.Windows/NetWiv.Desktop.Windows.csproj" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
+    <ProjectReference Include="../../src/NetWiv.Desktop.Linux/NetWiv.Desktop.Linux.csproj" Condition="$([MSBuild]::IsOSPlatform('Linux'))" />
+    <ProjectReference Include="../../src/NetWiv.Desktop.MacOS/NetWiv.Desktop.MacOS.csproj" Condition="$([MSBuild]::IsOSPlatform('OSX'))" />
+    <Content Update="wwwroot/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

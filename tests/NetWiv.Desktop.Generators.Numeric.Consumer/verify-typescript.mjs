@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import ts from '../../packages/desktop-api/node_modules/typescript/lib/typescript.js';
+import { constructorTypeAssertions } from './constructor-types.mjs';
+const directory = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(directory, '../..');
+const artifactArguments = process.argv[2] ? ['--artifacts-path', path.resolve(root, process.argv[2])] : [];
+const output = execFileSync('dotnet', ['run', '--project', directory, '-c', 'Release', ...artifactArguments, '--no-build', '--', '--print-contract-fixtures'], {cwd:root,encoding:'utf8'});
+const fixtures = JSON.parse(output.trim().split(/\r?\n/).find(line => line.startsWith('[')));
+const marker = '// netwiv-desktop-contract-v1:';
+const source = fs.readFileSync(path.join(directory, 'obj/generated/Release/net8.0/NetWiv.Desktop.Generators/NetWiv.Desktop.Generators.DesktopEndpointGenerator/NetWivDesktopFrontendContract.g.cs'), 'utf8');
+const contract = JSON.parse(Buffer.from(source.split(marker)[1].trim(), 'base64').toString());
+const schema = JSON.parse(contract.schema);
+assert.equal(schema.integer64, 'per-node');
+assert.equal(schema.defaultInteger64, 'decimal-string');
+function matches(shape, value) {
+  if (shape.$ref) return matches(schema.definitions[shape.$ref.split('/').at(-1)], value);
+  if (shape.anyOf) return shape.anyOf.some(item=>matches(item,value));
+  if (shape.oneOf) return shape.oneOf.filter(item=>matches(item,value)).length===1;
+  if (Object.hasOwn(shape,'const')) return Object.is(shape.const,value);
+  if (Object.keys(shape).length === 0) return true;
+  if (shape.enum && !shape.enum.includes(value)) return false;
+  if (shape.type === 'string') return typeof value === 'string';
+  if (shape.type === 'number') return typeof value === 'number' && Number.isFinite(value);
+  if (shape.type === 'integer') return Number.isInteger(value);
+  if (shape.type === 'null') return value === null;
+  if (shape.type === 'array') return Array.isArray(value) && value.every(item=>matches(shape.items,item));
+  if (shape.type === 'object') return value !== null && typeof value === 'object' && !Array.isArray(value) &&
+    (shape.required??[]).every(key=>Object.hasOwn(value,key)) && Object.keys(value).every(key=>
+      Object.hasOwn(shape.properties??{},key) ? matches(shape.properties[key],value[key]) :
+      typeof shape.additionalProperties === 'object' ? matches(shape.additionalProperties,value[key]) : shape.additionalProperties !== false);
+  throw new Error('Unexpected generated numeric schema');
+}
+let types = contract.typescript + constructorTypeAssertions(contract, schema);
+let index=0;
+for(const fixture of fixtures) {
+  const endpoint=schema.endpoints.find(item=>item.id===fixture.endpoint);
+  for(const [direction,name] of [['request','input'],['result','output']])
+    assert.equal(matches(endpoint[direction],fixture[name]),true,fixture.endpoint+' '+direction);
+  const declaration=contract.typescript.split('\n').find(line=>line.trimStart().startsWith('['+JSON.stringify(fixture.endpoint)+']:'));
+  const generics=declaration.slice(declaration.indexOf('defineEndpoint<')+'defineEndpoint<'.length, declaration.lastIndexOf('>('));
+  // A comma in a DTO interface name never occurs; scalar unions contain none.
+  const [inputType,outputType]=generics.split(', ');
+  types+=`\nconst input${index}: ${inputType} = ${JSON.stringify(fixture.input)}; void input${index};\nconst output${index}: ${outputType} = ${JSON.stringify(fixture.output)}; void output${index};\n`;
+  index++;
+}
+const number0=fixtures.find(item=>item.endpoint==='number0');
+assert.equal(typeof number0.input.exact,'number');
+assert.equal(Number.isSafeInteger(number0.input.exact),false); // explicit STJ wire mode exposes JS number precision limits
+assert.equal(typeof number0.output.exact,'number');
+assert.equal(number0.output.write,'3');
+assert.equal(number0.output.read,2);
+assert.equal(number0.output.named,'NaN');
+assert.equal(number0.output.all,'Infinity');
+const containers=fixtures.find(item=>item.endpoint==='enum-containers-numeric');
+assert.equal(containers.output.direct,'A');
+assert.deepEqual(containers.output.array,['A','B']);
+assert.deepEqual(containers.output.list,['B']);
+assert.deepEqual(containers.output.map,{first:'A'});
+assert.deepEqual(containers.output.nullable,[null,'B']);
+assert.deepEqual(containers.output.nullableArray,[null,'B']);
+assert.deepEqual(containers.output.plain,[1,2]);
+const readonly=fixtures.find(item=>item.endpoint==='readonly-10-metadata');
+assert.equal(readonly.input.ctorValue,4);
+assert.equal(Object.hasOwn(readonly.output,'ctorValue'),false);
+assert.equal(Object.hasOwn(readonly.output,'privateSetter'),false);
+assert.equal(Object.hasOwn(readonly.output,'scalar'),false);
+assert.deepEqual(readonly.output.items,[1,2]);
+assert.equal(readonly.output.always,12);
+assert.equal(readonly.output.conditional,14);
+assert.equal(readonly.output.init,11);
+const readonlyFields=fixtures.find(item=>item.endpoint==='readonly-01-metadata');
+assert.equal(Object.hasOwn(readonlyFields.output,'field'),false);
+assert.deepEqual(readonlyFields.output.listField,[6]);
+assert.equal(readonlyFields.output.alwaysField,13);
+assert.equal(readonlyFields.output.conditionalField,15);
+assert.deepEqual(fixtures.find(item=>item.endpoint==='readonly-bytes').output,{});
+assert.deepEqual(fixtures.find(item=>item.endpoint==='readonly-guard').output,{});
+const definition=(id,direction)=>{
+  const shape=schema.endpoints.find(item=>item.id===id)[direction];
+  return schema.definitions[(shape.anyOf??[shape]).find(item=>item.$ref).$ref.split('/').at(-1)];
+};
+assert.equal(definition('preset-web','request')['x-netwiv-propertyNameComparison'],'ordinal-ignore-case');
+assert.equal(definition('preset-general','request')['x-netwiv-duplicateProperties'],'last-wins');
+assert.deepEqual(definition('preset-general','request').required,[]);
+const presetValues=fixtures.find(item=>item.endpoint==='preset-general-values');
+assert.equal(typeof presetValues.output.Exact,'number');
+assert.equal(Number.isSafeInteger(presetValues.output.Exact),false);
+assert.equal(presetValues.output.Data,'QUI=');
+assert.equal(presetValues.output.State,99);
+assert.equal(presetValues.output.Named,'Named');
+assert.ok(definition('preset-general-values','result').properties.Data.anyOf.some(item=>item.contentEncoding==='base64'));
+const taggedPlain=fixtures.find(item=>item.endpoint==='tagged-number-strict'&&item.output.kind==='default');
+const taggedVariant=fixtures.find(item=>item.endpoint==='tagged-number-strict'&&item.output.kind==='variant');
+assert.equal(taggedPlain.output.inherited,1);
+assert.equal(typeof taggedPlain.output.value,'number');
+assert.equal(taggedPlain.output.stringMember,'3');
+assert.equal(taggedVariant.output.inherited,'1');
+assert.equal(taggedVariant.output.value,'9223372036854775807');
+assert.deepEqual(taggedVariant.output.numbers,['4','5']);
+assert.equal(taggedVariant.output.nested.value,6);
+assert.equal(taggedVariant.output.strictMember,2);
+const taggedContext=fixtures.find(item=>item.endpoint==='tagged-number-string'&&item.output.kind==='default');
+assert.equal(taggedContext.output.nested.value,'6');
+assert.equal(Object.hasOwn(fixtures.find(item=>item.endpoint==='tagged-number-direct-default').output,'kind'),false);
+const inheritedEmpty=fixtures.find(item=>item.endpoint==='inherited-generic-init'&&Object.keys(item.input).length===0);
+assert.deepEqual(inheritedEmpty.output,{ctor:3,own:7,value:11,label:'base-initial',optional:'optional-initial'});
+const inheritedNull=fixtures.find(item=>item.endpoint==='inherited-generic-init'&&Object.hasOwn(item.input,'optional')&&!Object.hasOwn(item.input,'value'));
+assert.equal(inheritedNull.output.optional,null);
+assert.equal(inheritedNull.output.value,11);
+assert.equal(fixtures.find(item=>item.endpoint==='inherited-generic-init-implicit'&&Object.keys(item.input).length===0).output.own,17);
+assert.equal(fixtures.find(item=>item.endpoint==='inherited-generic-init-record'&&Object.keys(item.input).length===0).output.label,'record-initial');
+const virtual=path.join(root,'artifacts/generated-numeric-contract.mts');
+const options={strict:true,noUnusedLocals:true,noEmit:true,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.NodeNext,moduleResolution:ts.ModuleResolutionKind.NodeNext};
+const host=ts.createCompilerHost(options);
+const getSource=host.getSourceFile.bind(host);
+host.getSourceFile=(file,language,...rest)=>path.resolve(file)===virtual?ts.createSourceFile(file,types,language,true):getSource(file,language,...rest);
+host.resolveModuleNames=(names,containing)=>names.map(name=>name==='@netwiv/desktop'?{resolvedFileName:path.join(root,'packages/desktop-api/lib/index.d.ts'),extension:ts.Extension.Dts}:ts.resolveModuleName(name,containing,options,host).resolvedModule);
+const diagnostics=ts.getPreEmitDiagnostics(ts.createProgram([virtual],options,host));
+assert.equal(diagnostics.length,0,diagnostics.map(item=>ts.flattenDiagnosticMessageText(item.messageText,'\n')).join('\n'));
+console.log('PASS actual framework8 numeric/enum JSON matches directional TypeScript/schema, precedence and explicit precision semantics');

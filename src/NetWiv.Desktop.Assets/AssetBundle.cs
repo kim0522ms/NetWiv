@@ -1,0 +1,241 @@
+using System.Collections.Frozen;
+using System.Globalization;
+using System.Text;
+
+namespace NetWiv.Desktop.Assets;
+
+public sealed record AssetFile(string Path, ReadOnlyMemory<byte> Content, string? ContentType = null);
+
+public sealed record AssetBundleOptions
+{
+    public int MaximumFileCount { get; init; } = 4096;
+    public int MaximumFileBytes { get; init; } = 16 * 1024 * 1024;
+    public long MaximumTotalBytes { get; init; } = 64 * 1024 * 1024;
+    public string ContentSecurityPolicy { get; init; } = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+}
+
+/// <summary>An immutable, bounded snapshot of trusted application build output.</summary>
+/// <remarks>Directory loading is for trusted build output, not an adversarial writable filesystem.
+/// No filesystem access occurs while handling browser requests.</remarks>
+public sealed class AssetBundle
+{
+    private readonly FrozenDictionary<string, AssetFile> _files;
+    private readonly KeyValuePair<string, string>[] _headers;
+
+    private AssetBundle(Dictionary<string, AssetFile> files, AssetBundleOptions options)
+    {
+        _files = files.ToFrozenDictionary(StringComparer.Ordinal);
+        _headers =
+        [
+            new("Cache-Control", "no-store"),
+            new("Accept-Ranges", "bytes"),
+            new("X-Content-Type-Options", "nosniff"),
+            new("Content-Security-Policy", options.ContentSecurityPolicy)
+        ];
+    }
+
+    public int Count => _files.Count;
+
+    public static AssetBundle FromFiles(IEnumerable<AssetFile> files, AssetBundleOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        options ??= new();
+        Validate(options);
+        var entries = new Dictionary<string, AssetFile>(StringComparer.Ordinal);
+        long total = 0;
+        foreach (AssetFile file in files)
+        {
+            ArgumentNullException.ThrowIfNull(file);
+            ValidatePath(file.Path);
+            if (entries.Count >= options.MaximumFileCount || file.Content.Length > options.MaximumFileBytes ||
+                file.Content.Length > options.MaximumTotalBytes - total)
+                throw new InvalidDataException("The asset bundle exceeds its configured limits.");
+            string contentType = file.ContentType ?? Mime(file.Path);
+            ValidateHeader(contentType);
+            if (!entries.TryAdd(file.Path, new(file.Path, file.Content.ToArray(), contentType)))
+                throw new InvalidDataException("Duplicate asset path.");
+            total += file.Content.Length;
+        }
+        return new(entries, options);
+    }
+
+    public static AssetBundle FromDirectory(string directory, AssetBundleOptions? options = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+        options ??= new();
+        Validate(options);
+        string root = Path.GetFullPath(directory);
+        // Check every parent too: the selected root must not itself traverse a link.
+        for (DirectoryInfo? ancestor = new(root); ancestor is not null; ancestor = ancestor.Parent)
+            RejectLink(ancestor.FullName);
+        var files = new List<AssetFile>();
+        // Keep the original module URLs and bytes, including dynamic imports and integrity hashes.
+        var whiteLabel = Path.GetFileName(Path.TrimEndingDirectorySeparator(root)) == "wwwroot" &&
+            File.Exists(Path.Combine(root, "..", "app.deployment.json")) &&
+            !File.Exists(Path.Combine(root, "..", "netwiv.deployment.json"));
+        var pending = new Stack<string>();
+        pending.Push(root);
+        long total = 0;
+        int visitedDirectories = 0;
+        while (pending.TryPop(out string? current))
+        {
+            foreach (string path in Directory.EnumerateFileSystemEntries(current))
+            {
+                FileAttributes attributes = RejectLink(path);
+                if ((attributes & FileAttributes.Directory) != 0)
+                {
+                    // Bound empty directory trees as well as file contents.
+                    if (++visitedDirectories > options.MaximumFileCount)
+                        throw new InvalidDataException("The asset directory contains too many directories.");
+                    pending.Push(path);
+                    continue;
+                }
+                if (files.Count >= options.MaximumFileCount)
+                    throw new InvalidDataException("The asset bundle contains too many files.");
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                long length = stream.Length;
+                if (length > options.MaximumFileBytes || length > options.MaximumTotalBytes - total)
+                    throw new InvalidDataException("The asset bundle exceeds its configured limits.");
+                byte[] bytes = new byte[checked((int)length)];
+                stream.ReadExactly(bytes);
+                if (stream.ReadByte() != -1)
+                    throw new IOException("An asset changed while being loaded.");
+                total += length;
+                var key = Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/');
+                if (whiteLabel && (key == "_desktop-bridge.js" || key.StartsWith("_desktop-bridge/", StringComparison.Ordinal)))
+                    key = "netwiv-desktop" + key["_desktop-bridge".Length..];
+                files.Add(new(key, bytes));
+            }
+        }
+        return FromFiles(files, options);
+    }
+
+    public ValueTask<ResourceResponse> HandleAsync(ResourceRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!IsLocalOrigin(request.Uri)) return ValueTask.FromResult(Error(403));
+        if (request.Method is not ("GET" or "HEAD")) return ValueTask.FromResult(Error(405));
+        if (!TryRequestPath(request.Uri, out string? path)) return ValueTask.FromResult(Error(400));
+        if (!_files.TryGetValue(path, out AssetFile? file)) return ValueTask.FromResult(Error(404));
+        // RFC 9110 section 14: only GET supports Range. Without a stored validator,
+        // If-Range cannot match, so send the whole representation instead.
+        if (request.Method == "GET" && !request.Headers.Any(static header => header.Key.Equals("If-Range", StringComparison.OrdinalIgnoreCase)))
+        {
+            string? range = null;
+            foreach (var header in request.Headers)
+            {
+                if (!header.Key.Equals("Range", StringComparison.OrdinalIgnoreCase)) continue;
+                if (range is not null) { range = null; break; } // Ignore multi-range requests.
+                range = header.Value;
+            }
+            if (range is not null && TryRange(range, file.Content.Length, out long offset, out long length, out bool unsatisfiable))
+            {
+                string contentRange = unsatisfiable ? $"bytes */{file.Content.Length}" : $"bytes {offset}-{offset + length - 1}/{file.Content.Length}";
+                KeyValuePair<string, string>[] headers = [.. _headers, new("Content-Range", contentRange)];
+                return ValueTask.FromResult(unsatisfiable
+                    ? new ResourceResponse(416, file.ContentType!, ReadOnlyMemory<byte>.Empty, headers)
+                    : new ResourceResponse(206, file.ContentType!, file.Content.Slice(checked((int)offset), checked((int)length)), headers));
+            }
+        }
+        // HEAD carries the GET representation to the backend so it can preserve Content-Length.
+        // The native backend suppresses the body transfer; the immutable bytes are not copied.
+        return ValueTask.FromResult(new ResourceResponse(200, file.ContentType!, file.Content, _headers));
+    }
+
+    // A single byte range is enough for browser seeking; multipart/unknown units are ignored.
+    // Snapshot bytes stay bounded and a partial response shares their immutable storage.
+    internal static bool TryRange(string value, long total, out long offset, out long length, out bool unsatisfiable)
+    {
+        offset = 0; length = total; unsatisfiable = false;
+        ReadOnlySpan<char> text = value.AsSpan().Trim();
+        if (!text.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase) || text.Contains(',')) return false;
+        text = text[6..];
+        int dash = text.IndexOf('-');
+        if (text.Length > 128 || dash < 0 || text[(dash + 1)..].Contains('-') || total == 0)
+        { unsatisfiable = true; return true; }
+        var first = text[..dash];
+        var last = text[(dash + 1)..];
+        if (first.IsEmpty)
+        {
+            if (!ulong.TryParse(last, NumberStyles.None, CultureInfo.InvariantCulture, out ulong suffix) || suffix == 0)
+                unsatisfiable = true;
+            else { length = (long)Math.Min(suffix, (ulong)total); offset = total - length; }
+        }
+        else if (!ulong.TryParse(first, NumberStyles.None, CultureInfo.InvariantCulture, out ulong start) || start >= (ulong)total)
+            unsatisfiable = true;
+        else
+        {
+            ulong end = (ulong)total - 1;
+            if (!last.IsEmpty && (!ulong.TryParse(last, NumberStyles.None, CultureInfo.InvariantCulture, out end) || end < start))
+                unsatisfiable = true;
+            else { offset = (long)start; length = (long)(Math.Min(end, (ulong)total - 1) - start + 1); }
+        }
+        return true;
+    }
+
+    private ResourceResponse Error(int status) => new(status, "text/plain; charset=utf-8",
+        Encoding.UTF8.GetBytes(status switch { 400 => "Bad request", 403 => "Forbidden", 405 => "Method not allowed", _ => "Not found" }), _headers);
+
+    internal static bool IsLocalOrigin(Uri uri) => uri.IsAbsoluteUri && uri.UserInfo.Length == 0 &&
+        uri.Fragment.Length == 0 && ((uri.Scheme == "https" && uri.Host == "netwiv.localhost" && uri.Port == 443) ||
+        (uri.Scheme == "netwiv" && uri.Host == "app" && uri.Port == -1));
+
+    private static bool TryRequestPath(Uri uri, out string path)
+    {
+        path = "";
+        string escaped = uri.GetComponents(UriComponents.Path, UriFormat.UriEscaped);
+        // Reject separator escapes before unescaping so a key never changes its segment structure.
+        if (escaped.Contains("%2f", StringComparison.OrdinalIgnoreCase) ||
+            escaped.Contains("%5c", StringComparison.OrdinalIgnoreCase) || escaped.Contains("%00", StringComparison.OrdinalIgnoreCase)) return false;
+        try
+        {
+            path = Uri.UnescapeDataString(escaped);
+            if (path.Length == 0) path = "index.html";
+            ValidatePath(path);
+            return true;
+        }
+        catch (ArgumentException) { return false; }
+    }
+
+    private static void ValidatePath(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (path.Length > 2048 || path.Contains('\\') || path.Contains('%') || path.Contains('?') || path.Contains('#') ||
+            path.Any(char.IsControl) || path.Split('/').Any(static part => part is "" or "." or ".." || part.Contains(':')))
+            throw new ArgumentException("Asset paths must be unescaped relative URL paths without empty or traversal segments.", nameof(path));
+    }
+
+    private static FileAttributes RejectLink(string path)
+    {
+        FileAttributes attributes = File.GetAttributes(path);
+        if ((attributes & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("Asset directories must not contain symbolic links or reparse points.");
+        return attributes;
+    }
+
+    private static void Validate(AssetBundleOptions options)
+    {
+        if (options.MaximumFileCount <= 0 || options.MaximumFileBytes <= 0 || options.MaximumTotalBytes <= 0)
+            throw new ArgumentOutOfRangeException(nameof(options));
+        ValidateHeader(options.ContentSecurityPolicy);
+    }
+
+    private static void ValidateHeader(string value)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(value);
+        if (value.Any(static c => c < 0x20 || c == 0x7f)) throw new ArgumentException("Header values must not contain control characters.");
+    }
+
+    internal static string Mime(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".html" => "text/html; charset=utf-8", ".js" or ".mjs" => "text/javascript; charset=utf-8",
+        ".css" => "text/css; charset=utf-8", ".json" or ".map" => "application/json", ".svg" => "image/svg+xml",
+        ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg", ".webp" => "image/webp",
+        ".gif" => "image/gif", ".avif" => "image/avif", ".pdf" => "application/pdf",
+        ".mp4" or ".m4v" => "video/mp4", ".webm" => "video/webm", ".ogv" => "video/ogg",
+        ".mp3" => "audio/mpeg", ".m4a" => "audio/mp4", ".ogg" or ".opus" => "audio/ogg", ".wav" => "audio/wav",
+        ".ico" => "image/x-icon", ".woff" => "font/woff", ".woff2" => "font/woff2",
+        ".wasm" => "application/wasm", ".txt" => "text/plain; charset=utf-8", _ => "application/octet-stream"
+    };
+}

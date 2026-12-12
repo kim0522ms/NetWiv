@@ -1,5 +1,10 @@
 # Desktop drag and drop
 
+> Historical reference for the retired Rust-adapter implementation. These commands,
+> APIs and validation results do not describe the independent .NET runtime.
+> Use the [current toolchain guide](desktop-toolchain.md) and
+> [replacement inventory](desktop-replacement-coverage.md) for the active product.
+
 Native file drops and browser HTML drag and drop use different event paths.
 Choose the path when creating the WebView with `dragDropEnabled` (default:
 `true`). This option belongs to each WebView, including child WebViews.

@@ -57,10 +57,12 @@ cannot be excluded under applicable law. See
 [license and support terms](README.md#license).
 
 Read the [design principles](docs/design-principles.md),
-[development guide](docs/development.md) and [working agreement](AGENTS.md).
-The [architecture](docs/native-architecture.md), [native ABI](docs/native-abi.md)
-and [API status](docs/api-status.md) explain the boundaries between the C# SDK,
-generated bindings, IPC/security policy and native desktop implementation.
+[toolchain guide](docs/desktop-toolchain.md) and [working agreement](AGENTS.md).
+The [owned runtime architecture](docs/dotnet-toolchain-design/02-runtime-architecture.md)
+and [replacement inventory](docs/desktop-replacement-coverage.md) explain the
+current implementation and validation boundaries. The old native-adapter and
+API compatibility documents describe the retired implementation, not acceptance
+of the independent .NET runtime.
 
 Before implementing a new public API, dependency, supported platform,
 distribution format or substantial redesign, record the problem and proposed
@@ -128,13 +130,16 @@ history that others are using. Delete the topic branch after merge when no work
 still depends on it. This convention applies to new branches; existing PRs do
 not need renaming just to comply.
 
-Releases currently come from version tags on `main`, so routine packaging work
-uses `ci/*`, not `release/*`. Reserve `backport/*` for an agreed fix to an older
-maintained release line, not for adding support for an older .NET runtime.
+Target `main` for new .NET features. Use `v*` tags there and `classic-v*` tags
+on `maintenance/rust`. Use `ci/*` for routine packaging work. Target Classic
+with focused `backport/*` changes for security fixes, major regressions or
+necessary OS and dependency updates. Never merge the whole of `main` back
+into Classic. Validate each fix against the target branch's own contracts.
 
 ## Developing a change
 
-Follow the [development guide](docs/development.md) for host prerequisites,
+Follow the [toolchain guide](docs/desktop-toolchain.md) and
+[development checks](README.md#development-and-validation) for host prerequisites,
 native builds and test commands. Use the pinned toolchains and dependencies;
 consumer apps and framework development have different build requirements.
 

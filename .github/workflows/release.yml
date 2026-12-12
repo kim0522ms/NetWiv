@@ -1,4 +1,4 @@
-name: Bundle Release packages
+name: Bundle NetWiv Desktop packages
 
 on:
   push:
@@ -6,6 +6,10 @@ on:
 
 permissions:
   contents: read
+  actions: read
+
+env:
+  NUGET_PACKAGES: ${{ github.workspace }}/.packages
 
 concurrency:
   group: release-${{ github.ref }}
@@ -14,19 +18,17 @@ concurrency:
 jobs:
   version:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Validate release tag
-        id: version
+      - id: version
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          version=$(python3 scripts/release-packages.py version "$RELEASE_TAG")
+          version=$(python3 scripts/desktop-release.py version "$RELEASE_TAG")
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   validate:
@@ -41,32 +43,25 @@ jobs:
     timeout-minutes: 30
     env:
       RELEASE_VERSION: ${{ needs.version.outputs.version }}
-      DOTNET_NOLOGO: '1'
-      DOTNET_INSTALL_DIR: ${{ github.workspace }}/artifacts/pack-dotnet
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
-        with:
-          dotnet-version: '10.0.x'
+      - uses: ./.github/actions/setup-validation
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          pattern: native-*
-          path: artifacts/native
+          pattern: desktop-native-*
+          path: artifacts/release-native/runtimes
           merge-multiple: true
-      - name: Pack the local feed
+      - name: Pack only the independent product
         shell: pwsh
         run: |
-          $sdk = ((dotnet --list-sdks | Where-Object { $_ -match '^10\.' } | Select-Object -Last 1) -split ' ')[0]
-          @{ sdk = @{ version = $sdk; rollForward = 'disable'; allowPrerelease = $false } } |
-            ConvertTo-Json | Set-Content global.json
-          ./scripts/pack-integration.ps1 -Version $env:RELEASE_VERSION -OutputDirectory artifacts/release-feed
-      - name: Validate and bundle packages with licenses and checksums
-        run: >-
-          python3 scripts/release-packages.py bundle
-          --feed artifacts/release-feed/packages --output artifacts/release
-          --version "$RELEASE_VERSION" --revision "$(git rev-parse HEAD)"
+          ./scripts/pack-desktop.ps1 -Platform all -Version $env:RELEASE_VERSION -OutputDirectory artifacts/release-feed -AppleLibraryPath artifacts/release-native/runtimes/osx-arm64/native/libnetwiv-apple.dylib -SodiumNativeAssetsDirectory artifacts/release-native
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Validate package allowlist, native inputs, licenses and checksums
+        env:
+          SOURCE_REVISION: ${{ github.sha }}
+        run: python3 scripts/desktop-release.py bundle --feed artifacts/release-feed --output artifacts/release --native artifacts/release-native --version "$RELEASE_VERSION" --revision "$SOURCE_REVISION"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-bundle
@@ -74,97 +69,61 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  package-compatibility:
+  package-consumers:
     needs: [version, bundle]
-    name: ${{ matrix.rid }} package consumers with only .NET ${{ matrix.major }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        # Keep newer SDK/runtime coverage on Linux; validate each packaged native
-        # RID on the baseline without multiplying all platforms by every SDK.
         include:
-          - os: ubuntu-24.04
-            rid: linux-x64
-            major: 8
-          - os: ubuntu-24.04
-            rid: linux-x64
-            major: 9
-          - os: ubuntu-24.04
-            rid: linux-x64
-            major: 10
           - os: windows-2025
             rid: win-x64
-            major: 8
+          - os: ubuntu-24.04
+            rid: linux-x64
           - os: macos-15
             rid: osx-arm64
-            major: 8
     env:
       RELEASE_VERSION: ${{ needs.version.outputs.version }}
-      DOTNET_NOLOGO: '1'
-      DOTNET_INSTALL_DIR: ${{ github.workspace }}/artifacts/consumer-dotnet
-      DOTNET_ROOT: ${{ github.workspace }}/artifacts/consumer-dotnet
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
-        id: sdk
-        with:
-          dotnet-version: '${{ matrix.major }}.0.x'
-      - name: Restrict the private install to the selected runtime major
+      - uses: ./.github/actions/setup-validation
+      - name: Require the supported native architecture
         shell: pwsh
-        env:
-          SDK_VERSION: ${{ steps.sdk.outputs.dotnet-version }}
-          RUNTIME_MAJOR: ${{ matrix.major }}
         run: |
-          # setup-dotnet also installs the current LTS runtime. Remove that extra
-          # runtime only from this job's private installation, never the runner's.
-          $privateRoot = [IO.Path]::GetFullPath($env:DOTNET_INSTALL_DIR)
-          $shared = Join-Path $privateRoot 'shared'
-          Get-ChildItem -LiteralPath $shared -Directory | Get-ChildItem -Directory |
-            Where-Object { $_.Name -notlike "$env:RUNTIME_MAJOR.*" } | ForEach-Object {
-              $target = [IO.Path]::GetFullPath($_.FullName)
-              if (!$target.StartsWith($shared + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
-                throw "Refusing to remove runtime outside the private install: $target"
-              }
-              Remove-Item -LiteralPath $target -Recurse -Force
-            }
-          @{ sdk = @{ version = $env:SDK_VERSION; rollForward = 'disable'; allowPrerelease = $false } } |
-            ConvertTo-Json | Set-Content global.json
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '^24.15.0'
+          $expected = if ('${{ matrix.rid }}' -eq 'osx-arm64') { 'Arm64' } else { 'X64' }
+          if ([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString() -ne $expected) { throw 'Release consumers must run on the matching native architecture.' }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-bundle
           path: artifacts/release
-      - name: Extract the already-built package feed
+      - name: Extract the already validated feed
         shell: pwsh
         run: Expand-Archive "artifacts/release/NetWiv-$env:RELEASE_VERSION-packages.zip" artifacts/consumer-feed
-      - name: Install Linux package consumer build dependencies
+      - name: Linux engine and package dependencies
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            clang zlib1g-dev libgtk-3-0t64 libwebkit2gtk-4.1-0 libayatana-appindicator3-1 libxdo3 \
-            xvfb xserver-xephyr xfwm4 xfce4-panel dbus-x11 x11-utils
-      - name: Check macOS consumer build tools
-        if: runner.os == 'macOS'
-        run: |
-          xcode-select -p
-          xcrun --find clang
-      - name: Ensure Windows WebView2 Runtime
+        run: bash scripts/desktop-ci-linux.sh release
+      - name: Windows engine and installer tools
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./scripts/ensure-webview2.ps1
-      - name: Execute packaged CLI, generated managed app and NativeAOT consumer
+        run: |
+          ./scripts/ensure-webview2.ps1
+          node scripts/prepare-nsis.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $wix = Join-Path $env:WIX 'bin'
+          if (!(Test-Path (Join-Path $wix 'candle.exe'))) { throw 'WiX v3 is required for the release package gate.' }
+          Add-Content $env:GITHUB_PATH $wix
+      - name: Restore, execute and package the released SDK consumer
         shell: pwsh
-        run: ./scripts/test-package-feed.ps1 -Feed artifacts/consumer-feed/packages -Version $env:RELEASE_VERSION -TargetFramework 'net${{ matrix.major }}.0'
+        run: |
+          $arguments = @('run', '--project', 'tests/NetWiv.Toolchain.Tests', '-c', 'Release', '--', '--package-feed', 'artifacts/consumer-feed/packages', '--package-version', $env:RELEASE_VERSION, '--publish', '--aot-consumer', '--desktop-packages', '--workflow-consumer', '--dev-aot', '--installed-init-consumer')
+          if ($IsLinux) { bash scripts/run-desktop-x11.sh dotnet @arguments | ./scripts/format-watcher-output.ps1 } else { dotnet @arguments | ./scripts/format-watcher-output.ps1 }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   draft:
-    needs: [version, bundle, package-compatibility]
+    needs: [version, bundle, package-consumers]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -174,7 +133,7 @@ jobs:
         with:
           name: release-bundle
           path: release
-      - name: Create or update an unpublished Release
+      - name: Create or update only an unpublished preview Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -187,7 +146,6 @@ jobs:
           else
             flags=()
             [[ "$RELEASE_VERSION" != *-* ]] || flags+=(--prerelease)
-            gh release create "$RELEASE_TAG" --verify-tag --draft "${flags[@]}" \
-              --title "NetWiv $RELEASE_VERSION" --notes-file release/release-notes.md
+            gh release create "$RELEASE_TAG" --verify-tag --draft "${flags[@]}" --title "NetWiv Desktop $RELEASE_VERSION development preview" --notes-file release/release-notes.md
           fi
           gh release upload "$RELEASE_TAG" release/*.zip release/SHA256SUMS --clobber

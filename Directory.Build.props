@@ -7,10 +7,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <Deterministic>true</Deterministic>
-    <Version>0.1.0-dev</Version>
+    <Version>0.4.0</Version>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <Authors>NetWiv contributors</Authors>
-    <Description>.NET runtime and tooling with optional NativeAOT publishing, compatible with Tauri 2.</Description>
+    <Description>Independent .NET desktop runtime and tooling with optional NativeAOT publishing.</Description>
     <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
   </PropertyGroup>
   <ItemGroup>

@@ -1,0 +1,11 @@
+:root { font-family: system-ui, sans-serif; color: #172d43; background: #eef3f7; }
+body { margin: 0; }
+main { max-width: 620px; margin: 48px auto; padding: 0 28px; }
+h1 { font-size: 32px; letter-spacing: -1px; }
+.eyebrow { color: #496c85; font-weight: 600; }
+label { display: block; margin-top: 28px; }
+input, button { font: inherit; padding: 10px 14px; border-radius: 5px; border: 1px solid #8197a8; margin: 8px 8px 8px 0; }
+button { color: white; background: #174e75; cursor: pointer; }
+a { color: #174e75; }
+#result { font-size: 24px; font-weight: 600; }
+#location { font-size: 13px; overflow-wrap: anywhere; }

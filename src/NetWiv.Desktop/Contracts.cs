@@ -1,0 +1,165 @@
+namespace NetWiv.Desktop;
+
+public interface IUiDispatcher
+{
+    bool CheckAccess();
+    void Post(Action work);
+    ValueTask<T> InvokeAsync<T>(Func<T> work, CancellationToken beforeAdmission = default);
+}
+
+/// <summary>Optional native-loop accelerator integration. The subscription is owned by the registering service.</summary>
+public interface INativeMessageFilterRegistry
+{
+    IDisposable Register(Func<nint, uint, nuint, nint, bool> filter);
+}
+public interface INativeMessageFilterSource
+{
+    INativeMessageFilterRegistry? NativeMessageFilters { get; }
+}
+
+/// <summary>The backend owns the calling thread's native event loop. Run is single-use.</summary>
+public interface IDesktopBackend
+{
+    /// <summary>Whether nondefault initial activation and focusability policies are supported.</summary>
+    bool SupportsWindowFocusPolicy => false;
+    void Run(DesktopBackendContext context);
+    void RequestStop();
+    ValueTask<IWindowHost> CreateWindowAsync(WindowOptions window, WebViewOptions webView,
+        WebViewCallbacks callbacks, CancellationToken beforeAdmission = default);
+}
+
+public sealed record WindowOptions
+{
+    public string Id { get; init; } = "main";
+    public string Title { get; init; } = "NetWiv";
+    public int Width { get; init; } = 1000;
+    public int Height { get; init; } = 700;
+    public bool Visible { get; init; } = true;
+    /// <summary>One-time best-effort activation and primary browser entry. Hidden, minimized,
+    /// disabled or nonfocusable windows do not acquire focus or defer this request.</summary>
+    public bool InitiallyFocused { get; init; } = true;
+    /// <summary>Allows native window activation and OS keyboard-focus acquisition. Independent of
+    /// Enabled and authorization; changing this does not force blur or suppress mouse interaction.
+    /// Does not control DOM activeElement/document.hasFocus or engine logical-focus events.</summary>
+    public bool Focusable { get; init; } = true;
+    public PhysicalPoint? Position { get; init; }
+    public WindowState State { get; init; } = WindowState.Normal;
+    public WindowSizeConstraints? SizeConstraints { get; init; }
+    public bool Decorated { get; init; } = true;
+    public bool Resizable { get; init; } = true;
+    public bool AlwaysOnTop { get; init; }
+    public bool Enabled { get; init; } = true;
+    public WindowEffect Effect { get; init; } = WindowEffect.None;
+    /// <summary>User close deferrals time out with a veto and an observable TimeoutException.</summary>
+    public TimeSpan CloseDeferralTimeout { get; init; } = TimeSpan.FromSeconds(30);
+}
+
+public sealed record WebViewOptions
+{
+    public Uri? Source { get; init; }
+    public string LocalPath { get; init; } = "index.html";
+    /// <summary>Permits developer tools for this view without opening them automatically.
+    /// When false, explicit host and guest requests to open developer tools are rejected.</summary>
+    public bool DevTools { get; init; }
+    /// <summary>Windows browser zoom-key and Ctrl+wheel policy. Null preserves the engine default.
+    /// Programmatic zoom remains available. Explicit requests reject on unsupported backends.</summary>
+    public bool? ZoomHotkeysEnabled { get; init; }
+    public string? ProfileDirectory { get; init; }
+    public BrowserContextOptions? Context { get; init; }
+    public string? UserAgent { get; init; }
+    public RgbaColor? BackgroundColor { get; init; }
+    public ExternalDropMode ExternalDrop { get; init; } = ExternalDropMode.Browser;
+    public Func<ResourceRequest, CancellationToken, ValueTask<ResourceResponse>>? ResourceHandler { get; init; }
+}
+
+public interface IWindowHost
+{
+    IWebViewHost WebView { get; }
+    ValueTask SetTitleAsync(string title);
+    ValueTask SetBoundsAsync(int width, int height);
+    ValueTask ShowAsync();
+    ValueTask FocusAsync();
+    ValueTask CloseAsync();
+}
+
+public interface IWebViewHost
+{
+    ValueTask NavigateAsync(Uri destination);
+    ValueTask EvaluateAsync(string script);
+    /// <summary>Evaluate only when the browser's document-start nonce still equals the captured nonce.
+    /// This path must remain available after IPC authority revocation to notify the surviving document.
+    /// Guard at actual engine execution; never replace expectedDocumentNonce with a newly current nonce.</summary>
+    ValueTask EvaluateDocumentAsync(string expectedDocumentNonce, string script);
+    /// <summary>The default safely supports external backends by retaining their raw-script guard.
+    /// Owned backends may execute Script directly only after ValidateTarget and their normal native admission checks.</summary>
+    ValueTask EvaluateDocumentAsync(GuardedDocumentScript script)
+    {
+        ArgumentNullException.ThrowIfNull(script);
+        script.ValidateTarget(this);
+        return EvaluateDocumentAsync(script.DocumentNonce, script.Script);
+    }
+}
+
+/// <summary>Optional trusted backend handle. Never serialize this to a guest.</summary>
+public interface INativeWindowHandle
+{
+    nint Handle { get; }
+    string Platform { get; }
+}
+
+public enum NativeFrameKind { Unavailable, MainFrame, Subframe }
+
+/// <summary>Source and frame are captured from the engine, never the guest envelope.</summary>
+public sealed record NativeWebMessage(string Json, Uri? Source, NativeFrameKind Frame)
+{
+    /// <summary>Backing path extracted by the native host from this message's single attached file.</summary>
+    public string? BrowserFilePath { get; init; }
+}
+
+/// <summary>Callbacks must be called on the UI thread; native callback exceptions must be contained.</summary>
+public delegate DocumentActivation DocumentCommitHandler(Uri source, string nonce,
+    DocumentTransportFeatures features = DocumentTransportFeatures.None);
+
+public enum DocumentTransportFeatures { None, BinaryReplies }
+
+/// <summary>Callbacks must be called on the UI thread; native callback exceptions must be contained.</summary>
+public sealed class WebViewCallbacks
+{
+    public required DocumentCommitHandler CommitDocument { get; init; }
+    public required Action<NativeWebMessage> MessageReceived { get; init; }
+    public required Action InvalidateDocument { get; init; }
+    public required Action Closed { get; init; }
+    /// <summary>Intercept a user close request. If present, do not destroy the native window;
+    /// the core later calls CloseAsync after veto/deferral processing.</summary>
+    public Action? CloseRequested { get; init; }
+    /// <summary>Capture only native state here. The core defers application subscribers to a later UI turn.</summary>
+    public Action<WindowEvent>? WindowChanged { get; init; }
+    /// <summary>Capture native focus only; application handlers are deferred by the core.</summary>
+    public Action<WebViewFocusChangedEvent>? WebViewFocusChanged { get; init; }
+    /// <summary>NativeFiles mode only. Paths are copied by the core and never grant guest file authority.</summary>
+    public Action<FileDragEvent>? FileDrag { get; init; }
+}
+
+/// <summary>Inject BootstrapScript exclusively in the committed main document.</summary>
+public sealed record DocumentActivation(string Epoch, string Capability, string BootstrapScript)
+{
+    /// <summary>No document authority was admitted. Do not publish an activated native lease or execute bootstrap;
+    /// the core requests a fresh native handshake after ownership stabilizes when one is needed.</summary>
+    public bool IsDeferred { get; init; }
+    public static DocumentActivation Deferred { get; } = new(string.Empty, string.Empty, string.Empty) { IsDeferred = true };
+}
+
+public sealed record ResourceRequest(Uri Uri, string Method,
+    IReadOnlyList<KeyValuePair<string, string>> Headers, ReadOnlyMemory<byte> Body);
+
+/// <summary>The backend retains Body until the engine has consumed the response.
+/// Handlers return the representation bytes for HEAD too; backends preserve its length and suppress transfer.</summary>
+public sealed record ResourceResponse(int Status, string ContentType, ReadOnlyMemory<byte> Body,
+    IReadOnlyList<KeyValuePair<string, string>>? Headers = null)
+{
+    /// <summary>Optional nonnegative HEAD representation length without buffering its bytes.
+    /// Backends ignore this value for other methods and always suppress HEAD body transfer.</summary>
+    public long? HeadRepresentationLength { get; init; }
+}
+
+public enum DesktopSessionState { Created, Starting, Running, Stopping, Stopped }

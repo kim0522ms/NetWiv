@@ -1,5 +1,20 @@
 # NetWiv documentation
 
+The default product is now the **independent .NET development preview** in the
+root `NetWiv.sln`. Start with the [current toolchain guide](desktop-toolchain.md),
+the [owned frontend SDK](../packages/desktop-api/README.md),
+[generated contracts](../src/NetWiv.Desktop.Generators/README.md),
+[managed Blazor host](../src/NetWiv.Desktop.Blazor/README.md),
+[preview package bundles](release-packages.md) and
+[fixed replacement inventory](desktop-replacement-coverage.md).
+
+The remaining catalog below records the retired Core/Platform/Tauri-based
+implementation unless an individual page explicitly identifies the independent
+product. Its old starter commands, package IDs, compatibility assertions and
+platform observations are reference material, not current product instructions.
+No old runtime is used as a fallback. This cutover does not declare GA or native
+macOS acceptance.
+
 Guides and references for building applications with NetWiv and extending the
 framework. Public documentation is maintained in English.
 

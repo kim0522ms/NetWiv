@@ -1,5 +1,11 @@
 # Create a React app from packages
 
+> Historical reference for the retired Rust-adapter implementation. These commands,
+> APIs and validation results do not describe the independent .NET runtime.
+> Use the [current toolchain guide](desktop-toolchain.md) and
+> [replacement inventory](desktop-replacement-coverage.md) for the active product.
+
+
 Use the NetWiv CLI to create a desktop application with a React frontend and
 C# backend. Use the `packages/` directory from a published
 [Release bundle](release-packages.md), a separately supplied NuGet feed, or one

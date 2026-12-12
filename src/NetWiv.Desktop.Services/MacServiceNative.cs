@@ -5,6 +5,8 @@ namespace NetWiv.Desktop.Services;
 internal static unsafe partial class MacServiceNative
 {
     private const string Library = "netwiv-apple";
+    static MacServiceNative() => AppleLibrary.Configure(typeof(MacServiceNative).Assembly);
+
     [LibraryImport(Library, EntryPoint = "nw_apple_abi_version")]
     internal static partial uint AbiVersion();
     [LibraryImport(Library, EntryPoint = "nw_apple_is_main_thread")]

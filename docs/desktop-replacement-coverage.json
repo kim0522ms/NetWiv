@@ -2383,7 +2383,7 @@
         "path": "tests/NetWiv.Toolchain.Tests/Program.cs",
         "symbol": "generated desktop IPC runs through all publish modes and native packages"
       },
-      "command": "dotnet run --project tests/NetWiv.Toolchain.Tests -c Release -p:NetWivTestFramework=net10.0 -- --package-feed artifacts/desktop-feed --package-version 0.1.0-dev --publish --aot-consumer --metadata-fixture --desktop-packages --msi-lifecycle --workflow-consumer --dev-aot --permissions-consumer --plugin-consumer --dotnet10-only --installed-init-consumer",
+      "command": "dotnet run --project tests/NetWiv.Toolchain.Tests -c Release -p:NetWivTestFramework=net10.0 -- --package-feed artifacts/desktop-feed --publish --aot-consumer --metadata-fixture --desktop-packages --msi-lifecycle --workflow-consumer --dev-aot --permissions-consumer --plugin-consumer --dotnet10-only --installed-init-consumer",
       "platforms": [
         "windows-x64"
       ],
@@ -2397,7 +2397,7 @@
         "aot"
       ],
       "aot": {
-        "publishAndExecute": "dotnet run --project tests/NetWiv.Toolchain.Tests -c Release -p:NetWivTestFramework=net10.0 -- --package-feed artifacts/desktop-feed --package-version 0.1.0-dev --publish --aot-consumer --metadata-fixture --desktop-packages --msi-lifecycle --workflow-consumer --dev-aot --permissions-consumer --plugin-consumer --dotnet10-only --installed-init-consumer"
+        "publishAndExecute": "dotnet run --project tests/NetWiv.Toolchain.Tests -c Release -p:NetWivTestFramework=net10.0 -- --package-feed artifacts/desktop-feed --publish --aot-consumer --metadata-fixture --desktop-packages --msi-lifecycle --workflow-consumer --dev-aot --permissions-consumer --plugin-consumer --dotnet10-only --installed-init-consumer"
       },
       "prerequisites": [
         "Prepare a fresh local feed of all12 owned packages with the same --package-version; the version shown is a rerun example. Windows NativeAOT, NSIS and WiX prerequisites are required. The runner executes actual GUI SC/FD/AOT consumers, installed/extracted AOT payloads, and installed canonical CLI init followed by managed/AOT package-only desktop IPC, then removes only its owned temporary fixtures. Repair/upgrade and per-machine lifecycle remain unverified."
@@ -2642,7 +2642,7 @@
         "path": "tests/NetWiv.Toolchain.Tests/Program.cs",
         "symbol": "generated desktop IPC runs through all publish modes and native packages"
       },
-      "command": "dotnet run --project tests/NetWiv.Toolchain.Tests -c Release -- --package-feed artifacts/desktop-feed --package-version 0.1.0-dev --consumer --publish --aot-consumer --desktop-packages --metadata-fixture --installed-init-consumer",
+      "command": "dotnet run --project tests/NetWiv.Toolchain.Tests -c Release -- --package-feed artifacts/desktop-feed --consumer --publish --aot-consumer --desktop-packages --metadata-fixture --installed-init-consumer",
       "platforms": [
         "macos-arm64"
       ],
@@ -2656,7 +2656,7 @@
         "aot"
       ],
       "aot": {
-        "publishAndExecute": "dotnet run --project tests/NetWiv.Toolchain.Tests -c Release -- --package-feed artifacts/desktop-feed --package-version 0.1.0-dev --consumer --publish --aot-consumer --desktop-packages --metadata-fixture --installed-init-consumer"
+        "publishAndExecute": "dotnet run --project tests/NetWiv.Toolchain.Tests -c Release -- --package-feed artifacts/desktop-feed --consumer --publish --aot-consumer --desktop-packages --metadata-fixture --installed-init-consumer"
       },
       "prerequisites": [
         "Prepare a fresh isolated local feed of all12 owned packages with matching version and maintainer-built Apple shim; target SDK/NativeAOT/Xcode tools are required. Current completed scope executes generated SC/FD/AOT desktop IPC, installed canonical CLI init managed/AOT, packed SDK task literal-path isolation, and managed/AOT app plus read-only DMG direct/LaunchServices native identity/resources. This command does not request watcher/permission/plugin consumers or certificate/minimum-OS/upgrade acceptance."
@@ -2670,7 +2670,7 @@
         "path": "tests/NetWiv.Toolchain.Tests/Program.cs",
         "symbol": "generated desktop IPC runs through all publish modes and native packages"
       },
-      "command": "bash scripts/run-desktop-x11.sh dotnet run --project tests/NetWiv.Toolchain.Tests -c Release -p:NetWivTestFramework=net10.0 -- --package-feed artifacts/desktop-feed --package-version 0.1.0-dev --permissions-consumer --plugin-consumer --plugin-install-consumer --workflow-consumer --dev-aot --publish --aot-consumer --desktop-packages --metadata-fixture --installed-init-consumer --linux-packages --appimage-runtime artifacts/appimage-runtime --dotnet10-only",
+      "command": "bash scripts/run-desktop-x11.sh dotnet run --project tests/NetWiv.Toolchain.Tests -c Release -p:NetWivTestFramework=net10.0 -- --package-feed artifacts/desktop-feed --permissions-consumer --plugin-consumer --plugin-install-consumer --workflow-consumer --dev-aot --publish --aot-consumer --desktop-packages --metadata-fixture --installed-init-consumer --linux-packages --appimage-runtime artifacts/appimage-runtime --dotnet10-only",
       "platforms": [
         "linux-x11-x64",
         "linux-wayland-x64"
@@ -2684,7 +2684,7 @@
         "aot"
       ],
       "aot": {
-        "publishAndExecute": "bash scripts/run-desktop-x11.sh dotnet run --project tests/NetWiv.Toolchain.Tests -c Release -p:NetWivTestFramework=net10.0 -- --package-feed artifacts/desktop-feed --package-version 0.1.0-dev --permissions-consumer --plugin-consumer --plugin-install-consumer --workflow-consumer --dev-aot --publish --aot-consumer --desktop-packages --metadata-fixture --installed-init-consumer --linux-packages --appimage-runtime artifacts/appimage-runtime --dotnet10-only"
+        "publishAndExecute": "bash scripts/run-desktop-x11.sh dotnet run --project tests/NetWiv.Toolchain.Tests -c Release -p:NetWivTestFramework=net10.0 -- --package-feed artifacts/desktop-feed --permissions-consumer --plugin-consumer --plugin-install-consumer --workflow-consumer --dev-aot --publish --aot-consumer --desktop-packages --metadata-fixture --installed-init-consumer --linux-packages --appimage-runtime artifacts/appimage-runtime --dotnet10-only"
       },
       "prerequisites": [
         "Prepare a fresh isolated feed of all12 owned packages and a locally verified AppImage runtime. Target .NET10 runner, NativeAOT and package tools are required. Completed display-independent SDK/CLI/build-tooling cases apply to Linux; every actual GTK consumer/package launch in this runner used owned X11 scale2/private D-Bus/Xvfb/xfwm4. This gate does not establish Wayland package GUI, physical Linux, clean-OS dependency installation or repair/upgrade acceptance."
@@ -2698,7 +2698,7 @@
         "path": "tests/NetWiv.Toolchain.Tests/Program.cs",
         "symbol": "generated desktop IPC runs through all publish modes and native packages"
       },
-      "command": "bash scripts/run-desktop-x11.sh dotnet run --project tests/NetWiv.Toolchain.Tests -c Release -p:NetWivTestFramework=net10.0 -- --package-feed artifacts/desktop-feed --package-version 0.1.0-dev --permissions-consumer --plugin-consumer --plugin-install-consumer --workflow-consumer --dev-aot --publish --aot-consumer --desktop-packages --metadata-fixture --installed-init-consumer --linux-packages --appimage-runtime artifacts/appimage-runtime --dotnet10-only",
+      "command": "bash scripts/run-desktop-x11.sh dotnet run --project tests/NetWiv.Toolchain.Tests -c Release -p:NetWivTestFramework=net10.0 -- --package-feed artifacts/desktop-feed --permissions-consumer --plugin-consumer --plugin-install-consumer --workflow-consumer --dev-aot --publish --aot-consumer --desktop-packages --metadata-fixture --installed-init-consumer --linux-packages --appimage-runtime artifacts/appimage-runtime --dotnet10-only",
       "platforms": [
         "linux-x11-x64"
       ],
@@ -2712,7 +2712,7 @@
         "aot"
       ],
       "aot": {
-        "publishAndExecute": "bash scripts/run-desktop-x11.sh dotnet run --project tests/NetWiv.Toolchain.Tests -c Release -p:NetWivTestFramework=net10.0 -- --package-feed artifacts/desktop-feed --package-version 0.1.0-dev --permissions-consumer --plugin-consumer --plugin-install-consumer --workflow-consumer --dev-aot --publish --aot-consumer --desktop-packages --metadata-fixture --installed-init-consumer --linux-packages --appimage-runtime artifacts/appimage-runtime --dotnet10-only"
+        "publishAndExecute": "bash scripts/run-desktop-x11.sh dotnet run --project tests/NetWiv.Toolchain.Tests -c Release -p:NetWivTestFramework=net10.0 -- --package-feed artifacts/desktop-feed --permissions-consumer --plugin-consumer --plugin-install-consumer --workflow-consumer --dev-aot --publish --aot-consumer --desktop-packages --metadata-fixture --installed-init-consumer --linux-packages --appimage-runtime artifacts/appimage-runtime --dotnet10-only"
       },
       "prerequisites": [
         "Prepare a fresh isolated feed of all12 owned packages and a locally verified AppImage runtime. Target .NET10 runner, NativeAOT and package tools are required. Completed display-independent SDK/CLI/build-tooling cases apply to Linux; every actual GTK consumer/package launch in this runner used owned X11 scale2/private D-Bus/Xvfb/xfwm4. This gate does not establish Wayland package GUI, physical Linux, clean-OS dependency installation or repair/upgrade acceptance."

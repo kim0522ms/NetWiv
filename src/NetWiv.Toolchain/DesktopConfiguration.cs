@@ -36,6 +36,14 @@ public sealed class DesktopConfiguration
         if (result.FrontendContractDirectory is not null) ResolveChild(directory, result.FrontendContractDirectory);
         (result.Application ?? throw new InvalidDataException("application must be an object.")).Validate(directory);
         (result.Deployment ?? throw new InvalidDataException("deployment must be an object.")).Validate(directory);
+        if (result.Deployment.WhiteLabel)
+        {
+            if (result.Application.Name == "NetWiv desktop") result.Application.Name = result.Application.ExecutableName;
+            foreach (var value in new[] { result.Application.ExecutableName, result.Application.Name, result.Application.Identifier,
+                                          result.Deployment.Windows.ShortcutName }.Concat(result.Deployment.Resources))
+                if (value?.Contains("netwiv", StringComparison.OrdinalIgnoreCase) == true)
+                    throw new InvalidDataException($"deployment.whiteLabel requires a neutral application, shortcut or resource name. Rename '{value}'.");
+        }
         result.Application.Integration.ValidateWindows(result.Deployment.Windows, result.Application.Identifier);
         result.BeforeBuild?.Validate();
         if (result.DevServer is not null) (result.DevServer.Command ?? throw new InvalidDataException("devServer.command is required.")).Validate();

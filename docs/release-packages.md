@@ -46,9 +46,10 @@ backend's NativeAOT claim. Old experimental Hybrid AOT hosting is reference-only
 A fresh source checkout contains no prebuilt feed. On the selected platform:
 
 ```powershell
-./scripts/pack-desktop.ps1 -Platform windows -Version 0.1.0-preview.1
+./scripts/pack-desktop.ps1 -Platform windows
 ```
 
+The script uses the version in `Directory.Build.props` unless you pass `-Version`.
 `-Platform linux` and `-Platform macos` select their platform. The latter requires
 `-AppleLibraryPath` or the shim built at its documented source output path.
 `-SodiumLibraryPath` includes a single-RID vault library; the all-RID release

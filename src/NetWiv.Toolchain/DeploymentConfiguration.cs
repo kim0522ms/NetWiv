@@ -59,6 +59,9 @@ public sealed partial class ApplicationIdentity
 
 public sealed class DeploymentConfiguration
 {
+    /// <summary>Use neutral deployment paths and bundle managed assemblies into the app host.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool WhiteLabel { get; set; }
     public string[] Formats { get; set; } = [];
     public string[] Resources { get; set; } = [];
     public string License { get; set; } = "Proprietary";

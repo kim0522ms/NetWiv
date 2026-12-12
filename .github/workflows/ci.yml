@@ -222,10 +222,10 @@ jobs:
       - name: Pack and consume the independent local feed
         run: |
           $library = if ($IsWindows) { 'libsodium.dll' } elseif ($IsMacOS) { 'libsodium.dylib' } else { 'libsodium.so' }
-          ./scripts/pack-desktop.ps1 -Platform '${{ matrix.platform }}' -Version '0.1.0-dev' -OutputDirectory artifacts/desktop-feed -SodiumLibraryPath "artifacts/desktop-native/runtimes/${{ matrix.rid }}/native/$library"
+          ./scripts/pack-desktop.ps1 -Platform '${{ matrix.platform }}' -OutputDirectory artifacts/desktop-feed -SodiumLibraryPath "artifacts/desktop-native/runtimes/${{ matrix.rid }}/native/$library"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($IsLinux) { bash scripts/run-desktop-x11.sh dotnet run --project tests/NetWiv.Toolchain.Tests -c Release --no-build -- --package-feed artifacts/desktop-feed --package-version 0.1.0-dev --publish --aot-consumer --desktop-packages --workflow-consumer --dev-aot --installed-init-consumer }
-          else { dotnet run --project tests/NetWiv.Toolchain.Tests -c Release --no-build -- --package-feed artifacts/desktop-feed --package-version 0.1.0-dev --publish --aot-consumer --desktop-packages --workflow-consumer --dev-aot --installed-init-consumer }
+          if ($IsLinux) { bash scripts/run-desktop-x11.sh dotnet run --project tests/NetWiv.Toolchain.Tests -c Release --no-build -- --package-feed artifacts/desktop-feed --publish --aot-consumer --desktop-packages --workflow-consumer --dev-aot --installed-init-consumer --white-label }
+          else { dotnet run --project tests/NetWiv.Toolchain.Tests -c Release --no-build -- --package-feed artifacts/desktop-feed --publish --aot-consumer --desktop-packages --workflow-consumer --dev-aot --installed-init-consumer --white-label }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Owned frontend and product closure
         run: |

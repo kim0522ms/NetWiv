@@ -158,7 +158,7 @@ public static class ToolchainCli
                 if (options.Has("aot") && options.Has("framework-dependent")) throw new ArgumentException("--aot and --framework-dependent cannot be combined.");
                 var configuration = await ProjectConfiguration.LoadAsync(directory, rid, options.Value("config"), cancellationToken).ConfigureAwait(false);
                 DesktopBundler.ValidateFormats(configuration, rid, options.Value("formats"));
-                var publish = options.Value("publish-directory") ?? PublishDirectory(directory, rid, options.Has("aot"), options.Has("framework-dependent"));
+                var publish = options.Value("publish-directory") ?? PublishDirectory(directory, rid, options.Has("aot"), options.Has("framework-dependent"), configuration.Deployment.WhiteLabel);
                 if (!options.Has("publish-directory")) await BuildAsync(directory, rid, options.Has("aot"), options.Has("framework-dependent"), publish, cancellationToken, configuration.ConfigurationPath).ConfigureAwait(false);
                 await DesktopBundler.BundlePublishedAsync(directory, rid, publish, options.Value("output") ?? Path.Combine(directory, "artifacts", "bundles", rid),
                     options.Value("formats"), options.Has("no-sign"), cancellationToken, configuration.ConfigurationPath).ConfigureAwait(false);
@@ -181,15 +181,19 @@ public static class ToolchainCli
         ValidateRid(rid);
         if (aot && frameworkDependent) throw new ArgumentException("--aot and --framework-dependent cannot be combined.");
         var config = await ProjectConfiguration.LoadAsync(directory, rid, configurationPath, cancellationToken).ConfigureAwait(false);
-        var destination = Path.GetFullPath(output ?? PublishDirectory(directory, rid, aot, frameworkDependent));
+        var whiteLabel = config.Deployment.WhiteLabel;
+        var destination = Path.GetFullPath(output ?? PublishDirectory(directory, rid, aot, frameworkDependent, whiteLabel));
         ValidateOutput(directory, config, destination);
+        if (whiteLabel && Directory.Exists(destination)) DeploymentPayload.CheckNames(destination);
         await RunBeforeBuildAsync(directory, config, rid, "Release", cancellationToken).ConfigureAwait(false);
         AssetPipeline.Inspect(DesktopConfiguration.ResolveChild(directory, config.AssetsDirectory));
         var arguments = new List<string> { "publish", DesktopConfiguration.ResolveChild(directory, config.Project), "--disable-build-servers", "-c", "Release", "-r", rid,
             "--self-contained", frameworkDependent ? "false" : "true", "-p:PublishAot=" + aot.ToString().ToLowerInvariant(),
             "-p:NetWivAssetsDirectory=" + EscapeMsBuild(DesktopConfiguration.ResolveChild(directory, config.AssetsDirectory)), "-o", destination };
         arguments.AddRange(MetadataArguments(directory, config));
+        if (whiteLabel && !aot) arguments.Add("-p:PublishSingleFile=true");
         await ProcessRunner.RunAsync(new() { FileName = "dotnet", Arguments = arguments.ToArray() }, directory, cancellationToken).ConfigureAwait(false);
+        if (whiteLabel) DeploymentPayload.Validate(destination, rid, whiteLabel: true);
         Console.WriteLine("Published independent desktop application.");
     }
 
@@ -213,8 +217,9 @@ public static class ToolchainCli
         throw new PlatformNotSupportedException("The desktop toolchain supports win-x64, linux-x64 and osx-arm64.");
     }
 
-    private static string PublishDirectory(string directory, string rid, bool aot, bool frameworkDependent) =>
-        Path.Combine(directory, "artifacts", rid, aot ? "aot" : frameworkDependent ? "framework-dependent" : "managed");
+    private static string PublishDirectory(string directory, string rid, bool aot, bool frameworkDependent, bool whiteLabel) =>
+        Path.Combine(directory, "artifacts", rid, (aot ? "aot" : frameworkDependent ? "framework-dependent" : "managed") +
+            (whiteLabel ? "-white-label" : ""));
 
     internal static string[] MetadataArguments(string directory, DesktopConfiguration config) =>
     [

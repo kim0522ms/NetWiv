@@ -127,12 +127,13 @@ NativeAOT 기본값 `9.0.22`와 `10.0.14`는 저장소 내부 빌드에만 적�
 플랫폼별 외부 packaging/signing 도구가 필요하며, 생성 성공과 실제 설치·실행·제거
 검증은 별개다. `bundle --publish-directory <directory>`는 이미 publish한 앱을 사용한다.
 이 경로에는 `NetWiv.Desktop.Sdk`가 publish할 때 생성하는 `netwiv.deployment.json`이
-필요하다. schemaVersion 1의 파일은 `runtimeIdentifier`와 `backend`
+필요하다. 화이트라벨 모드에서는 `app.deployment.json`을 사용한다.
+schemaVersion 1의 파일은 `runtimeIdentifier`와 `backend`
 (`none`, `windows`, `linux`, `macos`)만 선언하며 개인 경로를 포함하지 않는다.
 일반 콘솔 앱은 `backend: "none"`으로 사용할 수 있다. SDK 외부에서 만든 게시물은
 `DeploymentPayload.Write(directory, rid, backend)`로 실제 대상 정보를 선언한다.
 누락되거나 RID와 맞지 않는 선언은 번들 출력 생성 전에 거부한다. `macos` 게시물은
-`libnetwiv-apple.dylib`도 포함해야 하며 thin arm64 Mach-O dylib 헤더를 검사한다.
+`libnetwiv-apple.dylib`(화이트라벨은 `libdesktop-apple.dylib`)도 포함해야 하며 thin arm64 Mach-O dylib 헤더를 검사한다.
 이 검사는 실제 Apple ABI 호출·서명·앱 실행 검증을 대신하지 않는다.
 
 macOS 앱 번들의 실제 apphost/NativeAOT 실행 파일과 네이티브 라이브러리는
@@ -178,13 +179,56 @@ reference. No guest permissions are granted. Generated starters call
 lifetime even if startup fails. Custom application entry points must wire that
 generated call and lifetime explicitly; the command does not rewrite them.
 
-로컬 feed는 PowerShell 7에서 `pwsh -File scripts/pack-desktop.ps1 -Platform windows -Version 0.1.0-preview.1`
+로컬 feed는 PowerShell 7에서 `pwsh -File scripts/pack-desktop.ps1 -Platform windows`
 처럼 만든다. `linux`, `macos`, `all`을 선택할 수 있다. macOS를 포함하면 실제
 빌드된 Apple shim이 필요하며, 없으면 packing 전에 실패한다. 선택형 vault는
 검증한 해당 RID의 `-SodiumLibraryPath`를 제공할 때만 포함한다. 이 스크립트는
 native library를 다운로드하지 않으며 패키지를 공개 feed로 업로드하지 않는다.
-`-Version`은 모든 패키지·assembly와 설치된 CLI의 기본 starter 버전에 적용된다.
+기본 버전은 `Directory.Build.props`에서 읽는다. `-Version`을 지정하면 모든 패키지·assembly와 설치된 CLI의 기본 starter 버전에 적용된다.
 all-RID vault는 `-SodiumNativeAssetsDirectory`의 완전한 `runtimes/` tree가 필요하다.
+
+## 배포 폴더 화이트라벨
+
+앱의 `netwiv.conf.json`에서 기존 설정을 유지한 채 아래 항목을 추가하거나 변경한다.
+CLI와 앱의 SDK 및 런타임 패키지 모두 이 옵션을 지원하는 같은 버전을 사용한다.
+
+```json
+{
+  "schemaVersion": 1,
+  "application": {
+    "name": "Example Desktop",
+    "executableName": "ExampleApp",
+    "identifier": "com.example.desktop"
+  },
+  "deployment": { "whiteLabel": true }
+}
+```
+
+기본값은 `false`다. 활성화하면 다음과 같이 게시한다.
+
+| 명령 | `artifacts/<rid>/` 아래 기본 출력 |
+| --- | --- |
+| `netwiv build` | `managed-white-label/` |
+| `netwiv build --framework-dependent` | `framework-dependent-white-label/` |
+| `netwiv build --aot` | `aot-white-label/` |
+
+관리형 앱은 .NET 단일 파일 게시로 관리형 DLL을 실행 파일에 묶는다. 앱이
+어셈블리 파일 경로나 별도 DLL에 의존한다면 실행을 확인한다. 직접 `dotnet publish`를
+호출할 때는 관리형 앱에 `-p:PublishSingleFile=true`를 준다. NativeAOT와 Blazor의
+기존 제약은 그대로 적용된다. 네이티브 라이브러리와 자산은 별도 파일로 남는다.
+
+`bundle`도 같은 설정을 사용한다. `--publish-directory`에는 같은 모드로 게시한
+디렉터리를 지정한다. 다른 모드의 출력과 섞지 않는다. 게시물 내부의 파일명과
+디렉터리명에 대소문자 구분 없이 `netwiv`가 남으면 실패한다. 앱에서 직접 지정한
+이름이나 리소스는 앱에서 변경해야 한다. 기본 제품명은 실행 파일명을 따른다.
+
+`app.assets.json`, `app.deployment.json`, `resources/.app-resources.json`과
+`wwwroot/_desktop-bridge.js`, `wwwroot/_desktop-bridge/`는 예약 경로다.
+`AssetBundle.FromDirectory`가 SDK 파일을 원래 모듈 URL로 제공하므로 import와
+WebView 오리진, 저장소, 권한 정책은 유지된다. 고유한 자산 서버를 사용한다면
+동일한 URL 매핑을 제공하거나 프런트엔드 빌드에서 SDK를 번들링한다.
+이 설정은 파일 내용, 앱의 창 제목 및 HTML, 내부 API 이름, 라이선스 및 저작권
+고지를 바꾸지 않는다. 필요한 고지 파일도 함께 배포한다.
 
 ## Existing frontend integration and development
 

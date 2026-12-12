@@ -45,9 +45,32 @@ public static class AssetPipeline
         }
     }
 
-    public static void Stage(string source, string destination)
+    public static void Stage(string source, string destination) => Stage(source, destination, false);
+
+    internal static void Stage(string source, string destination, bool whiteLabel)
     {
         var manifest = Inspect(source);
+        Dictionary<string, string>? sourceKeys = null;
+        if (whiteLabel)
+        {
+            sourceKeys = new(StringComparer.OrdinalIgnoreCase);
+            var mapped = new List<AssetEntry>();
+            foreach (var asset in manifest.Assets)
+            {
+                var key = asset.Key;
+                if (key == "netwiv-desktop.js" || key.StartsWith("netwiv-desktop/", StringComparison.Ordinal))
+                    key = "_desktop-bridge" + key["netwiv-desktop".Length..];
+                else if (key.Equals("_desktop-bridge.js", StringComparison.OrdinalIgnoreCase) ||
+                         key.StartsWith("_desktop-bridge/", StringComparison.OrdinalIgnoreCase) ||
+                         key.Equals("_desktop-bridge", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"Reserved white-label frontend path '{key}'.");
+                if (key.Contains("netwiv", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"Rename frontend asset '{key}' before white-label publishing.");
+                sourceKeys.Add(key, asset.Key);
+                mapped.Add(asset with { Key = key });
+            }
+            manifest = new(1, mapped.OrderBy(asset => asset.Key, StringComparer.Ordinal).ToArray());
+        }
         var sourceRoot = Path.GetFullPath(source).TrimEnd(Path.DirectorySeparatorChar);
         var targetRoot = Path.GetFullPath(destination).TrimEnd(Path.DirectorySeparatorChar);
         if (sourceRoot.Equals(targetRoot, StringComparison.OrdinalIgnoreCase) ||
@@ -55,6 +78,13 @@ public static class AssetPipeline
             sourceRoot.StartsWith(targetRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Asset source and output directories must not overlap.");
         ValidateAncestors(targetRoot);
+        var manifestPath = DesktopConfiguration.ResolveChild(Path.GetDirectoryName(targetRoot)!, whiteLabel ? "app.assets.json" : "netwiv.assets.json");
+        if (whiteLabel && File.Exists(manifestPath))
+        {
+            var previousManifest = JsonSerializer.Deserialize(File.ReadAllText(manifestPath), ConfigurationJsonContext.Default.AssetManifest);
+            if (previousManifest is not { SchemaVersion: 1, Assets: not null })
+                throw new InvalidDataException("app.assets.json is reserved. Choose a clean publish directory.");
+        }
         Directory.CreateDirectory(targetRoot);
         // Inspect the destination too, so no existing link can redirect a copy or cleanup.
         var previous = Inspect(targetRoot);
@@ -74,7 +104,7 @@ public static class AssetPipeline
         {
             var target = ResolveAsset(targetRoot, entry.Key);
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(ResolveAsset(sourceRoot, entry.Key), target, overwrite: true);
+            File.Copy(ResolveAsset(sourceRoot, sourceKeys?[entry.Key] ?? entry.Key), target, overwrite: true);
             using var copied = File.OpenRead(target);
             if (!Convert.ToHexString(SHA256.HashData(copied)).Equals(entry.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("An asset changed while staging. Run the build again.");
@@ -83,7 +113,7 @@ public static class AssetPipeline
         // its contents and reject the mismatched physical spelling instead of publishing it.
         if (!Inspect(targetRoot).Assets.Select(entry => entry.Key).SequenceEqual(manifest.Assets.Select(entry => entry.Key), StringComparer.Ordinal))
             throw new InvalidDataException("Asset output path casing does not match the source. Choose an empty dedicated asset output directory.");
-        File.WriteAllText(Path.Combine(Path.GetDirectoryName(targetRoot)!, "netwiv.assets.json"),
+        File.WriteAllText(manifestPath,
             JsonSerializer.Serialize(manifest, ConfigurationJsonContext.Default.AssetManifest) + "\n");
     }
 

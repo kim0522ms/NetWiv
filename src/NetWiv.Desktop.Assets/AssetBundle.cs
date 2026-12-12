@@ -69,6 +69,10 @@ public sealed class AssetBundle
         for (DirectoryInfo? ancestor = new(root); ancestor is not null; ancestor = ancestor.Parent)
             RejectLink(ancestor.FullName);
         var files = new List<AssetFile>();
+        // Keep the original module URLs and bytes, including dynamic imports and integrity hashes.
+        var whiteLabel = Path.GetFileName(Path.TrimEndingDirectorySeparator(root)) == "wwwroot" &&
+            File.Exists(Path.Combine(root, "..", "app.deployment.json")) &&
+            !File.Exists(Path.Combine(root, "..", "netwiv.deployment.json"));
         var pending = new Stack<string>();
         pending.Push(root);
         long total = 0;
@@ -97,7 +101,10 @@ public sealed class AssetBundle
                 if (stream.ReadByte() != -1)
                     throw new IOException("An asset changed while being loaded.");
                 total += length;
-                files.Add(new(Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/'), bytes));
+                var key = Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/');
+                if (whiteLabel && (key == "_desktop-bridge.js" || key.StartsWith("_desktop-bridge/", StringComparison.Ordinal)))
+                    key = "netwiv-desktop" + key["_desktop-bridge".Length..];
+                files.Add(new(key, bytes));
             }
         }
         return FromFiles(files, options);

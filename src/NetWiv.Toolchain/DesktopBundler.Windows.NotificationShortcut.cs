@@ -2,17 +2,19 @@ namespace NetWiv.Toolchain;
 
 public static partial class DesktopBundler
 {
-    private const string NotificationShortcutReceipt = ".netwiv-notification-shortcut.lnk";
+    private static string NotificationShortcutReceipt(DesktopConfiguration config) =>
+        config.Deployment.WhiteLabel ? ".app-notification-shortcut.lnk" : ".netwiv-notification-shortcut.lnk";
     private sealed record NsisNotificationShortcut(string Header, string Preflight, string Install, string Uninstall);
 
     private static NsisNotificationShortcut RenderNsisNotificationShortcut(DesktopConfiguration config, string payload, string destination, string name)
     {
         config.Application.Integration.ValidateWindows(config.Deployment.Windows, config.Application.Identifier);
         if (!config.Application.Integration.WindowsNotificationShortcut) return new("", "", "", "");
-        if (File.Exists(Path.Combine(payload, NotificationShortcutReceipt)) || Directory.Exists(Path.Combine(payload, NotificationShortcutReceipt)))
+        var receiptName = NotificationShortcutReceipt(config);
+        if (File.Exists(Path.Combine(payload, receiptName)) || Directory.Exists(Path.Combine(payload, receiptName)))
             throw new InvalidDataException("The payload collides with the reserved notification shortcut ownership file.");
         var path = "$SMPROGRAMS\\" + destination + "\\" + name + ".lnk";
-        var receipt = "$INSTDIR\\" + NotificationShortcutReceipt;
+        var receipt = "$INSTDIR\\" + receiptName;
         return new("!include \"LogicLib.nsh\"\n!include \"Win\\COM.nsh\"\n!include \"Win\\Propkey.nsh\"", $$"""
   StrCpy $6 "{{path}}"
   System::Call 'kernel32::GetFileAttributesW(w r6)i.r9 ?e'

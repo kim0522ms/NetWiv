@@ -63,6 +63,7 @@
       <Output TaskParameter="Description" PropertyName="Description" />
       <Output TaskParameter="FrontendOutput" PropertyName="_NetWivConfiguredFrontendOutput" />
       <Output TaskParameter="AssetsDirectory" PropertyName="NetWivAssetsDirectory" />
+      <Output TaskParameter="WhiteLabel" PropertyName="_NetWivWhiteLabel" />
       <Output TaskParameter="Manifest" PropertyName="ApplicationManifest" Condition="'$(RuntimeIdentifier)' == 'win-x64'" />
       <Output TaskParameter="Icon" PropertyName="ApplicationIcon" Condition="'$(RuntimeIdentifier)' == 'win-x64'" />
     </NetWiv.Desktop.Sdk.DesktopBuildMetadata>
@@ -71,10 +72,36 @@
   <Target Name="NetWivStageDesktopBuildAssets" AfterTargets="CopyFilesToOutputDirectory" Condition="'$(DesignTimeBuild)' != 'true' and '$(IsCrossTargetingBuild)' != 'true' and '$(NetWivGenerateFrontendOnly)' != 'true'">
     <NetWiv.Desktop.Sdk.StageDesktopAssets SourceDirectory="$(NetWivAssetsDirectory)" DestinationDirectory="$(TargetDir)wwwroot" Condition="'$(Configuration)' != 'Debug' or '$(NetWivSkipLocalAssets)' != 'true'" />
   </Target>
+  <Target Name="NetWivWhiteLabelFiles" AfterTargets="ComputeResolvedFilesToPublishList" DependsOnTargets="NetWivDesktopBuildMetadata">
+    <Error Condition="'$(_NetWivWhiteLabel)' == 'true' and '$(PublishAot)' != 'true' and '$(PublishSingleFile)' != 'true'"
+           Text="deployment.whiteLabel requires managed single-file publishing. Use netwiv build or pass -p:PublishSingleFile=true to dotnet publish." />
+    <ItemGroup Condition="'$(_NetWivWhiteLabel)' == 'true'">
+      <!-- Razor includes JSON from the project root as publish content. Keep build inputs out of the app. -->
+      <_NetWivBuildInput Include="@(ResolvedFileToPublish)"
+          Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '^(artifacts|\.netwiv)[/\\]'))
+                  or '%(ResolvedFileToPublish.RelativePath)' == 'dotnet-tools.json'
+                  or '%(ResolvedFileToPublish.RelativePath)' == 'NuGet.Config'
+                  or '%(ResolvedFileToPublish.RelativePath)' == 'netwiv.conf.json'
+                  or '%(ResolvedFileToPublish.FullPath)' == '$(NetWivConfigPath)'" />
+      <ResolvedFileToPublish Remove="@(_NetWivBuildInput)" />
+      <!-- Keep symbols in the build tree. Single-file publishing leaves referenced PDBs loose. -->
+      <_NetWivSymbols Include="@(ResolvedFileToPublish)" Condition="$([System.String]::Copy('%(ResolvedFileToPublish.Filename)').StartsWith('NetWiv.')) and '%(ResolvedFileToPublish.Extension)' == '.pdb'" />
+      <ResolvedFileToPublish Remove="@(_NetWivSymbols)" />
+      <ResolvedFileToPublish Condition="'%(ResolvedFileToPublish.RelativePath)' == 'libnetwiv-apple.dylib'">
+        <RelativePath>libdesktop-apple.dylib</RelativePath>
+      </ResolvedFileToPublish>
+      <ResolvedFileToPublish Condition="'%(ResolvedFileToPublish.RelativePath)' == 'NetWiv.Desktop.Blazor.MIT.txt'">
+        <RelativePath>Blazor.MIT.txt</RelativePath>
+      </ResolvedFileToPublish>
+      <ResolvedFileToPublish Condition="'%(ResolvedFileToPublish.RelativePath)' == 'NetWiv.Desktop.Blazor.THIRD-PARTY-NOTICES.txt'">
+        <RelativePath>Blazor.THIRD-PARTY-NOTICES.txt</RelativePath>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
   <Target Name="NetWivStageDesktopPublishAssets" AfterTargets="Publish" Condition="'$(DesignTimeBuild)' != 'true' and '$(IsCrossTargetingBuild)' != 'true' and '$(NetWivGenerateFrontendOnly)' != 'true'">
-    <NetWiv.Desktop.Sdk.StageDesktopAssets SourceDirectory="$(NetWivAssetsDirectory)" DestinationDirectory="$(PublishDir)wwwroot" Condition="'$(Configuration)' != 'Debug' or '$(NetWivSkipLocalAssets)' != 'true'" />
+    <NetWiv.Desktop.Sdk.StageDesktopAssets SourceDirectory="$(NetWivAssetsDirectory)" DestinationDirectory="$(PublishDir)wwwroot" WhiteLabel="$(_NetWivWhiteLabel)" Condition="'$(Configuration)' != 'Debug' or '$(NetWivSkipLocalAssets)' != 'true'" />
     <NetWiv.Desktop.Sdk.StageDesktopResources ConfigurationPath="$(NetWivConfigPath)" ApplicationDirectory="$(NetWivApplicationRoot)" DestinationDirectory="$(PublishDir)" />
-    <NetWiv.Desktop.Sdk.WriteDesktopDeploymentManifest PublishDirectory="$(PublishDir)" RuntimeIdentifier="$(RuntimeIdentifier)" HostRuntimeIdentifier="$(NETCoreSdkRuntimeIdentifier)" RuntimeReferences="@(ReferencePath)" />
+    <NetWiv.Desktop.Sdk.WriteDesktopDeploymentManifest PublishDirectory="$(PublishDir)" RuntimeIdentifier="$(RuntimeIdentifier)" HostRuntimeIdentifier="$(NETCoreSdkRuntimeIdentifier)" RuntimeReferences="@(ReferencePath)" WhiteLabel="$(_NetWivWhiteLabel)" />
   </Target>
   <ItemGroup>
     <Watch Include="$(NetWivAssetsDirectory)/**/*" />

@@ -44,7 +44,7 @@ public static partial class DesktopBundler
     {
         var config = DesktopConfiguration.Load(directory, configurationPath);
         var publish = Path.GetFullPath(publishDirectory); var output = Path.GetFullPath(outputDirectory);
-        DeploymentPayload.Validate(publish, rid);
+        DeploymentPayload.Validate(publish, rid, config.Deployment.WhiteLabel);
         var formats = ValidateFormats(config, rid, requested);
         ToolchainCli.ValidateOutput(directory, config, output);
         if (Overlaps(publish, output)) throw new ArgumentException("Bundle output and publish payload must not overlap.");
@@ -57,13 +57,14 @@ public static partial class DesktopBundler
         try
         {
             var payload = Path.Combine(temporary, "payload"); CopyTree(publish, payload);
-            DeploymentResources.Stage(directory, config.Deployment.Resources, payload);
+            DeploymentResources.Stage(directory, config.Deployment.Resources, payload, config.Deployment.WhiteLabel);
             if (rid == "win-x64" && !noSign)
             {
                 await SignWindowsAsync(config, Path.Combine(payload, binary), directory, cancellationToken).ConfigureAwait(false);
                 var managed = Path.Combine(payload, config.Application.ExecutableName + ".dll");
                 if (File.Exists(managed)) await SignWindowsAsync(config, managed, directory, cancellationToken).ConfigureAwait(false);
             }
+            if (config.Deployment.WhiteLabel) DeploymentPayload.CheckNames(payload);
             var results = new List<string>();
             foreach (var format in formats)
             {

@@ -9,6 +9,7 @@ public sealed class WriteDesktopDeploymentManifest : Microsoft.Build.Utilities.T
     public string RuntimeIdentifier { get; set; } = "";
     public string HostRuntimeIdentifier { get; set; } = "";
     public ITaskItem[] RuntimeReferences { get; set; } = [];
+    public bool WhiteLabel { get; set; }
 
     public override bool Execute()
     {
@@ -21,7 +22,7 @@ public sealed class WriteDesktopDeploymentManifest : Microsoft.Build.Utilities.T
             var backend = references.Contains("NetWiv.Desktop." + expected.Item1) ? expected.Item2 : "none";
             if (backend == "none" && backends.Any(references.Contains))
                 throw new InvalidDataException("The referenced NetWiv desktop backend does not match the published RID.");
-            DeploymentPayload.Write(PublishDirectory, rid, backend);
+            DeploymentPayload.Write(PublishDirectory, rid, backend, WhiteLabel);
             return true;
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException)

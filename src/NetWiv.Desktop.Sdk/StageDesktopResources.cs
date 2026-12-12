@@ -14,7 +14,7 @@ public sealed class StageDesktopResources : Microsoft.Build.Utilities.Task
         try
         {
             var config = DesktopConfiguration.Load(ApplicationDirectory, ConfigurationPath);
-            DeploymentResources.Stage(config.ApplicationDirectory, config.Deployment.Resources, DestinationDirectory);
+            DeploymentResources.Stage(config.ApplicationDirectory, config.Deployment.Resources, DestinationDirectory, config.Deployment.WhiteLabel);
             return true;
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException)

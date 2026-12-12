@@ -15,14 +15,21 @@ public static class DeploymentPayload
 {
     public const string ManifestFileName = "netwiv.deployment.json";
 
-    public static void Write(string directory, string runtimeIdentifier, string backend)
+    private const string NeutralManifest = "app.deployment.json";
+    private const string NeutralAppleLibrary = "libdesktop-apple.dylib";
+
+    public static void Write(string directory, string runtimeIdentifier, string backend) =>
+        Write(directory, runtimeIdentifier, backend, false);
+
+    public static void Write(string directory, string runtimeIdentifier, string backend, bool whiteLabel)
     {
+        if (whiteLabel) CheckNames(directory);
         var manifest = new DeploymentPayloadManifest(1, runtimeIdentifier, backend);
         ValidateIdentity(manifest, runtimeIdentifier);
-        ValidateNativeAssets(directory, manifest);
-        var path = Path.Combine(Path.GetFullPath(directory), ManifestFileName);
+        ValidateNativeAssets(directory, manifest, whiteLabel);
+        var path = Path.Combine(Path.GetFullPath(directory), whiteLabel ? NeutralManifest : ManifestFileName);
         RejectLinks(path);
-        if (File.Exists(path)) Read(directory); // The filename is reserved; never truncate unrelated output.
+        if (File.Exists(path)) Read(directory, whiteLabel); // The filename is reserved; never truncate unrelated output.
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -32,20 +39,38 @@ public static class DeploymentPayload
         finally { File.Delete(temporary); }
     }
 
-    public static DeploymentPayloadManifest Validate(string directory, string runtimeIdentifier)
+    public static DeploymentPayloadManifest Validate(string directory, string runtimeIdentifier) =>
+        Validate(directory, runtimeIdentifier, false);
+
+    public static DeploymentPayloadManifest Validate(string directory, string runtimeIdentifier, bool whiteLabel)
     {
-        var manifest = Read(directory);
+        if (whiteLabel) CheckNames(directory);
+        var manifest = Read(directory, whiteLabel);
         ValidateIdentity(manifest, runtimeIdentifier);
-        ValidateNativeAssets(directory, manifest);
+        ValidateNativeAssets(directory, manifest, whiteLabel);
         return manifest;
     }
 
-    private static DeploymentPayloadManifest Read(string directory)
+    internal static void CheckNames(string directory)
     {
-        var path = Path.Combine(Path.GetFullPath(directory), ManifestFileName);
+        RejectLinks(Path.GetFullPath(directory));
+        var entries = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0, IgnoreInaccessible = false };
+        foreach (var entry in Directory.EnumerateFileSystemEntries(directory, "*", entries))
+        {
+            if (Path.GetFileName(entry).Contains("netwiv", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"deployment.whiteLabel cannot publish '{Path.GetRelativePath(directory, entry)}'. Rename the input or choose a clean output directory.");
+            if ((File.GetAttributes(entry) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("White-label output cannot contain symbolic links or reparse points.");
+        }
+    }
+
+    private static DeploymentPayloadManifest Read(string directory, bool whiteLabel)
+    {
+        var filename = whiteLabel ? NeutralManifest : ManifestFileName;
+        var path = Path.Combine(Path.GetFullPath(directory), filename);
         RejectLinks(path);
-        if (!File.Exists(path)) throw new InvalidDataException("Published payload requires " + ManifestFileName + ". Publish with NetWiv.Desktop.Sdk or declare the payload with DeploymentPayload.Write before bundling.");
-        if (new FileInfo(path).Length > 4096) throw new InvalidDataException(ManifestFileName + " is a reserved, bounded deployment manifest.");
+        if (!File.Exists(path)) throw new InvalidDataException("Published payload requires " + filename + ". Publish with NetWiv.Desktop.Sdk or declare the payload with DeploymentPayload.Write before bundling.");
+        if (new FileInfo(path).Length > 4096) throw new InvalidDataException(filename + " is a reserved, bounded deployment manifest.");
         var manifest = JsonSerializer.Deserialize(File.ReadAllText(path), DeploymentPayloadJsonContext.Default.DeploymentPayloadManifest)
             ?? throw new InvalidDataException("The deployment manifest must be an object.");
         ValidateIdentity(manifest, manifest.RuntimeIdentifier);
@@ -61,17 +86,18 @@ public static class DeploymentPayload
             throw new InvalidDataException("The published deployment backend does not match the selected desktop RID.");
     }
 
-    private static void ValidateNativeAssets(string directory, DeploymentPayloadManifest manifest)
+    private static void ValidateNativeAssets(string directory, DeploymentPayloadManifest manifest, bool whiteLabel)
     {
         if (manifest.Backend != "macos") return;
-        var library = Path.Combine(Path.GetFullPath(directory), "libnetwiv-apple.dylib");
+        var filename = whiteLabel ? NeutralAppleLibrary : "libnetwiv-apple.dylib";
+        var library = Path.Combine(Path.GetFullPath(directory), filename);
         RejectLinks(library);
-        if (!File.Exists(library)) throw new InvalidDataException("The macOS desktop payload requires libnetwiv-apple.dylib. Build or restore the arm64 Apple shim before publishing.");
+        if (!File.Exists(library)) throw new InvalidDataException($"The macOS desktop payload requires {filename}. Build or restore the arm64 Apple shim before publishing.");
         using var input = File.OpenRead(library);
         Span<byte> header = stackalloc byte[32];
         if (input.Read(header) != header.Length || BinaryPrimitives.ReadUInt32LittleEndian(header) != 0xfeedfacf ||
             BinaryPrimitives.ReadUInt32LittleEndian(header[4..]) != 0x0100000c || BinaryPrimitives.ReadUInt32LittleEndian(header[12..]) != 6)
-            throw new InvalidDataException("libnetwiv-apple.dylib must be a thin arm64 Mach-O dynamic library. Header validation does not verify the runtime ABI or code signature.");
+            throw new InvalidDataException($"{filename} must be a thin arm64 Mach-O dynamic library. Header validation does not verify the runtime ABI or code signature.");
     }
 
     private static void RejectLinks(string path)

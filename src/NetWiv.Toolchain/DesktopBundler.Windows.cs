@@ -34,7 +34,7 @@ public static partial class DesktopBundler
         }
         // Only remove package-owned files; a selected directory can contain unrelated user data.
         var longestSuffix = Math.Max(binary.Length, "uninstall.exe".Length);
-        if (config.Application.Integration.WindowsNotificationShortcut) longestSuffix = Math.Max(longestSuffix, NotificationShortcutReceipt.Length);
+        if (config.Application.Integration.WindowsNotificationShortcut) longestSuffix = Math.Max(longestSuffix, NotificationShortcutReceipt(config).Length);
         longestSuffix = Math.Max(longestSuffix, options.WorkingDirectory == "." ? 0 : options.WorkingDirectory.Length);
         var removal = new StringBuilder();
         var integration = RenderNsisIntegration(config, binary);

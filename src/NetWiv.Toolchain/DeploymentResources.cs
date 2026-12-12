@@ -15,6 +15,7 @@ internal partial class DeploymentResourceJsonContext : JsonSerializerContext;
 public static class DeploymentResources
 {
     private const string ManifestName = ".netwiv-resources.json";
+    private const string NeutralManifest = ".app-resources.json";
 
     public static void Validate(string directory, string[] resources)
     {
@@ -29,14 +30,18 @@ public static class DeploymentResources
         }
     }
 
-    public static void Stage(string directory, string[] resources, string publishDirectory)
+    public static void Stage(string directory, string[] resources, string publishDirectory) =>
+        Stage(directory, resources, publishDirectory, false);
+
+    internal static void Stage(string directory, string[] resources, string publishDirectory, bool whiteLabel)
     {
         Validate(directory, resources);
         var root = Path.Combine(Path.GetFullPath(publishDirectory), "resources");
         RejectLinks(root);
         if (resources.Length == 0 && !Directory.Exists(root)) return;
         var existing = Directory.Exists(root) ? AssetPipeline.Inspect(root).Assets.ToDictionary(entry => entry.Key, StringComparer.OrdinalIgnoreCase) : new Dictionary<string, AssetEntry>(StringComparer.OrdinalIgnoreCase);
-        var manifestPath = Path.Combine(root, ManifestName);
+        var manifestName = whiteLabel ? NeutralManifest : ManifestName;
+        var manifestPath = Path.Combine(root, manifestName);
         var previous = File.Exists(manifestPath)
             ? JsonSerializer.Deserialize(File.ReadAllText(manifestPath), DeploymentResourceJsonContext.Default.DeploymentResourceManifest)
                 ?? throw new InvalidDataException("The deployment resource ownership manifest must be an object.")
@@ -45,7 +50,7 @@ public static class DeploymentResources
         var owned = new Dictionary<string, DeploymentResourceEntry>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in previous.Files)
         {
-            if (entry is null || !string.Equals(entry.Path, PortablePath(entry.Path), StringComparison.Ordinal) || !owned.TryAdd(entry.Path, entry) || entry.Sha256 is null || entry.Sha256.Length != 64 || entry.Sha256.Any(c => !char.IsAsciiHexDigit(c)))
+            if (entry is null || string.Equals(entry.Path, manifestName, StringComparison.OrdinalIgnoreCase) || !string.Equals(entry.Path, PortablePath(entry.Path), StringComparison.Ordinal) || !owned.TryAdd(entry.Path, entry) || entry.Sha256 is null || entry.Sha256.Length != 64 || entry.Sha256.Any(c => !char.IsAsciiHexDigit(c)))
                 throw new InvalidDataException("Invalid deployment resource ownership manifest.");
             if (existing.TryGetValue(entry.Path, out var file) && (!string.Equals(file.Key, entry.Path, StringComparison.Ordinal) || !string.Equals(file.Sha256, entry.Sha256, StringComparison.OrdinalIgnoreCase)))
                 throw new IOException("A previously staged resource was modified outside the build; choose a clean publish directory.");
@@ -54,6 +59,8 @@ public static class DeploymentResources
             .OrderBy(entry => entry.Path, StringComparer.Ordinal).ToArray();
         foreach (var entry in current)
         {
+            if (entry.Path.Equals(manifestName, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("A deployment resource collides with the resource ownership manifest.");
             if (existing.TryGetValue(entry.Path, out var file) && (!owned.ContainsKey(entry.Path) || !string.Equals(file.Key, entry.Path, StringComparison.Ordinal)))
                 throw new IOException("A deployment resource collides with an existing unowned file; choose a clean publish directory.");
             var target = DesktopConfiguration.ResolveChild(root, entry.Path);
@@ -85,7 +92,7 @@ public static class DeploymentResources
                     throw new IOException("A previously staged resource changed during the build; no output was replaced.");
                 backups.Add(entry.Path);
             }
-            var nextManifest = Path.Combine(temporary, ManifestName);
+            var nextManifest = Path.Combine(temporary, manifestName);
             File.WriteAllText(nextManifest, JsonSerializer.Serialize(new DeploymentResourceManifest(1, current), DeploymentResourceJsonContext.Default.DeploymentResourceManifest) + "\n");
             foreach (var entry in current)
                 Directory.CreateDirectory(Path.GetDirectoryName(DesktopConfiguration.ResolveChild(root, entry.Path))!);

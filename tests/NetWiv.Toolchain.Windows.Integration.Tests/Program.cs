@@ -51,7 +51,7 @@ try
             : options.Where(argument => argument != "--upgrade-recovery").Select(argument => argument == "--nsis-lifecycle" ? "nsis" : "msi").Distinct().ToArray();
         foreach (var format in formats)
             await VerifyLifecycle(format, temporary, payload, options.Contains("--" + format + "-lifecycle"));
-        if (options.Contains("--upgrade-recovery")) await UpgradeRecoveryTests.RunAsync(temporary, packageFeed, packageVersion ?? "0.1.0-dev");
+        if (options.Contains("--upgrade-recovery")) await UpgradeRecoveryTests.RunAsync(temporary, packageFeed, packageVersion ?? ToolchainCli.CurrentPackageVersion);
     }
 }
 finally

@@ -20,6 +20,19 @@ internal static class DeploymentPayloadTests
         Assert(File.ReadAllText(Path.Combine(payload, "resources", DeploymentPayload.ManifestFileName)) == "user resource");
         Console.WriteLine("PASS: deployment RID/backend identity is explicit and resources cannot overwrite it");
 
+        var neutral = Path.Combine(directory, "white label");
+        Directory.CreateDirectory(neutral);
+        DeploymentPayload.Write(neutral, "win-x64", "windows", whiteLabel: true);
+        Assert(DeploymentPayload.Validate(neutral, "win-x64", true).Backend == "windows");
+        Reject<InvalidDataException>(() => DeploymentPayload.Validate(neutral, "linux-x64", true));
+        Reject<InvalidDataException>(() => DeploymentPayload.Validate(neutral, "win-x64"));
+        var hidden = Directory.CreateDirectory(Path.Combine(neutral, "nested", ".NETwiv-old"));
+        Reject<InvalidDataException>(() => DeploymentPayload.Validate(neutral, "win-x64", true));
+        hidden.Delete();
+        File.WriteAllText(Path.Combine(source, ".app-resources.json"), "unowned");
+        Reject<InvalidDataException>(() => DeploymentResources.Stage(source, [".app-resources.json"], neutral, true));
+        Console.WriteLine("PASS: white-label manifests preserve RID validation and reject branded directories and reserved resources");
+
         var apple = Path.Combine(directory, "Apple payload"); Directory.CreateDirectory(apple);
         var library = Path.Combine(apple, "libnetwiv-apple.dylib");
         var header = new byte[32];
@@ -29,6 +42,11 @@ internal static class DeploymentPayloadTests
         File.WriteAllBytes(library, header);
         DeploymentPayload.Write(apple, "osx-arm64", "macos");
         Assert(DeploymentPayload.Validate(apple, "osx-arm64").Backend == "macos");
+        var appleNeutral = Directory.CreateDirectory(Path.Combine(directory, "neutral apple")).FullName;
+        Reject<InvalidDataException>(() => DeploymentPayload.Write(appleNeutral, "osx-arm64", "macos", true));
+        File.Copy(library, Path.Combine(appleNeutral, "libdesktop-apple.dylib"));
+        DeploymentPayload.Write(appleNeutral, "osx-arm64", "macos", true);
+        Assert(DeploymentPayload.Validate(appleNeutral, "osx-arm64", true).Backend == "macos");
         BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(4), 0x01000007); // x64 is not an official Apple payload.
         File.WriteAllBytes(library, header);
         Reject<InvalidDataException>(() => DeploymentPayload.Validate(apple, "osx-arm64"));
@@ -51,7 +69,7 @@ internal static class DeploymentPayloadTests
         Assert(File.ReadAllText(declaration) == "unrelated user output");
         Assert(!Directory.EnumerateFiles(payload, DeploymentPayload.ManifestFileName + ".*.tmp").Any());
         Console.WriteLine("PASS: reserved deployment metadata rejects incompatible schema and unrelated output without truncation");
-        return 3;
+        return 4;
     }
 
     private static void Assert(bool value) { if (!value) throw new InvalidOperationException("Deployment payload assertion failed."); }

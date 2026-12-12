@@ -81,7 +81,7 @@ Directory.CreateDirectory(directory);
 var count = 0;
 var completed = false;
 var packageFeed = Option("--package-feed") is { } feed ? Path.GetFullPath(feed) : null;
-var packageVersion = Option("--package-version") ?? "0.1.0-dev";
+var packageVersion = Option("--package-version") ?? ToolchainCli.CurrentPackageVersion;
 if (args.Contains("--installed-init-consumer") && packageFeed is null) throw new ArgumentException("--installed-init-consumer requires --package-feed.");
 try
 {
@@ -130,6 +130,33 @@ try
     }
     count += DeploymentResourceTests.Run(directory);
     count += DeploymentPayloadTests.Run(directory);
+    await TestAsync("white-label publishing remaps SDK paths without changing source files or hashes", () =>
+    {
+        var app = Path.Combine(directory, "white label starter");
+        Starter.Create(app, packageVersion);
+        var config = Path.Combine(app, "netwiv.conf.json");
+        Assert(!DesktopConfiguration.Load(app).Deployment.WhiteLabel);
+        File.WriteAllText(config, """{"schemaVersion":1,"deployment":{"whiteLabel":true}}""");
+        Assert(DesktopConfiguration.Load(app).Application.Name == "App");
+        File.WriteAllText(config, """{"schemaVersion":1,"application":{"executableName":"MyNetWiv"},"deployment":{"whiteLabel":true}}""");
+        Throws<InvalidDataException>(() => DesktopConfiguration.Load(app));
+        var source = Path.Combine(app, "wwwroot");
+        var target = Path.Combine(app, "out", "wwwroot");
+        AssetPipeline.Stage(source, target, true);
+        AssetPipeline.Stage(source, target, true);
+        var sdk = File.ReadAllBytes(Path.Combine(source, "netwiv-desktop.js"));
+        Assert(sdk.SequenceEqual(File.ReadAllBytes(Path.Combine(target, "_desktop-bridge.js"))));
+        var manifest = JsonSerializer.Deserialize<AssetManifest>(File.ReadAllText(Path.Combine(app, "out", "app.assets.json")), ConfigurationJsonContext.Default.AssetManifest)!;
+        Assert(manifest.Assets.SequenceEqual(AssetPipeline.Inspect(target).Assets));
+        File.WriteAllText(Path.Combine(source, "_desktop-bridge.js"), "user file");
+        Throws<InvalidDataException>(() => AssetPipeline.Stage(source, target, true));
+        Assert(sdk.SequenceEqual(File.ReadAllBytes(Path.Combine(target, "_desktop-bridge.js"))));
+        File.Delete(Path.Combine(source, "_desktop-bridge.js"));
+        File.WriteAllText(Path.Combine(source, "my-NetWiv-data.txt"), "user data");
+        Throws<InvalidDataException>(() => AssetPipeline.Stage(source, target, true));
+        Assert(File.ReadAllText(Path.Combine(source, "my-NetWiv-data.txt")) == "user data");
+        return Task.CompletedTask;
+    });
     count += MacImageTests.Run(directory);
     await TestAsync("undeclared payload fails before creating bundle output", async () =>
     {
@@ -595,10 +622,11 @@ try
             if (args.Contains("--dotnet10-only")) await VerifyDotNet10ToolAsync(tool, tools, directory);
         });
     if (args.Contains("--installed-init-consumer"))
-        await TestAsync("installed canonical tool integrates and runs a package-only desktop application", async () =>
+      foreach (var whiteLabel in args.Contains("--white-label") ? new[] { false, true } : new[] { false })
+        await TestAsync("installed canonical tool integrates and runs a package-only desktop application" + (whiteLabel ? " (white-label)" : ""), async () =>
         {
             var tool = Path.Combine(directory, "tools", OperatingSystem.IsWindows() ? "netwiv.exe" : "netwiv");
-            var app = Path.Combine(directory, "installed tool integration");
+            var app = Path.Combine(directory, whiteLabel ? "white label integration" : "installed tool integration");
             var assetsDirectory = Path.Combine(app, "dist");
             Directory.CreateDirectory(assetsDirectory);
             Directory.CreateDirectory(Path.Combine(app, "src"));
@@ -622,11 +650,22 @@ try
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!); File.Copy(file, target);
             }
             PrepareDesktopPackageFixture(app, host, assetsDirectory);
-            // Publish AOT first, before a managed restore can populate the app-local cache.
-            foreach (var aot in new[] { true, false })
+            if (whiteLabel)
             {
+                var configuration = Path.Combine(app, "netwiv.conf.json");
+                var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(configuration))!;
+                json["deployment"]!["whiteLabel"] = true;
+                json["deployment"]!["resources"] = new System.Text.Json.Nodes.JsonArray("NOTICE.txt");
+                File.WriteAllText(Path.Combine(app, "NOTICE.txt"), "NetWiv attribution");
+                File.WriteAllText(configuration, json.ToJsonString());
+            }
+            // Publish AOT first, before a managed restore can populate the app-local cache.
+            foreach (var mode in whiteLabel ? new[] { "aot", "managed", "framework-dependent" } : new[] { "aot", "managed" })
+            {
+                var aot = mode == "aot";
                 var arguments = new List<string> { "build", "--directory", app };
                 if (aot) arguments.Add("--aot");
+                if (mode == "framework-dependent") arguments.Add("--framework-dependent");
                 using (var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5)))
                     await ConsumerProcess.RunAsync(new() { FileName = tool, Arguments = arguments.ToArray() }, app, timeout.Token);
                 using var restored = JsonDocument.Parse(File.ReadAllText(Path.Combine(host, "obj", "project.assets.json")));
@@ -636,13 +675,22 @@ try
                 Assert(netwiv.Length > 0 && netwiv.All(library => library.Name.EndsWith("/" + packageVersion, StringComparison.Ordinal)));
                 var folders = restored.RootElement.GetProperty("packageFolders").EnumerateObject().Select(folder => Path.GetFullPath(folder.Name).TrimEnd(Path.DirectorySeparatorChar)).ToArray();
                 Assert(folders.Length == 1 && string.Equals(folders[0], Path.Combine(app, ".netwiv", "packages"), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
-                var publish = Path.Combine(app, "artifacts", ToolchainCli.HostRid(), aot ? "aot" : "managed");
+                var publish = Path.Combine(app, "artifacts", ToolchainCli.HostRid(), mode + (whiteLabel ? "-white-label" : ""));
+                if (whiteLabel)
+                {
+                    Assert(!Directory.EnumerateFileSystemEntries(publish, "*", SearchOption.AllDirectories)
+                        .Any(path => Path.GetFileName(path).Contains("netwiv", StringComparison.OrdinalIgnoreCase)));
+                    Assert(File.ReadAllText(Path.Combine(publish, "resources", "NOTICE.txt")) == "NetWiv attribution");
+                    Assert(File.Exists(Path.Combine(publish, "app.assets.json")));
+                    Assert(File.Exists(Path.Combine(publish, "wwwroot", "_desktop-bridge", "index.js")));
+                    Assert(DeploymentPayload.Validate(publish, ToolchainCli.HostRid(), whiteLabel: true).Backend != "none");
+                }
                 using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60)))
                     await ConsumerProcess.RunAsync(new() { FileName = Path.Combine(publish, OperatingSystem.IsWindows() ? "App.exe" : "App") }, publish, timeout.Token);
                 Assert(File.ReadAllText(Path.Combine(app, "package.json")) == frontendProject);
                 Assert(File.ReadAllText(Path.Combine(app, "src", "index.js")) == frontendSource);
                 Assert(File.ReadAllText(Path.Combine(assetsDirectory, "existing.txt")) == "preserve existing output");
-                Console.WriteLine("PASS: installed canonical tool init and " + (aot ? "AOT" : "managed") + " package-only desktop IPC");
+                Console.WriteLine("PASS: installed canonical tool init and " + (aot ? "AOT" : mode) + (whiteLabel ? " white-label" : "") + " package-only desktop IPC");
             }
         });
     if (args.Contains("--publish") || args.Contains("--aot-consumer"))

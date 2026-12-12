@@ -59,6 +59,14 @@ try
     File.WriteAllText(Path.Combine(directory, "index.html"), "changed");
     ResourceResponse response = await snapshot.HandleAsync(new(new("netwiv://app/"), "GET", [], default));
     Equal("snapshot", Encoding.UTF8.GetString(response.Body.Span));
+    var web = Directory.CreateDirectory(Path.Combine(directory, "wwwroot")).FullName;
+    File.WriteAllText(Path.Combine(web, "_desktop-bridge.js"), "original module");
+    var sdkRequest = new ResourceRequest(new("netwiv://app/netwiv-desktop.js"), "GET", [], default);
+    Equal(404, (await AssetBundle.FromDirectory(web).HandleAsync(sdkRequest)).Status);
+    File.WriteAllText(Path.Combine(directory, "app.deployment.json"), """{"schemaVersion":1,"runtimeIdentifier":"win-x64","backend":"windows"}""");
+    var sdkResponse = await AssetBundle.FromDirectory(web).HandleAsync(sdkRequest);
+    Equal(200, sdkResponse.Status);
+    Equal("original module", Encoding.UTF8.GetString(sdkResponse.Body.Span));
     using var document = new CancellationTokenSource();
     using var files = new FileAssetRegistry(new("netwiv://app/"), maximumOpenFiles: 1, maximumRangeBytes: 3, maximumWholeFileBytes: 4);
     using var otherView = new FileAssetRegistry(new("netwiv://app/"));

@@ -10,7 +10,7 @@ using NetWiv.Toolchain;
 [SupportedOSPlatform("windows")]
 internal static class UpgradeRecoveryTests
 {
-    internal static async Task RunAsync(string temporary, string? packageFeed = null, string packageVersion = "0.1.0-dev")
+    internal static async Task RunAsync(string temporary, string? packageFeed, string packageVersion)
     {
         foreach (var mode in new[] { "managed", "aot" }) await RunModeAsync(temporary, mode, packageFeed, packageVersion);
     }

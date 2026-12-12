@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../NetWiv.Desktop/NetWiv.Desktop.csproj" />
+    <Compile Include="../NetWiv.Desktop.MacOS/AppleLibrary.cs" Link="AppleLibrary.cs" />
     <InternalsVisibleTo Include="NetWiv.Desktop.Services.Tests" />
     <InternalsVisibleTo Include="NetWiv.Desktop.Linux.Services.Tests" />
     <InternalsVisibleTo Include="NetWiv.Desktop.MacOS.Services.Tests" />

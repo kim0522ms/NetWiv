@@ -132,7 +132,7 @@ internal static class CliWorkflowTests
                 var app = Path.Combine(temporary, "integrated consumer"); Directory.CreateDirectory(Path.Combine(app, "dist"));
                 File.WriteAllText(Path.Combine(app, "frontend-sentinel.txt"), "preserve frontend");
                 var feed = Option("--package-feed");
-                Starter.Integrate(app, "dist", Option("--package-version") ?? "0.1.0-dev", feed is null ? RepositoryRoot() : null, feed);
+                Starter.Integrate(app, "dist", Option("--package-version") ?? ToolchainCli.CurrentPackageVersion, feed is null ? RepositoryRoot() : null, feed);
                 var host = Path.Combine(app, "src-netwiv");
                 foreach (var file in Directory.EnumerateFiles(Path.Combine(host, "frontend"), "*", SearchOption.AllDirectories))
                 {

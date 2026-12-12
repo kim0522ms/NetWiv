@@ -52,7 +52,9 @@ public sealed class SingleInstanceActivation : IDesktopLifecycle, IAsyncDisposab
             await foreach (var activation in _instance.Activations(lifetime.Token).ConfigureAwait(false))
                 await Deliver(session, activation, lifetime.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        // Startup readiness can be canceled before CancelAsync notifies the linked token.
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested ||
+            session.State is DesktopSessionState.Stopping or DesktopSessionState.Stopped) { }
         catch (InvalidOperationException) when (lifetime.IsCancellationRequested) { }
         catch
         {

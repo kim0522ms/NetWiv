@@ -128,8 +128,8 @@ internal static class ActivationTests
         await Task.Run(() => application.Run(session =>
         {
             session.OpenedUrls += _ => throw new Exception("Activation ran after startup requested shutdown.");
-            session.RequestStop();
-            return ValueTask.CompletedTask;
+            // Keep startup pending through shutdown, as in a native restart.
+            return session.StopAsync();
         })).WaitAsync(TimeSpan.FromSeconds(10));
         var replacement = await SingleInstanceSession.StartOrForwardAsync(identity, new([], root), state);
         Check(replacement.Primary is not null, "Canceled startup retained the presence lock.");

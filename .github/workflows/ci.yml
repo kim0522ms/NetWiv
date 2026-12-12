@@ -100,8 +100,8 @@ jobs:
         run: |
           $expected = if ('${{ matrix.rid }}' -eq 'osx-arm64') { 'Arm64' } else { 'X64' }
           if ([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString() -ne $expected) { throw 'The runner architecture does not match the target; Intel macOS is excluded.' }
-      - name: Linux toolkit and packaging dependencies
-        if: runner.os == 'Linux' && matrix.lane != 'managed'
+      - name: Linux build and test dependencies
+        if: runner.os == 'Linux'
         shell: bash
         run: bash scripts/desktop-ci-linux.sh '${{ matrix.lane }}'
       - name: Build the Apple arm64 C ABI shim

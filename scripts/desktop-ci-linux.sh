@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# GTK and WebKit are dynamically loaded. NativeAOT needs clang and zlib headers.
-packages=(clang zlib1g-dev libgtk-3-0t64 libwebkit2gtk-4.1-0 libayatana-appindicator3-1
-          xvfb xauth dbus-x11 xfwm4 x11-utils desktop-file-utils shared-mime-info)
+# The managed integration tests also register desktop entries and MIME types.
+packages=(clang zlib1g-dev desktop-file-utils shared-mime-info)
+if [[ $1 == managed ]]; then
+  packages+=(libsqlite3-dev)
+else
+  packages+=(libgtk-3-0t64 libwebkit2gtk-4.1-0 libayatana-appindicator3-1
+             xvfb xauth dbus-x11 xfwm4 x11-utils libxcb-keysyms1 libxtst6)
+fi
 if [[ $1 == feed ]]; then packages+=(build-essential); fi
 missing=()
 for package in "${packages[@]}"; do

@@ -52,7 +52,11 @@ test('default CI and release cannot route back into the retired build', async ()
     assert.match(workflow, /bash scripts\/run-desktop-x11\.sh/);
     assert.match(workflow, /bash scripts\/desktop-ci-linux\.sh/);
   }
-  assert.match(await read('scripts/desktop-ci-linux.sh'), /xfwm4 x11-utils/);
+  assert.match(ci, /if: runner\.os == 'Linux'\s+shell: bash\s+run: bash scripts\/desktop-ci-linux\.sh '\$\{\{ matrix\.lane \}\}'/);
+  const linuxSetup = await read('scripts/desktop-ci-linux.sh');
+  assert.match(linuxSetup, /packages=\([^)]*desktop-file-utils shared-mime-info/);
+  assert.match(linuxSetup, /xfwm4 x11-utils/);
+  assert.match(linuxSetup, /libxcb-keysyms1 libxtst6/);
   const x11 = await read('scripts/run-desktop-x11.sh');
   assert.match(x11, /GDK_BACKEND=x11 GDK_SCALE=2 NETWIV_TEST_OWNED_X11=1/);
   assert.match(x11, /xfwm4 --compositor=off/);

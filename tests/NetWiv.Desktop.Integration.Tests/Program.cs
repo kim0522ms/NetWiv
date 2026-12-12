@@ -247,7 +247,27 @@ internal static class Program
         }
         var replacement = await SingleInstanceSession.StartOrForwardAsync(identity, new([], root), state);
         Assert(replacement.Primary is not null); await replacement.Primary!.DisposeAsync();
+        await DelayedLockRelease(root);
         await CrashRecovery(root);
+    }
+
+    private static async Task DelayedLockRelease(string root)
+    {
+        var identity = Identity(root, "org.netwiv.delayed" + Guid.NewGuid().ToString("N"));
+        var state = Path.Combine(root, "delayed-release");
+        var first = await SingleInstanceSession.StartOrForwardAsync(identity, new([], root), state);
+        await first.Primary!.DisposeAsync();
+
+        // Model a dead listener whose exclusive file handle outlives the pipe.
+        Task<InstanceAdmission> pending;
+        using (File.Open(Directory.GetFiles(state, "*.lock").Single(), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            pending = SingleInstanceSession.StartOrForwardAsync(identity, new([], root), state);
+            Assert(!pending.IsCompleted);
+        }
+        var replacement = await pending;
+        Assert(replacement.Primary is not null && !replacement.Forwarded);
+        await replacement.Primary!.DisposeAsync();
     }
 
     private static async Task CrashRecovery(string root)

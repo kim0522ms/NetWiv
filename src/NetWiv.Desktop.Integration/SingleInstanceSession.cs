@@ -49,14 +49,21 @@ public sealed partial class SingleInstanceSession : IAsyncDisposable, IDesktopLi
         else Directory.CreateDirectory(root);
         var options = new FileStreamOptions { Mode = FileMode.OpenOrCreate, Access = FileAccess.ReadWrite, Share = FileShare.None };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        FileStream? presence = null;
-        try { presence = new FileStream(Path.Combine(root, hash + ".lock"), options); }
-        catch (IOException)
+        var lockPath = Path.Combine(root, hash + ".lock");
+        FileStream presence;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        while (true)
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            timeout.Token.ThrowIfCancellationRequested();
+            try { presence = new FileStream(lockPath, options); break; }
+            catch (IOException) { }
+
             using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-            await client.ConnectAsync(timeout.Token).ConfigureAwait(false);
+            // A terminating primary can lose its pipe before the OS releases its lock.
+            // Recheck ownership only before connecting, never replay a sent activation.
+            try { await client.ConnectAsync(100, timeout.Token).ConfigureAwait(false); }
+            catch (TimeoutException) { continue; }
             await client.WriteAsync(payload, timeout.Token).ConfigureAwait(false);
             var acknowledgement = new byte[1];
             await client.ReadExactlyAsync(acknowledgement, timeout.Token).ConfigureAwait(false);

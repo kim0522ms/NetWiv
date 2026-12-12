@@ -67,7 +67,7 @@ internal static partial class WindowsExtendedTests
         var fromIcon = services.DecodeImage(ico);
         Check.That(fromIcon.Width == 2 && fromIcon.Height == 2 && fromIcon.Pixels.Span.SequenceEqual(image.Pixels.Span), "ICO decoding must choose the largest frame.");
         Check.Throws<NotSupportedException>(() => services.DecodeImage([1, 2, 3]));
-        Check.Throws<COMException>(() => services.DecodeImage([137, 80, 78, 71, 13, 10, 26, 10, 0]));
+        Check.Throws<InvalidDataException>(() => services.DecodeImage([137, 80, 78, 71, 13, 10, 26, 10, 0]));
         var directories = services.GetDirectories("NetWiv.Synthetic.Tests");
         Check.That(Path.IsPathFullyQualified(directories.Config) && directories.Data.EndsWith(Path.Combine("NetWiv.Synthetic.Tests", "Data"), StringComparison.Ordinal), "Known folders must produce scoped absolute paths.");
         Check.Throws<ArgumentException>(() => services.GetDirectories("../escape"));

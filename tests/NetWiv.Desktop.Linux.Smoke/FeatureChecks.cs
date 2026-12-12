@@ -35,10 +35,25 @@ internal static partial class FeatureChecks
         var shared = new BrowserContextOptions { ProfileId = "synthetic-shared" };
         var c = await Create("feature-c", shared); var d = await Create("feature-d", shared);
         await Ready(c.WebView); await Ready(d.WebView);
+        // WebKit propagates writes and native clears to other web processes asynchronously.
+        // Observe the peer without repeating the mutation or reloading the document.
+        async Task ExpectSharedData(DesktopWebView peer, bool present, string name)
+        {
+            var condition = present
+                ? "document.cookie.includes('shared=yes')&&localStorage.getItem('shared')==='yes'"
+                : "!document.cookie.includes('shared=yes')&&localStorage.getItem('shared')===null";
+            for (var attempt = 0; attempt < 200; attempt++)
+            {
+                if (await Eval(peer, condition) == "true") { Console.WriteLine("PASS: " + name); return; }
+                await Task.Delay(25);
+            }
+            throw new TimeoutException(name);
+        }
         await Eval(c.WebView, "document.cookie='shared=yes;path=/';localStorage.setItem('shared','yes');true");
-        Require(await Eval(d.WebView, "document.cookie.includes('shared=yes')&&localStorage.getItem('shared')==='yes'") == "true", "explicit context shares cookies/storage");
+        await ExpectSharedData(d.WebView, true, "explicit context shares cookies/storage");
         await d.WebView.ClearBrowsingDataAsync(BrowsingDataKinds.Cookies | BrowsingDataKinds.LocalStorage);
-        Require(await Eval(c.WebView, "!document.cookie.includes('shared=yes')&&localStorage.getItem('shared')===null") == "true", "context-scoped native browsing-data deletion");
+        await ExpectSharedData(c.WebView, false, "context-scoped native browsing-data deletion");
+        Require(await Eval(a.WebView, "document.cookie.includes('isolated=first')&&localStorage.getItem('isolated')==='first'") == "true", "clearing shared data preserves isolated data");
 
         var child = await a.CreateWebViewAsync("synthetic-child", new WebViewOptions { Source = server.Url }, new LogicalRect(10, 20, 160, 100));
         await Ready(child);

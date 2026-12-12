@@ -875,7 +875,14 @@ uint8_t *nw_apple_image_decode(const uint8_t *bytes, size_t length, int *width, 
 uint8_t *nw_apple_pasteboard_read_image(int *width, int *height, size_t *length, int *present) {
     *width = 0; *height = 0; *length = 0; *present = -1;
     @try {
-        NSArray *images = [NSPasteboard.generalPasteboard readObjectsForClasses:@[NSImage.class] options:nil];
+        // Preserve PNG samples before NSImage renders them into a different color space.
+        NSPasteboard *pasteboard = NSPasteboard.generalPasteboard;
+        NSData *png = [pasteboard dataForType:NSPasteboardTypePNG];
+        if (png) {
+            uint8_t *pixels = nw_apple_image_decode(png.bytes, png.length, width, height, length);
+            if (pixels) { *present = 1; return pixels; }
+        }
+        NSArray *images = [pasteboard readObjectsForClasses:@[NSImage.class] options:nil];
         if (!images.count) { *present = 0; return NULL; }
         uint8_t *result = decode_image(images[0], width, height, length);
         if (result) *present = 1;

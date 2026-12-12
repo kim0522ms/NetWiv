@@ -26,7 +26,18 @@ public enum FileDragKind { Entered, Over, Left, Dropped }
 
 /// <summary>Native file-drag observation in WebView-local logical coordinates. Paths are host-only;
 /// observing a path neither grants guest access nor opens or imports the file.</summary>
-public sealed record FileDragEvent(FileDragKind Kind, LogicalPoint Position, IReadOnlyList<string> Paths);
+public sealed record FileDragEvent(FileDragKind Kind, LogicalPoint Position, IReadOnlyList<string> Paths)
+{
+    /// <summary>Logical client position in the owning window at native ingress.</summary>
+    public LogicalPoint WindowPosition { get; init; } = Position;
+}
+
+public sealed partial class DesktopWindow
+{
+    /// <summary>Host-only drag from any owned view. The source view retains local coordinates.</summary>
+    public event Action<DesktopWebView, FileDragEvent>? FileDrag;
+    internal void NotifyFileDrag(DesktopWebView source, FileDragEvent change) => FileDrag?.Invoke(source, change);
+}
 
 /// <summary>Optional engine-owned input controls. Text entry and IME remain browser responsibilities.
 /// Unsupported operations throw before changing native state.</summary>
@@ -101,7 +112,8 @@ public sealed partial class DesktopWebView
     internal void QueueFileDrag(FileDragEvent change)
     {
         ArgumentNullException.ThrowIfNull(change);
-        if (!Enum.IsDefined(change.Kind) || !double.IsFinite(change.Position.X) || !double.IsFinite(change.Position.Y))
+        if (!Enum.IsDefined(change.Kind) || !double.IsFinite(change.Position.X) || !double.IsFinite(change.Position.Y)
+            || !double.IsFinite(change.WindowPosition.X) || !double.IsFinite(change.WindowPosition.Y))
             throw new ArgumentException("A file drag requires a defined kind and finite local position.", nameof(change));
         ArgumentNullException.ThrowIfNull(change.Paths);
         if (change.Paths.Count > 1024) throw new ArgumentException("The native file drag contains too many paths.", nameof(change));
@@ -110,7 +122,15 @@ public sealed partial class DesktopWebView
             || paths.Sum(path => (long)path.Length) > 1024 * 1024)
             throw new ArgumentException("The native file drag contains invalid or oversized paths.", nameof(change));
         var snapshot = change with { Paths = Array.AsReadOnly(paths) };
-        QueueInputEvent(() => FileDrag?.Invoke(snapshot));
+        var owner = Parent;
+        QueueInputEvent(() =>
+        {
+            if (!ReferenceEquals(Parent, owner)) return;
+            var generation = Interlocked.Read(ref inputGeneration);
+            FileDrag?.Invoke(snapshot);
+            if (!IsClosed && !owner.IsClosed && ReferenceEquals(Parent, owner) && generation == Interlocked.Read(ref inputGeneration)
+                && owner.Session.State == DesktopSessionState.Running) owner.NotifyFileDrag(this, snapshot);
+        });
     }
     private void QueueInputEvent(Action deliver)
     {

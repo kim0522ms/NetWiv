@@ -65,6 +65,7 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
     }
 
     public IWebViewHost WebView => this;
+    internal ICoreWebView2 CoreWebView => _webView ?? throw new ObjectDisposedException(nameof(WindowsWindow));
     public nint Handle { get; private set; }
     public string Platform => "windows";
     internal bool IsAlive => !_closed && Handle != 0;
@@ -185,7 +186,11 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
           const nonce = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
           Object.defineProperty(host, '__NETWIV_DOCUMENT_NONCE__', {value: nonce});
           Object.defineProperty(host, '__NETWIV_DOCUMENT_ORIGIN__', {value: host.origin});
-          Object.defineProperty(host, '__NETWIV_NATIVE_POST__', {value: json => host.chrome.webview.postMessage(JSON.parse(json))});
+          const webview = host.chrome.webview;
+          const post = (json, file) => file === undefined ? webview.postMessage(JSON.parse(json))
+            : webview.postMessageWithAdditionalObjects(JSON.parse(json), [file]);
+          post.supportsFileObjects = typeof webview.postMessageWithAdditionalObjects === 'function';
+          Object.defineProperty(host, '__NETWIV_NATIVE_POST__', {value: Object.freeze(post)});
           host.chrome.webview.postMessage({__netwivDocumentReady: true});
         })();
         """;
@@ -256,11 +261,14 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
             return;
         }
         long capturedSequence = _sequence;
+        var filePath = document.RootElement.ValueKind == JsonValueKind.Object &&
+            document.RootElement.TryGetProperty("endpoint", out var endpoint) && endpoint.ValueKind == JsonValueKind.String &&
+            endpoint.ValueEquals("desktop.webview.getFilePath"u8) ? ReadBrowserFilePath(args) : null;
         _backend.Dispatcher.PostSystem(() =>
         {
             using var execution = UiExecutionContext.Suppress();
             if (!_closed && !_backend.IsStopping && capturedSequence == _sequence && _activatedNonce is not null)
-                _callbacks.MessageReceived(new NativeWebMessage(json, source, NativeFrameKind.MainFrame));
+                _callbacks.MessageReceived(new NativeWebMessage(json, source, NativeFrameKind.MainFrame) { BrowserFilePath = filePath });
         });
     }, args);
 

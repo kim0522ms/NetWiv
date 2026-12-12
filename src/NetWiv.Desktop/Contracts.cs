@@ -110,7 +110,11 @@ public interface INativeWindowHandle
 public enum NativeFrameKind { Unavailable, MainFrame, Subframe }
 
 /// <summary>Source and frame are captured from the engine, never the guest envelope.</summary>
-public sealed record NativeWebMessage(string Json, Uri? Source, NativeFrameKind Frame);
+public sealed record NativeWebMessage(string Json, Uri? Source, NativeFrameKind Frame)
+{
+    /// <summary>Backing path extracted by the native host from this message's single attached file.</summary>
+    public string? BrowserFilePath { get; init; }
+}
 
 /// <summary>Callbacks must be called on the UI thread; native callback exceptions must be contained.</summary>
 public delegate DocumentActivation DocumentCommitHandler(Uri source, string nonce,

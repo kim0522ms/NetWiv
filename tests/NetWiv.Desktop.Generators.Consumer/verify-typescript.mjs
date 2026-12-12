@@ -61,6 +61,16 @@ const endpoint = id => schema.endpoints.find(item => item.id === id);
 typedFixture += `
 declare const client: Desktop.DesktopClient;
 const commands = createCommands(client);
+commands.body(7, new Uint8Array([1, 2, 3]));
+commands['body-only']({}, new ArrayBuffer(3));
+// @ts-expect-error the body is required
+commands['body-only']({});
+const progress: EventPayloads['progress'] = { completed: 1, total: 2 };
+void progress;
+commands['integer-keys']({ '18446744073709551615': { '-9223372036854775808': 'exact' } });
+// @ts-expect-error event fields are numeric
+const invalidProgress: EventPayloads['progress'] = { completed: '1', total: 2 };
+void invalidProgress;
 const task: Promise<number> = commands.task(1, { signal: new AbortController().signal });
 const stream: AsyncIterableIterator<DecimalString> = commands.stream(true, { bufferSize: 2 });
 const binary: AsyncIterableIterator<Uint8Array> = commands.binary(false);

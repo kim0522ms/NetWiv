@@ -249,6 +249,7 @@ public sealed partial class DesktopWindow : IAsyncDisposable, IDocumentOwner
         Invalidate();
         InvalidateChildren();
         WebView.ClearInputEvents();
+        FileDrag = null;
         ClearSubscribers();
         if (Interlocked.Exchange(ref closedNotification, 1) == 0) session.WindowClosed(this);
     }

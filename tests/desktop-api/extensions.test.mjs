@@ -48,6 +48,22 @@ test('explicit prefix factories describe only the existing statically registered
   current.client.dispose();
 });
 
+test('text files use raw IPC bytes across decoder boundaries and omit absent options', async () => {
+  const current = host(); const files = createFileSystemClient(current.client, 'workspace');
+  await files.writeText('text', '한');
+  assert.deepEqual(current.sent[0].args, { path: 'text', data: '7ZWc' });
+  for (const [encoding, chunks, expected] of [[undefined, ['7Q==', 'lZw='], '한'], ['utf-16le', ['QQ==', 'AA=='], 'A']]) {
+    const result = files.readText('text', { encoding });
+    const request = current.sent.at(-1);
+    assert.equal(request.endpoint, 'workspace.read');
+    assert.deepEqual(request.args, { path: 'text' });
+    chunks.forEach((data, i) => current.emit({ type: 'stream-item', id: request.id, sequence: String(i), encoding: 'base64', data }));
+    current.emit({ type: 'stream-end', id: request.id, sequence: String(chunks.length), ok: true });
+    assert.equal(await result, expected);
+  }
+  current.client.dispose();
+});
+
 test('filesystem payloads preserve relative scope, binary read, enum flags and decimal lengths', async () => {
   const current = host(); const files = createFileSystemClient(current.client, 'workspace');
   await files.write('sub/file', new Uint8Array([0, 128, 255]));

@@ -86,7 +86,16 @@ internal sealed partial class LinuxWindow : IWebViewInputHost
     private void NotifyFileDrop(FileDrop drag, FileDragKind kind)
     {
         if (!_closed && !drag.Revoked && _owner.Dispatcher.IsAdmissionOpen && drag.Navigation == _navigation && drag.Paths is { } paths)
-            _callbacks.FileDrag?.Invoke(new(kind, drag.Position, paths));
+        {
+            var position = drag.Position;
+            if (_parent is not null)
+            {
+                if (ChildNative.gtk_widget_translate_coordinates(_view, _parent._container,
+                    (int)position.X, (int)position.Y, out int x, out int y) == 0) return;
+                position = new(x, y);
+            }
+            _callbacks.FileDrag?.Invoke(new(kind, drag.Position, paths) { WindowPosition = position });
+        }
     }
 
     private void CompleteFileDrop(FileDrop drag)

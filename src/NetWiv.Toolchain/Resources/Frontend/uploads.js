@@ -96,9 +96,17 @@ export class DesktopUpload {
             return;
         this.pulling = true;
         try {
-            const asynchronous = this.source[Symbol.asyncIterator];
-            this.iterator ??= typeof asynchronous === 'function' ? asynchronous.call(this.source)
-                : this.source[Symbol.iterator]();
+            if (!this.iterator) {
+                if (this.source instanceof ArrayBuffer)
+                    this.iterator = [new Uint8Array(this.source)][Symbol.iterator]();
+                else if (this.source instanceof Uint8Array)
+                    this.iterator = [this.source][Symbol.iterator]();
+                else {
+                    const asynchronous = this.source[Symbol.asyncIterator];
+                    this.iterator = typeof asynchronous === 'function' ? asynchronous.call(this.source)
+                        : this.source[Symbol.iterator]();
+                }
+            }
             if (!this.current || this.offset === this.current.byteLength) {
                 const item = await this.iterator.next();
                 if (this.terminal)

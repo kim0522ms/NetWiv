@@ -107,7 +107,7 @@ export type EventTarget = { readonly kind: 'App' }
 export type ResolvedEventTarget = { readonly kind: 'App' }
   | { readonly kind: 'Window'; readonly windowId: string }
   | { readonly kind: 'WebView'; readonly webViewId: string };
-export interface GuestEvent { readonly name: string; readonly payload: JsonValue; readonly target: ResolvedEventTarget }
+export interface GuestEvent<T = JsonValue> { readonly name: string; readonly payload: T; readonly target: ResolvedEventTarget }
 export interface EventDispatchResult { readonly delivered: number }
 export interface EventListenOptions extends StreamOptions { readonly scope?: EventScope; readonly once?: boolean }
 interface EventStreamFrame { readonly kind: 'Ready' | 'Event'; readonly event: GuestEvent | null }
@@ -190,6 +190,7 @@ interface ImageDescriptor extends Token { readonly width: number; readonly heigh
 /** Exact endpoint IDs for explicit backend grants. Defining these never grants permission. */
 export const desktopEndpoints = Object.freeze({
   appInfo: defineEndpoint<Record<string, never>, AppInfo>('desktop.app.info'),
+  webviewGetFilePath: defineEndpoint<Record<string, never>, string>('desktop.webview.getFilePath'),
   appWindows: defineEndpoint<Record<string, never>, string[]>('desktop.app.windows'),
   appExit: defineEndpoint<Record<string, never>, boolean>('desktop.app.exit'),
   appCapabilities: defineEndpoint<Record<string, never>, EnvironmentInfo>('desktop.app.capabilities'),
@@ -314,7 +315,7 @@ const target = (windowId?: string): Target => windowId === undefined ? {} : { wi
 const webTarget = (selection?: string | WebViewTarget): WebViewTarget => typeof selection === 'string' ? { windowId: selection } : selection ?? {};
 
 /** One document-owned subscription. Await ready before emitting an event that this listener must receive. */
-export class EventSubscription implements AsyncIterableIterator<GuestEvent> {
+export class EventSubscription<T = JsonValue> implements AsyncIterableIterator<GuestEvent<T>> {
   readonly ready: Promise<void>;
   private closed = false;
 
@@ -334,9 +335,9 @@ export class EventSubscription implements AsyncIterableIterator<GuestEvent> {
     }
   }
 
-  [Symbol.asyncIterator](): AsyncIterableIterator<GuestEvent> { return this; }
+  [Symbol.asyncIterator](): AsyncIterableIterator<GuestEvent<T>> { return this; }
 
-  async next(): Promise<IteratorResult<GuestEvent>> {
+  async next(): Promise<IteratorResult<GuestEvent<T>>> {
     if (this.closed) return { done: true, value: undefined };
     try { await this.ready; }
     catch (error) { if (this.closed) return { done: true, value: undefined }; throw error; }
@@ -353,26 +354,26 @@ export class EventSubscription implements AsyncIterableIterator<GuestEvent> {
       await this.return();
       throw new DesktopError('protocol_error', 'The event subscription received an invalid event frame.');
     }
-    return { done: false, value: event };
+    return { done: false, value: event as GuestEvent<T> };
   }
 
-  async return(): Promise<IteratorResult<GuestEvent>> {
+  async return(): Promise<IteratorResult<GuestEvent<T>>> {
     this.closed = true;
     await this.stream.return?.();
     return { done: true, value: undefined };
   }
 
-  async throw(error?: unknown): Promise<IteratorResult<GuestEvent>> { await this.return(); throw error; }
+  async throw(error?: unknown): Promise<IteratorResult<GuestEvent<T>>> { await this.return(); throw error; }
   async unsubscribe(): Promise<void> { await this.return(); }
 }
 
-function listenEvent(client: DesktopClient, name: string, options: EventListenOptions = {}): EventSubscription {
+function listenEvent<T>(client: DesktopClient, name: string, options: EventListenOptions = {}): EventSubscription<T> {
   const scope = options.scope ?? 'Window';
-  return new EventSubscription(client.stream(desktopEndpoints.eventsListen, { name, scope, once: options.once ?? false }, options), name, scope);
+  return new EventSubscription<T>(client.stream(desktopEndpoints.eventsListen, { name, scope, once: options.once ?? false }, options), name, scope);
 }
 
-async function onceEvent(client: DesktopClient, name: string, options: Omit<EventListenOptions, 'once'> = {}): Promise<GuestEvent> {
-  const subscription = listenEvent(client, name, { ...options, once: true });
+async function onceEvent<T>(client: DesktopClient, name: string, options: Omit<EventListenOptions, 'once'> = {}): Promise<GuestEvent<T>> {
+  const subscription = listenEvent<T>(client, name, { ...options, once: true });
   try {
     await subscription.ready;
     const item = await subscription.next();
@@ -529,6 +530,7 @@ export function createDesktopApi(client: DesktopClient) {
         ...('menu' in config ? { menu: config.menu } : {}), ...('menuPolicy' in config ? { menuPolicy: config.menuPolicy } : {}) }, invokeOptions)).token);
   }
   return {
+    getFilePath: (file: File, options?: InvokeOptions) => client.getFilePath(file, options),
     app: {
       info: (options?: InvokeOptions) => client.invoke(desktopEndpoints.appInfo, {}, options),
       windows: (options?: InvokeOptions) => client.invoke(desktopEndpoints.appWindows, {}, options),
@@ -606,8 +608,8 @@ export function createDesktopApi(client: DesktopClient) {
       print: (dialog: WebViewPrintDialog = 'System', options?: InvokeOptions) => client.invoke(desktopEndpoints.webviewPrint, { ...webTarget(selection), dialog }, options),
     }),
     events: {
-      listen: (name: string, options?: EventListenOptions) => listenEvent(client, name, options),
-      once: (name: string, options?: Omit<EventListenOptions, 'once'>) => onceEvent(client, name, options),
+      listen: <T = JsonValue>(name: string, options?: EventListenOptions) => listenEvent<T>(client, name, options),
+      once: <T = JsonValue>(name: string, options?: Omit<EventListenOptions, 'once'>) => onceEvent<T>(client, name, options),
       /** App targets fan out only to explicitly authorized subscriptions; delivered is the actual recipient count. */
       emit: (name: string, payload: JsonValue, destination: EventTarget = { kind: 'Window' }, options?: InvokeOptions) =>
         client.invoke(desktopEndpoints.eventsEmit, { name, payload, target: destination }, options),

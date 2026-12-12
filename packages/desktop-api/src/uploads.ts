@@ -1,6 +1,6 @@
 import { DesktopError } from './index.js';
 
-export type UploadSource = AsyncIterable<Uint8Array> | Iterable<Uint8Array>;
+export type UploadSource = AsyncIterable<Uint8Array> | Iterable<Uint8Array> | Uint8Array | ArrayBuffer;
 
 /** Pulls at most one source item and sends one bounded chunk per native consumption credit. */
 export class DesktopUpload<T> {
@@ -79,9 +79,15 @@ export class DesktopUpload<T> {
     if (this.pulling || this.terminal || this.ended || !this.ready || this.awaiting !== undefined) return;
     this.pulling = true;
     try {
-      const asynchronous = (this.source as AsyncIterable<Uint8Array>)[Symbol.asyncIterator];
-      this.iterator ??= typeof asynchronous === 'function' ? asynchronous.call(this.source)
-        : (this.source as Iterable<Uint8Array>)[Symbol.iterator]();
+      if (!this.iterator) {
+        if (this.source instanceof ArrayBuffer) this.iterator = [new Uint8Array(this.source)][Symbol.iterator]();
+        else if (this.source instanceof Uint8Array) this.iterator = [this.source][Symbol.iterator]();
+        else {
+          const asynchronous = (this.source as AsyncIterable<Uint8Array>)[Symbol.asyncIterator];
+          this.iterator = typeof asynchronous === 'function' ? asynchronous.call(this.source)
+            : (this.source as Iterable<Uint8Array>)[Symbol.iterator]();
+        }
+      }
       if (!this.current || this.offset === this.current.byteLength) {
         const item = await this.iterator.next();
         if (this.terminal) return;

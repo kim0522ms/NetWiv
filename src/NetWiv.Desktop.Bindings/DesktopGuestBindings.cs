@@ -38,6 +38,7 @@ public sealed partial class DesktopGuestBindings : IDesktopLifecycle
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         endpoints = endpoints.ForDocumentsOnly();
+        Add(endpoints, "webview.getFilePath", json.EmptyRequest, json.String, (_, context) => context.BrowserFilePath!);
         Add(endpoints, "app.info", json.EmptyRequest, json.DesktopAppInfo,
             (_, context) => new(options.ApplicationName, options.ApplicationVersion, context.WindowId));
         Add(endpoints, "app.windows", json.EmptyRequest, json.StringArray, (_, context) =>

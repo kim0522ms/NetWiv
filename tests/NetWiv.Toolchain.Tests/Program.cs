@@ -2,6 +2,16 @@ using System.Diagnostics;
 using System.Text.Json;
 using NetWiv.Toolchain;
 
+if (args is ["verify", "fixture-busy.dmg" or "fixture-invalid.dmg"])
+{
+    var busy = args[1] == "fixture-busy.dmg";
+    var marker = args[1] + ".attempt";
+    if (File.Exists(marker)) return 0;
+    File.WriteAllText(marker, "");
+    Console.Error.WriteLine("hdiutil: verify failed - " + (busy ? "Resource temporarily unavailable" : "Invalid checksum"));
+    return 1;
+}
+
 if (args.Length > 0 && args[0] == "--child")
 {
     if (args[1] == "cli") return await ToolchainCli.RunAsync(args[2..]);
@@ -452,7 +462,7 @@ try
     {
         var feed = Path.Combine(directory, "local & feed"); Directory.CreateDirectory(feed);
         var app = Path.Combine(directory, "feed starter");
-        Assert(await ToolchainCli.RunAsync(["init", app, "--version", packageVersion, "--source", feed]) == 0);
+        Assert(await ToolchainCli.RunAsync(["init", app, "--yes", "--version", packageVersion, "--source", feed]) == 0);
         var config = System.Xml.Linq.XDocument.Load(Path.Combine(app, "NuGet.Config"));
         Assert(config.Descendants("add").Single(element => element.Attribute("key")?.Value == "netwiv").Attribute("value")!.Value == "../local & feed");
         Assert(config.Descendants("package").Any(element => element.Attribute("pattern")?.Value == "NetWiv.*"));
@@ -592,7 +602,7 @@ try
             File.WriteAllText(Path.Combine(app, "src", "index.js"), frontendSource);
             File.WriteAllText(Path.Combine(assetsDirectory, "existing.txt"), "preserve existing output");
             using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60)))
-                await ConsumerProcess.RunAsync(new() { FileName = tool, Arguments = ["init", app, "--integrate", "--assets", "dist", "--version", packageVersion, "--source", packageFeed!] }, directory, timeout.Token);
+                await ConsumerProcess.RunAsync(new() { FileName = tool, Arguments = ["init", app, "--yes", "--integrate", "--assets", "dist", "--version", packageVersion, "--source", packageFeed!] }, directory, timeout.Token);
             var host = Path.Combine(app, "src-netwiv");
             var project = System.Xml.Linq.XDocument.Load(Path.Combine(host, "App.csproj"));
             Assert(!project.Descendants("ProjectReference").Any());

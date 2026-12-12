@@ -23,6 +23,27 @@ function host(answer = () => true) {
   return { client, api: createDesktopApi(client), sent, emit };
 }
 
+test('browser file paths use a separate attachment and rejected files do not close IPC', async () => {
+  const file = new File(['data'], 'fixture.txt');
+  await assert.rejects(host().api.getFilePath(file), { code: 'unsupported' });
+  let receive;
+  const client = createDesktopClient({
+    protocol: { major: 1, minor: 0 }, epoch: 'document', assetBase: '', supportsFileObjects: true,
+    subscribe(fn) { receive = fn; return () => {}; },
+    postMessage(envelope, attachment) {
+      if (attachment !== file) throw new Error('not backed');
+      const request = JSON.parse(envelope);
+      assert.equal(request.endpoint, 'desktop.webview.getFilePath');
+      assert.deepEqual(request.args, {});
+      receive({ version: 1, epoch: 'document', type: 'result', id: request.id, ok: true, value: 'fixture' });
+    }
+  });
+  await assert.rejects(client.getFilePath({}), { code: 'invalid_args' });
+  await assert.rejects(client.getFilePath(new File([], 'unbacked')), { code: 'file_path_unavailable' });
+  assert.equal(await createDesktopApi(client).getFilePath(file), 'fixture');
+  client.dispose();
+});
+
 test('typed desktop wrapper matches every statically registered backend endpoint', () => {
   const directory = new URL('../../src/NetWiv.Desktop.Bindings/', import.meta.url);
   const source = readdirSync(directory).filter(name => name.startsWith('DesktopGuestBindings') && name.endsWith('.cs'))

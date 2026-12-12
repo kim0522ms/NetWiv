@@ -114,6 +114,8 @@ internal static partial class ChildNative
 {
     private const string Gtk = "libgtk-3.so.0";
     [LibraryImport(Gtk)] internal static partial nint gtk_overlay_new();
+    [LibraryImport(Gtk)] internal static partial int gtk_widget_translate_coordinates(nint source, nint destination,
+        int x, int y, out int clientX, out int clientY);
     [LibraryImport(Gtk)] internal static partial void gtk_overlay_add_overlay(nint overlay, nint widget);
     [LibraryImport(Gtk)] internal static partial void gtk_container_remove(nint parent, nint child);
     [LibraryImport(Gtk)] internal static partial void gtk_widget_set_halign(nint widget, int align);

@@ -103,6 +103,7 @@ public sealed class FileAssetRegistry : IDisposable
                 count = Math.Min(count, maximumRangeBytes);
             }
             else if (total > maximumWholeFileBytes) return Empty(413);
+            if (count > Array.MaxLength) return Empty(413);
             byte[] bytes = new byte[checked((int)count)];
             int read = 0;
             while (read < bytes.Length)

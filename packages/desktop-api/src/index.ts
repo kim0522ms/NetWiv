@@ -57,7 +57,8 @@ export interface DesktopBridge {
   readonly epoch: string;
   readonly active?: boolean;
   readonly assetBase: string;
-  postMessage(message: string): void;
+  readonly supportsFileObjects?: boolean;
+  postMessage(message: string, file?: File): void;
   subscribe(listener: (message: unknown) => void): () => void;
 }
 
@@ -176,6 +177,19 @@ export class DesktopClient {
   }
 
   invoke<TArgs, TResult>(endpoint: Endpoint<TArgs, TResult>, args: TArgs, options: InvokeOptions = {}): Promise<TResult> {
+    return this.invokeRequest(endpoint, args, options);
+  }
+
+  /** Resolve a real file input or HTML drop through the current WebView2 document. */
+  getFilePath(file: File, options: InvokeOptions = {}): Promise<string> {
+    if (this.closed) return Promise.reject(this.closed);
+    if (!this.bridge?.supportsFileObjects) return Promise.reject(new DesktopError('unsupported', 'Browser file paths are unavailable.'));
+    if (typeof File === 'undefined' || !(file instanceof File))
+      return Promise.reject(new DesktopError('invalid_args', 'A browser File is required.'));
+    return this.invokeRequest({ id: 'desktop.webview.getFilePath' }, {}, options, file);
+  }
+
+  private invokeRequest<TArgs, TResult>(endpoint: Endpoint<TArgs, TResult>, args: TArgs, options: InvokeOptions, file?: File): Promise<TResult> {
     if (this.closed) return Promise.reject(this.closed);
     if (options.signal?.aborted) return Promise.reject(new DesktopError('cancelled', 'The request was cancelled before admission.'));
     if (this.pending.size + this.streams.size + this.uploads.size >= this.maxInFlight) return Promise.reject(new DesktopError('busy', 'The desktop request limit was reached.'));
@@ -209,8 +223,17 @@ export class DesktopClient {
       this.pending.set(id, { resolve: value => resolve(value as TResult), reject,
         removeAbort: () => signal?.removeEventListener('abort', cancel) });
       signal?.addEventListener('abort', cancel, { once: true });
-      try { this.bridge!.postMessage(envelope); }
-      catch { this.fail(new DesktopError('transport_error', 'The desktop bridge could not send the request.')); }
+      try {
+        if (file) this.bridge!.postMessage(envelope, file);
+        else this.bridge!.postMessage(envelope);
+      } catch {
+        if (!file) this.fail(new DesktopError('transport_error', 'The desktop bridge could not send the request.'));
+        else {
+          this.pending.delete(id);
+          signal?.removeEventListener('abort', cancel);
+          reject(new DesktopError('file_path_unavailable', 'The browser file could not be attached.'));
+        }
+      }
       if (signal?.aborted) cancel();
     });
   }
@@ -235,7 +258,7 @@ export class DesktopClient {
     try {
       if (endpoint?.kind !== 'upload') throw new DesktopError('invalid_endpoint_kind', 'An upload endpoint is required.');
       defineEndpoint(endpoint.id);
-      if (!source || (typeof (source as AsyncIterable<Uint8Array>)[Symbol.asyncIterator] !== 'function' &&
+      if (!source || (!(source instanceof ArrayBuffer) && typeof (source as AsyncIterable<Uint8Array>)[Symbol.asyncIterator] !== 'function' &&
           typeof (source as Iterable<Uint8Array>)[Symbol.iterator] !== 'function')) {
         throw new DesktopError('invalid_args', 'An upload byte source is required.');
       }

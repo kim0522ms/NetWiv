@@ -57,8 +57,9 @@ internal sealed partial class DocumentSession
             + "const nativePost=host.__NETWIV_NATIVE_POST__;if(typeof nativePost!=='function')return;"
             + "const epoch=" + Quote(nextEpoch) + ",capability=" + Quote(token) + ";const listeners=new Set();let active=true;"
             + "const bridge=Object.freeze({protocol:Object.freeze({major:1,minor:0}),epoch,get active(){return active;},assetBase:" + Quote(window.LocalBase.AbsoluteUri) + ","
-            + "postMessage(json){if(!active)throw new Error('The document is closed.');const m=JSON.parse(json);m.epoch=epoch;m.capability=capability;const payload=JSON.stringify(m);"
-            + "if(new TextEncoder().encode(payload).byteLength>1048576)throw new Error('The native message is too large.');nativePost(payload);},"
+            + "supportsFileObjects:nativePost.supportsFileObjects===true,"
+            + "postMessage(json,file){if(!active)throw new Error('The document is closed.');const m=JSON.parse(json);m.epoch=epoch;m.capability=capability;const payload=JSON.stringify(m);"
+            + "if(new TextEncoder().encode(payload).byteLength>1048576)throw new Error('The native message is too large.');if(file===undefined)nativePost(payload);else nativePost(payload,file);},"
             + "subscribe(listener){if(!active){listener({type:'closed',version:1,epoch});return()=>{};}listeners.add(listener);return()=>listeners.delete(listener);},"
             + "receive(message){if(message.epoch!==epoch)return;if(message.type==='closed')active=false;for(const listener of [...listeners]){try{listener(message);}catch{}}"
             + "if(message.type==='closed')listeners.clear();}});"
@@ -184,6 +185,7 @@ internal sealed partial class DocumentSession
                             streamBudget, documentLifetime!.Token)
                         {
                             EndpointId = endpointId,
+                            BrowserFilePath = endpointId == "desktop.webview.getFilePath" ? native.BrowserFilePath : null,
                             DocumentNonce = documentNonce!,
                             DeliveryPrefix = deliveryPrefix!,
                             InputDocument = json
@@ -276,7 +278,11 @@ internal sealed partial class DocumentSession
             var deferred = !policy.IsCompletedSuccessfully;
             args = deferred ? await policy.ConfigureAwait(false) : policy.Result;
             ValidateRequest(request);
-            if (deferred)
+            if (request.EndpointId == "desktop.webview.getFilePath" && request.BrowserFilePath is null)
+            {
+                error = "file_path_unavailable";
+            }
+            else if (deferred)
             {
                 var operation = await window.Dispatcher.InvokeAsync(() =>
                 {
@@ -306,6 +312,7 @@ internal sealed partial class DocumentSession
     private EndpointContext CreateContext(Request request, Uri origin) => new(window.WindowId, origin, request.Epoch)
     {
         WebViewId = window.WebViewId,
+        BrowserFilePath = request.BrowserFilePath,
         DocumentLifetime = request.DocumentLifetime
     };
 
@@ -408,6 +415,7 @@ internal sealed partial class DocumentSession
                     "busy" => "Too many pending requests.",
                     "cancelled" => "The request was cancelled.",
                     "invalid_arguments" => "The endpoint arguments are invalid.",
+                    "file_path_unavailable" => "The browser file has no available local path.",
                     _ => "The endpoint failed."
                 });
                 writer.WriteEndObject();
@@ -435,6 +443,7 @@ internal sealed partial class DocumentSession
         }
         public string Id { get; }
         public string EndpointId { get; init; } = "";
+        public string? BrowserFilePath { get; init; }
         public string DocumentNonce { get; init; } = "";
         public string DeliveryPrefix { get; init; } = "";
         public JsonDocument? InputDocument { get; init; }

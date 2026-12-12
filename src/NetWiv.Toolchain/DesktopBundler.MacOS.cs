@@ -1,10 +1,31 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Xml.Linq;
 
 namespace NetWiv.Toolchain;
 
 public static partial class DesktopBundler
 {
+    internal static async Task VerifyDmgAsync(string tool, string image, string directory, CancellationToken cancellation)
+    {
+        var start = new ProcessStartInfo(tool) { WorkingDirectory = directory, UseShellExecute = false,
+            RedirectStandardError = true, ArgumentList = { "verify", image } };
+        for (int attempt = 1; ; attempt++)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            using var process = Process.Start(start) ?? throw new InvalidOperationException("Cannot start hdiutil.");
+            using var registration = cancellation.Register(() => ProcessRunner.Stop(process));
+            var error = process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync().ConfigureAwait(false);
+            var message = await error.ConfigureAwait(false);
+            cancellation.ThrowIfCancellationRequested();
+            if (process.ExitCode == 0) return;
+            if (attempt == 4 || !message.Contains("hdiutil: verify failed - Resource temporarily unavailable", StringComparison.Ordinal))
+                throw new InvalidOperationException($"hdiutil verify failed with code {process.ExitCode}. {message.Trim()}");
+            await Task.Delay(TimeSpan.FromSeconds(attempt), cancellation).ConfigureAwait(false);
+        }
+    }
+
     private static async Task<string> BuildMacAsync(DesktopConfiguration config, string directory, string payload, string binary, string work, string format, bool noSign, CancellationToken cancellation)
     {
         if (!OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException("Apple bundles must be built on macOS.");
@@ -57,7 +78,7 @@ public static partial class DesktopBundler
         Directory.CreateSymbolicLink(Path.Combine(image, "Applications"), "/Applications");
         var output = Path.Combine(work, config.Application.ExecutableName + "-" + Version(config) + "-arm64.dmg");
         await Run(RequireTool("hdiutil"), ["create", "-ov", "-format", "UDZO", "-volname", Product(config), "-srcfolder", image, output], work, cancellation).ConfigureAwait(false);
-        await Run(RequireTool("hdiutil"), ["verify", output], work, cancellation).ConfigureAwait(false);
+        await VerifyDmgAsync(RequireTool("hdiutil"), output, work, cancellation).ConfigureAwait(false);
         return RequireArtifact(output);
     }
 

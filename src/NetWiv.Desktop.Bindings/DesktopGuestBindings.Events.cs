@@ -1,18 +1,43 @@
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 
 namespace NetWiv.Desktop.Bindings;
 
 public sealed partial class DesktopGuestBindings
 {
-    private EventDispatchResult Emit(EventEmitRequest request, EndpointContext context)
+    /// <summary>Deliver a typed host event to current, explicitly subscribed documents.</summary>
+    public ValueTask<EventDispatchResult> EmitAsync<T>(string name, T payload, JsonTypeInfo<T> metadata,
+        EventTarget? target = null, CancellationToken cancellation = default)
+    {
+        UiExecutionContext.RequireHostContext();
+        cancellation.ThrowIfCancellationRequested();
+        var request = new EventEmitRequest(name, JsonSerializer.SerializeToElement(payload, metadata), target);
+        return Session.Dispatcher.InvokeAsync(() => Emit(request, null), cancellation);
+    }
+
+    private EventDispatchResult Emit(EventEmitRequest request, EndpointContext? context)
     {
         ValidateEventName(request.Name);
         if (Encoding.UTF8.GetByteCount(request.Payload.GetRawText()) > 16 * 1024)
             throw new ArgumentException("An event payload exceeds 16 KiB.");
         // This method runs in the guarded UI turn. Resolve a view's current parent here,
         // after reparent/navigation may have invalidated an earlier document context.
-        var target = ResolveEventTarget(context, request.Target);
+        var target = context is null ? request.Target ?? new EventTarget { Kind = EventTargetKind.App }
+            : ResolveEventTarget(context, request.Target);
+        if (context is null)
+        {
+            switch (target.Kind)
+            {
+                case EventTargetKind.App when target.WindowId is null && target.WebViewId is null: break;
+                case EventTargetKind.Window when target.WindowId is not null && target.WebViewId is null:
+                    _ = Session.GetWindow(target.WindowId); break;
+                case EventTargetKind.WebView when target.WebViewId is not null && target.WindowId is null:
+                    _ = Session.GetWebView(target.WebViewId); break;
+                default: throw new ArgumentException("Specify exactly the ID required by the event target.");
+            }
+        }
         var item = new DesktopGuestEvent(request.Name, request.Payload.Clone(), target);
         var delivered = 0;
         foreach (var subscription in subscriptions.ToArray())
@@ -24,7 +49,7 @@ public sealed partial class DesktopGuestBindings
             if (subscription.Name != request.Name || subscription.Scope != target.Kind) continue;
             var matches = target.Kind switch
             {
-                EventTargetKind.App => Allowed(context, subscription.Window),
+                EventTargetKind.App => context is null || Allowed(context, subscription.Window),
                 EventTargetKind.Window => subscription.Window == target.WindowId,
                 EventTargetKind.WebView => subscription.View == target.WebViewId,
                 _ => false

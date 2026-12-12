@@ -1,8 +1,14 @@
 using System.Text;
+using System.Text.Json.Serialization;
 using System.Threading.Channels;
 using NetWiv.Desktop;
 using NetWiv.Desktop.Bindings;
 using NetWiv.Desktop.Windows;
+
+internal sealed record HostMarker(string Marker);
+[JsonSerializable(typeof(HostMarker))]
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+internal sealed partial class EventJson : JsonSerializerContext;
 
 internal static partial class Program
 {
@@ -27,6 +33,10 @@ internal static partial class Program
                 await ReadInputReport(reports.Reader, "child:ready");
                 DesktopWindow foreign = await session.CreateWindowAsync(new WindowOptions { Id = "events-foreign", Visible = false }, EventOptions("foreign"));
                 await ReadInputReport(reports.Reader, "foreign:ready");
+                var dispatched = await bindings.EmitAsync("route", new HostMarker("typed"), EventJson.Default.HostMarker,
+                    new EventTarget { Kind = EventTargetKind.Window, WindowId = main.Id });
+                if (dispatched.Delivered != 2) throw new InvalidOperationException("Typed host event escaped its window.");
+                await ReadEventReports(reports.Reader, ["main:Window:typed", "child:Window:typed"]);
                 await main.WebView.EvaluateAsync(EventEmitScript);
                 await ReadEventReports(reports.Reader, ["main:Window:window", "child:Window:window", "child:WebView:view", "main:App:app", "child:App:app", "main:once", "main:sent"]);
                 await child.NavigateAsync(new Uri(session.LocalAssetBase, "event-after.html"));

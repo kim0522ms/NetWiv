@@ -14,6 +14,7 @@ export const BrowsingDataKind = Object.freeze({ Cookies: 1, Cache: 2, LocalStora
 /** Exact endpoint IDs for explicit backend grants. Defining these never grants permission. */
 export const desktopEndpoints = Object.freeze({
     appInfo: defineEndpoint('desktop.app.info'),
+    webviewGetFilePath: defineEndpoint('desktop.webview.getFilePath'),
     appWindows: defineEndpoint('desktop.app.windows'),
     appExit: defineEndpoint('desktop.app.exit'),
     appCapabilities: defineEndpoint('desktop.app.capabilities'),
@@ -405,6 +406,7 @@ export function createDesktopApi(client) {
             ...('menu' in config ? { menu: config.menu } : {}), ...('menuPolicy' in config ? { menuPolicy: config.menuPolicy } : {}) }, invokeOptions)).token);
     }
     return {
+        getFilePath: (file, options) => client.getFilePath(file, options),
         app: {
             info: (options) => client.invoke(desktopEndpoints.appInfo, {}, options),
             windows: (options) => client.invoke(desktopEndpoints.appWindows, {}, options),

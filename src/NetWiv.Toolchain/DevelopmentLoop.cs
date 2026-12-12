@@ -7,8 +7,10 @@ namespace NetWiv.Toolchain;
 
 internal static class DevelopmentLoop
 {
-    public static async Task RunAsync(string directory, bool watch, CancellationToken cancellationToken, bool aot = false, string? configurationPath = null)
+    public static async Task RunAsync(string directory, bool watch, CancellationToken cancellationToken, bool aot = false,
+        string? configurationPath = null, bool hotReload = false)
     {
+        if (hotReload && (!watch || aot)) throw new ArgumentException("--hot-reload requires managed dev with watching enabled.");
         var changes = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
         string? generatedAssets = null;
         string? generatedContract = null;
@@ -73,7 +75,7 @@ internal static class DevelopmentLoop
                 string? builtInputs = null;
                 try
                 {
-                    if (watch) builtInputs = Snapshot(directory, Ignored);
+                    if (watch) builtInputs = Snapshot(directory, Ignored, hotReload);
                     await ToolchainCli.RunBeforeBuildAsync(directory, config, ToolchainCli.HostRid(), "Debug", cancellationToken).ConfigureAwait(false);
                     var arguments = new List<string> { aot ? "publish" : "build", project, "--disable-build-servers", "-c", "Debug", "-r", ToolchainCli.HostRid(),
                         "-p:PublishAot=" + aot.ToString().ToLowerInvariant(), "-p:NetWivAssetsDirectory=" + ToolchainCli.EscapeMsBuild(DesktopConfiguration.ResolveChild(directory, config.AssetsDirectory)) };
@@ -86,7 +88,7 @@ internal static class DevelopmentLoop
                         if (changes.Reader.TryRead(out _)) await DebounceAsync(changes, cancellationToken).ConfigureAwait(false);
                         // Output-heavy publishing can overflow the native watcher buffer. A
                         // rescan distinguishes real input changes from output-only events.
-                        if (builtInputs != Snapshot(directory, Ignored)) continue;
+                        if (builtInputs != Snapshot(directory, Ignored, hotReload)) continue;
                     }
                 }
                 catch (Exception exception) when (watch && exception is InvalidOperationException or IOException or UnauthorizedAccessException)
@@ -96,7 +98,13 @@ internal static class DevelopmentLoop
                     await DebounceAsync(changes, cancellationToken).ConfigureAwait(false);
                     continue;
                 }
-                application = aot
+                application = hotReload
+                    ? ProcessRunner.Start(new() { FileName = "dotnet", Arguments = ["watch", "--non-interactive", "--project", project,
+                        "run", "--no-launch-profile", "-c", "Debug", "-r", ToolchainCli.HostRid(), "--property:PublishAot=false",
+                        "--property:NetWivAssetsDirectory=" + ToolchainCli.EscapeMsBuild(DesktopConfiguration.ResolveChild(directory, config.AssetsDirectory)),
+                        "--property:NetWivSkipLocalAssets=" + (config.DevServer is null ? "false" : "true"),
+                        ..ToolchainCli.MetadataArguments(directory, config).Select(argument => "--property:" + argument[3..])] }, directory, requestedServerUrl, suppressBrowserRefresh: true)
+                    : aot
                     ? ProcessRunner.Start(new() { FileName = Path.Combine(directory, "artifacts", ToolchainCli.HostRid(), "dev-aot", config.Application.ExecutableName + (OperatingSystem.IsWindows() ? ".exe" : "")) }, directory, requestedServerUrl)
                     : ProcessRunner.Start(new() { FileName = "dotnet", Arguments = ["run", "--project", project, "-c", "Debug", "-r", ToolchainCli.HostRid(), "--no-build", "--no-restore", ..ToolchainCli.MetadataArguments(directory, config)] }, directory, requestedServerUrl);
                 var exit = application.WaitForExitAsync(cancellationToken);
@@ -123,7 +131,7 @@ internal static class DevelopmentLoop
                     }
                     await changed.ConfigureAwait(false);
                     await DebounceAsync(changes, cancellationToken).ConfigureAwait(false);
-                    try { if (builtInputs == Snapshot(directory, Ignored)) continue; }
+                    try { if (builtInputs == Snapshot(directory, Ignored, hotReload)) continue; }
                     catch (IOException) { }
                     catch (UnauthorizedAccessException) { }
                     break;
@@ -137,7 +145,7 @@ internal static class DevelopmentLoop
         }
     }
 
-    private static string Snapshot(string directory, Func<string, bool> ignored)
+    private static string Snapshot(string directory, Func<string, bool> ignored, bool hotReload)
     {
         var files = new List<string>();
         var pending = new Stack<string>(); pending.Push(directory);
@@ -148,7 +156,8 @@ internal static class DevelopmentLoop
                 if (ignored(path)) continue;
                 var attributes = File.GetAttributes(path);
                 if ((attributes & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("Development inputs cannot traverse symbolic links or reparse points.");
-                if ((attributes & FileAttributes.Directory) != 0) pending.Push(path); else files.Add(path);
+                if ((attributes & FileAttributes.Directory) != 0) pending.Push(path);
+                else if (!hotReload || Path.GetExtension(path) is not (".cs" or ".razor" or ".cshtml")) files.Add(path);
             }
         }
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);

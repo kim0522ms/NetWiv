@@ -63,7 +63,7 @@ public sealed partial class GeneratorTests
     [InlineData("Queue<int>")]
     [InlineData("SortedSet<int>")]
     [InlineData("System.Collections.IList")]
-    [InlineData("Dictionary<int,string>")]
+    [InlineData("Dictionary<double,string>")]
     public void CollectionsOutsideThePinnedMappingAreNotInferred(string type)
     {
         var result = Run("using System; using System.Collections.Generic; using NetWiv.Desktop; static class C { [DesktopEndpoint(\"x\")] internal static " + type + " Echo(" + type + " value) => value; }");

@@ -14,3 +14,16 @@ public sealed class DesktopEndpointAttribute(string id) : Attribute
 /// <summary>Marks an accessible static void method taking a DesktopPluginRegistry for static plugin installation.</summary>
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
 public sealed class DesktopPluginAttribute : Attribute;
+
+/// <summary>Bind one upload to ReadOnlyMemory&lt;byte&gt; with a 1 MiB limit. Use Stream for larger bodies.</summary>
+[AttributeUsage(AttributeTargets.Parameter)]
+public sealed class BodyAttribute : Attribute;
+
+/// <summary>Describe an event-only output DTO in the generated TypeScript and JSON schema.</summary>
+[AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+public sealed class EventPayloadAttribute(string name, Type payload) : Attribute
+{
+    public string Name { get; } = name;
+    public Type Payload { get; } = payload;
+    public Type? JsonContext { get; init; }
+}

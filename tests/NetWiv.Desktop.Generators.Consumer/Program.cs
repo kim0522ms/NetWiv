@@ -5,15 +5,21 @@ using NetWiv.Desktop;
 using NetWiv.Desktop.Extensions;
 using NetWiv.Desktop.Generated;
 
+[assembly: EventPayload("progress", typeof(ProgressPayload))]
+
 var backend = new TestBackend();
 var builder = DesktopApplication.CreateBuilder(backend);
 DesktopEndpoints.Register(builder.Endpoints);
+var progress = JsonSerializer.Serialize(new ProgressPayload(1, 2), DesktopEndpoints.EventMetadata<ProgressPayload>("progress"));
+Check(progress == """{"completed":1,"total":2}""", "Typed event metadata must match the frontend wire contract.");
+try { DesktopEndpoints.EventMetadata<int>("progress"); throw new Exception("Wrong event type admitted."); }
+catch (ArgumentException) { }
 ManualContracts.Register(builder.Endpoints);
 var plugins = new DesktopPluginRegistry();
 DesktopPlugins.Register(plugins);
 plugins.Install(builder);
 Check(SamplePlugin.Registered, "Generated plugin hooks must preserve explicit plugin construction.");
-foreach (var id in new[] { "echo", "task", "value-task", "nullable", "wait", "stream", "binary", "upload", "field-dto", "record-dto", "dictionary", "manual-polymorphic", "manual-converter", "manual-constructor",
+foreach (var id in new[] { "echo", "task", "value-task", "nullable", "wait", "stream", "binary", "upload", "body", "body-only", "field-dto", "record-dto", "dictionary", "manual-polymorphic", "manual-converter", "manual-constructor",
     "generic-tagged", "tagged-interface", "tagged", "tagged-unregistered", "tagged-direct" }) builder.Permissions.AllowLocal(id);
 PolicyScenarios.Permit(builder.Permissions);
 StandardWireScenarios.Permit(builder.Permissions);
@@ -22,6 +28,7 @@ ReadOnlyScenarios.Permit(builder.Permissions);
 PresetScenarios.Permit(builder.Permissions);
 builder.Permissions.AllowBackend("relay", "task");
 builder.Permissions.AllowBackend("relay", "binary");
+builder.Permissions.AllowBackend("relay", "integer-keys");
 builder.Permissions.AllowBackend("relay", "sample.document");
 using var application = builder.Build();
 application.Run(async session =>
@@ -30,6 +37,15 @@ application.Run(async session =>
     using var input = JsonDocument.Parse("[41,true]");
     var result = await session.InvokeAsync(relay, "task", input.RootElement[0]);
     Check(result.GetInt32() == 42, "Generated backend JSON dispatch.");
+    using var keyed = JsonDocument.Parse("""{"18446744073709551615":{"-9223372036854775808":"exact"}}""");
+    var echoed = await session.InvokeAsync(relay, "integer-keys", keyed.RootElement);
+    Check(echoed.GetRawText() == keyed.RootElement.GetRawText(), "Integer dictionary keys lost precision.");
+    foreach (var invalid in new[] { """{"18446744073709551616":{}}""", """{"1":{},"01":{}}""", """{"abc":{}}""" })
+    {
+        using var bad = JsonDocument.Parse(invalid);
+        try { await session.InvokeAsync(relay, "integer-keys", bad.RootElement); throw new Exception("Invalid integer key accepted."); }
+        catch (JsonException) { }
+    }
     try
     {
         await session.InvokeAsync(relay, "sample.document", input.RootElement[0]);
@@ -67,6 +83,9 @@ application.Run(async session =>
     backend.Send("wait", "wait", "true");
     backend.Send("stream", "stream", "true", type: "stream");
     backend.Send("binary", "binary", "true", type: "stream");
+    backend.Send("body", "body", "7", type: "upload");
+    backend.Send("body-only", "body-only", "{}", type: "upload");
+    backend.Send("body-json", "body-only", "{}");
     backend.Send("upload", "upload", "true", type: "upload");
     backend.Send("field-dto", "field-dto", """
         {"title":"inherited","wire-map":{"__proto__":"9223372036854775807","constructor":null,"toString":"-9223372036854775808","A":"1","a":"2"},"count":7,"baseField":"9223372036854775807"}
@@ -98,7 +117,7 @@ application.Run(async session =>
     ReadOnlyScenarios.Enqueue((id, endpoint, arguments) => backend.Send(id, endpoint, arguments));
     PresetScenarios.Enqueue((id, endpoint, arguments) => backend.Send(id, endpoint, arguments));
 });
-Check(backend.Results.Count == 30 + PolicyScenarios.Results + StandardWireScenarios.Results + ModernWireScenarios.Results + ReadOnlyScenarios.Results + PresetScenarios.Results, "All generated invocations must complete: " + backend.Results.Count);
+Check(backend.Results.Count == 33 + PolicyScenarios.Results + StandardWireScenarios.Results + ModernWireScenarios.Results + ReadOnlyScenarios.Results + PresetScenarios.Results, "All generated invocations must complete: " + backend.Results.Count);
 var echo = backend.Results.Single(s => s.Contains("\"id\":\"echo\"", StringComparison.Ordinal));
 Check(echo.Contains("\"id\":\"9223372036854775807\"", StringComparison.Ordinal) &&
     echo.Contains("\"unsigned\":\"18446744073709551615\"", StringComparison.Ordinal) &&
@@ -115,6 +134,8 @@ Check(backend.StreamMessages.Count == 4 && backend.StreamMessages.Count(s => s.C
 Check(backend.StreamMessages.Any(s => s.Contains("\"value\":\"9223372036854775807\"", StringComparison.Ordinal)), "Stream item codec.");
 Check(backend.StreamMessages.Any(s => s.Contains("\"data\":\"AQID\"", StringComparison.Ordinal)) && SampleEndpoints.BinaryDisposed, "Binary transfer and ownership.");
 Check(backend.Results.Single(s => s.Contains("\"id\":\"upload\"", StringComparison.Ordinal)).Contains("\"value\":\"3\"", StringComparison.Ordinal), "Borrowed upload stream and exact typed result.");
+Check(ResultValue("body").GetInt32() == 10 && ResultValue("body-only").GetInt32() == 3, "Binary body delivery.");
+Check(backend.Results.Any(s => s.Contains("\"id\":\"body-json\"") && s.Contains("invalid_endpoint_kind")), "A body command accepted plain JSON.");
 var fields = ResultValue("field-dto");
 Check(fields.GetProperty("title").GetString() == "inherited" && fields.GetProperty("baseField").GetString() == long.MaxValue.ToString() &&
     fields.GetProperty("count").GetInt32() == 7 && !fields.TryGetProperty("name", out _) && !fields.TryGetProperty("ignored", out _) && !fields.TryGetProperty("notIncluded", out _),
@@ -184,6 +205,7 @@ JsonElement ResultValue(string id)
 static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
 
 internal enum SampleState { Ready, Complete }
+internal sealed record ProgressPayload(int Completed, int Total);
 internal sealed record SampleRequest(long Id, ulong Unsigned, string? Optional, SampleState State, int[] Values,
     [property: JsonPropertyName("label")] string Name, decimal Amount);
 
@@ -213,6 +235,9 @@ internal static class SampleEndpoints
     internal static volatile bool WaitEntered;
     internal static bool BinaryDisposed;
 
+    [DesktopEndpoint("integer-keys")]
+    internal static Dictionary<ulong, Dictionary<long, string>> IntegerKeys(Dictionary<ulong, Dictionary<long, string>> args) => args;
+
     [DesktopEndpoint("__proto__")]
     internal static bool Prototype(bool value) => value;
     [DesktopEndpoint("constructor")]
@@ -225,6 +250,12 @@ internal static class SampleEndpoints
 
     [DesktopEndpoint("binary")]
     internal static ValueTask<Stream> Binary(bool value) => ValueTask.FromResult<Stream>(new TestStream());
+
+    [DesktopEndpoint("body")]
+    internal static int Body(int offset, [Body] ReadOnlyMemory<byte> bytes) => offset + bytes.Span[2];
+
+    [DesktopEndpoint("body-only")]
+    internal static ValueTask<int> BodyOnly([Body] ReadOnlyMemory<byte> bytes) => ValueTask.FromResult(bytes.Length);
 
     [DesktopEndpoint("upload")]
     internal static async ValueTask<long> Upload(bool value, Stream body, CancellationToken cancellation)
@@ -284,7 +315,7 @@ internal sealed class TestBackend : IDesktopBackend, IWindowHost, IWebViewHost
                 callbacks.MessageReceived(new("{\"version\":1,\"type\":\"cancel\",\"id\":\"wait\",\"epoch\":\"" +
                     activation.Epoch + "\",\"capability\":\"" + activation.Capability + "\"}", Origin, NativeFrameKind.MainFrame));
             }
-            if (Results.Count == 30 + PolicyScenarios.Results + StandardWireScenarios.Results + ModernWireScenarios.Results + ReadOnlyScenarios.Results + PresetScenarios.Results && StreamMessages.Count == 4) break;
+            if (Results.Count == 33 + PolicyScenarios.Results + StandardWireScenarios.Results + ModernWireScenarios.Results + ReadOnlyScenarios.Results + PresetScenarios.Results && StreamMessages.Count == 4) break;
             Thread.Sleep(1);
         }
         context.Stopping();
@@ -301,10 +332,11 @@ internal sealed class TestBackend : IDesktopBackend, IWindowHost, IWebViewHost
     {
         if (script.Contains("\"type\":\"result\"", StringComparison.Ordinal)) Results.Add(script);
         if (script.Contains("\"type\":\"stream-", StringComparison.Ordinal)) StreamMessages.Add(script);
+        var upload = script.Contains("\"id\":\"body-only\"") ? "body-only" : script.Contains("\"id\":\"body\"") ? "body" : "upload";
         if (script.Contains("\"type\":\"upload-ready\"", StringComparison.Ordinal))
-            callbacks.MessageReceived(new("{\"version\":1,\"type\":\"upload-item\",\"id\":\"upload\",\"sequence\":\"0\",\"encoding\":\"base64\",\"data\":\"AQID\",\"epoch\":\"" + activation.Epoch + "\",\"capability\":\"" + activation.Capability + "\"}", Origin, NativeFrameKind.MainFrame));
+            callbacks.MessageReceived(new("{\"version\":1,\"type\":\"upload-item\",\"id\":\"" + upload + "\",\"sequence\":\"0\",\"encoding\":\"base64\",\"data\":\"AQID\",\"epoch\":\"" + activation.Epoch + "\",\"capability\":\"" + activation.Capability + "\"}", Origin, NativeFrameKind.MainFrame));
         if (script.Contains("\"type\":\"upload-credit\"", StringComparison.Ordinal))
-            callbacks.MessageReceived(new("{\"version\":1,\"type\":\"upload-end\",\"id\":\"upload\",\"sequence\":\"1\",\"epoch\":\"" + activation.Epoch + "\",\"capability\":\"" + activation.Capability + "\"}", Origin, NativeFrameKind.MainFrame));
+            callbacks.MessageReceived(new("{\"version\":1,\"type\":\"upload-end\",\"id\":\"" + upload + "\",\"sequence\":\"1\",\"epoch\":\"" + activation.Epoch + "\",\"capability\":\"" + activation.Capability + "\"}", Origin, NativeFrameKind.MainFrame));
         return ValueTask.CompletedTask;
     }
     public ValueTask EvaluateDocumentAsync(string expectedDocumentNonce, string script) => EvaluateAsync(script);

@@ -15,6 +15,38 @@
 기존 API·설정·프로필·Stronghold 파일 형식과 호환되지 않는다. 이전 데이터를
 자동으로 열거나 변환하지 않는다. 미구현 기능을 기존 Rust 코드로 우회하지 않는다.
 
+## 앱 생성과 개발
+
+`netwiv init Demo --framework net10.0`은 WinExe 앱을 만든다. `net8.0`,
+`net9.0`, `net10.0` 중 선택한다. 터미널에서 버전을 생략하면 입력을 받고
+`--yes` 또는 비대화형 실행은 기존 기본값인 `net8.0`을 사용한다.
+`netwiv --version`은 CLI 버전을 표시하고 `init --version`은 참조할
+NetWiv 패키지 버전을 정한다.
+
+`netwiv init Demo --blazor --yes`는 Razor SDK와 내장 카운터 예제로
+관리형 앱을 만든다. 별도 템플릿 설치가 필요 없다. Blazor는 NativeAOT
+게시와 기존 프런트엔드 통합 모드(`--integrate`)를 지원하지 않는다.
+
+`netwiv dev --directory Demo --hot-reload`는 관리형 앱에서
+`dotnet watch`로 지원되는 C# 및 Razor 변경을 실행 중에 적용한다.
+지원되지 않는 편집이나 설정 변경은 앱을 다시 시작할 수 있다.
+`--no-watch` 및 `--aot`와 함께 사용할 수 없다.
+
+## 읽기 전용 MCP
+
+`netwiv mcp --directory Demo`는 지정한 폴더를 루트로 stdio 서버를 연다.
+생략하면 현재 폴더를 사용한다. 프로젝트 도구의 `directory` 인수는 루트
+아래의 상대 경로만 허용한다. 앱 코드나 빌드 훅을 실행하지 않는다.
+
+- `netwiv_project_info`는 기본 설정 파일에서 프로젝트와 자산 위치를 읽는다.
+- `netwiv_commands`는 지정된 계약 출력 폴더 또는 프로젝트의 `obj` 아래에서
+  최근 생성된 `netwiv-frontend/endpoints.schema.json`을 읽는다.
+  소스 변경 후에는 먼저 다시 빌드한다.
+- `netwiv_capabilities`는 앱 폴더의 `permissions.json` 작성 규칙을 읽는다.
+  런타임에 코드로 부여하는 권한은 포함되지 않는다.
+- `netwiv_docs_read`와 `netwiv_docs_search`는 내장된 `toolchain`, `endpoints`,
+  `bindings` 문서를 읽거나 검색한다.
+
 ## 구성
 
 | 구성 | 책임 |

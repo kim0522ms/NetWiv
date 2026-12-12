@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 using NetWiv.Desktop.Windows.Interop;
+using NetWiv.Desktop.Windows.WebView2;
 
 namespace NetWiv.Desktop.Windows;
 
@@ -12,12 +13,42 @@ internal sealed partial class WindowsWindow
     private long _dropGeneration;
     private FileGesture? _fileGesture;
 
+    // Read the attachment synchronously while WebView2 still owns the event arguments.
+    private static unsafe string? ReadBrowserFilePath(ICoreWebView2WebMessageReceivedEventArgs args)
+    {
+        if (args is not ICoreWebView2WebMessageReceivedEventArgs2 extended) return null;
+        ICoreWebView2ObjectCollectionView? objects = null;
+        ICoreWebView2File? file = null;
+        nint item = 0, path = 0, pointer = 0;
+        try
+        {
+            if (extended.GetAdditionalObjects(out objects) < 0 || objects is null ||
+                objects.GetCount(out var count) < 0 || count != 1 ||
+                objects.GetValueAtIndex(0, out item) < 0 || item == 0) return null;
+            Guid iid = new("F2C19559-6BC1-4583-A757-90021BE9AFEC");
+            if (Marshal.QueryInterface(item, in iid, out pointer) < 0) return null;
+            file = UniqueComInterfaceMarshaller<ICoreWebView2File>.ConvertToManaged((void*)pointer);
+            if (file is null || file.GetPath(out path) < 0 || path == 0) return null;
+            var value = Marshal.PtrToStringUni(path);
+            return !string.IsNullOrWhiteSpace(value) && Path.IsPathFullyQualified(value) ? value : null;
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem(path);
+            ComOwnership.Release(file);
+            if (pointer != 0) Marshal.Release(pointer);
+            if (item != 0) Marshal.Release(item);
+            ComOwnership.Release(objects);
+        }
+    }
+
     private sealed class FileGesture(ExternalDropMode mode, long generation, long sequence)
     {
         internal readonly ExternalDropMode Mode = mode;
         internal readonly long Generation = generation, Sequence = sequence;
         internal string[]? Paths;
         internal Point Position;
+        internal LogicalPoint WindowPosition;
         internal bool Revoked, BrowserEntered, Forwarding;
     }
 
@@ -46,17 +77,28 @@ internal sealed partial class WindowsWindow
     private bool LiveGesture(FileGesture drag) => !_closed && !_backend.IsStopping && !drag.Revoked
         && drag.Generation == _dropGeneration && drag.Sequence == _sequence && _composition is not null;
 
-    private Point DropPoint(Point screen)
+    private void SetDropPoint(FileGesture drag, Point screen)
     {
-        NativeMethods.Check(NativeMethods.ScreenToClient(Handle, ref screen));
-        return screen;
+        // OLE can enter under a virtualized DPI context. POINTL is in physical screen pixels.
+        var previous = NativeMethods.SetThreadDpiAwarenessContext(-4);
+        try
+        {
+            var client = screen;
+            var window = _parent ?? this;
+            NativeMethods.Check(NativeMethods.ScreenToClient(window.Handle, ref client));
+            drag.WindowPosition = DpiCoordinates.ToLogical(new PhysicalPoint(client.X, client.Y), window.Dpi / 96d);
+            NativeMethods.Check(NativeMethods.ScreenToClient(Handle, ref screen));
+            drag.Position = screen;
+        }
+        finally { if (previous != 0) NativeMethods.SetThreadDpiAwarenessContext(previous); }
     }
 
     private void PublishFileDrag(FileGesture drag, FileDragKind kind)
     {
         if (!LiveGesture(drag) || drag.Paths is not { } paths) return;
         _callbacks.FileDrag?.Invoke(new FileDragEvent(kind,
-            DpiCoordinates.ToLogical(new PhysicalPoint(drag.Position.X, drag.Position.Y), Dpi / 96d), paths));
+            DpiCoordinates.ToLogical(new PhysicalPoint(drag.Position.X, drag.Position.Y), Dpi / 96d), paths)
+            { WindowPosition = drag.WindowPosition });
     }
 
     private void DropEnter(nint data, uint keys, Point screen, ref uint effect)
@@ -64,7 +106,7 @@ internal sealed partial class WindowsWindow
         RevokeFileDrag();
         var drag = new FileGesture(_externalDrop, _dropGeneration, _sequence);
         _fileGesture = drag;
-        drag.Position = DropPoint(screen);
+        SetDropPoint(drag, screen);
         uint offered = effect; effect = 0;
         if (!LiveGesture(drag) || drag.Mode == ExternalDropMode.Disabled) return;
         if (drag.Mode == ExternalDropMode.Browser)
@@ -91,7 +133,7 @@ internal sealed partial class WindowsWindow
     {
         uint offered = effect; effect = 0;
         if (_fileGesture is not { } drag || !LiveGesture(drag)) return;
-        drag.Position = DropPoint(screen);
+        SetDropPoint(drag, screen);
         if (drag.Mode == ExternalDropMode.Browser && drag.BrowserEntered)
         {
             effect = offered; drag.Forwarding = true;
@@ -120,7 +162,7 @@ internal sealed partial class WindowsWindow
         try
         {
             if (drag is null || !LiveGesture(drag)) return;
-            drag.Position = DropPoint(screen);
+            SetDropPoint(drag, screen);
             if (drag.Mode == ExternalDropMode.Browser && drag.BrowserEntered)
             {
                 drag.BrowserEntered = false; effect = offered;

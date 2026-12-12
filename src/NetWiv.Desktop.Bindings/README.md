@@ -208,6 +208,20 @@ Pointer and menu activation streams each require explicit grants and detach on
 resource close or document revocation. Unsupported optional interfaces fail;
 the guest API does not infer support from a tray icon's existence.
 
+On Windows, `desktop.getFilePath(file)` needs the explicit
+`desktop.webview.getFilePath` grant. WebView2 must support additional objects
+and the browser `File` must have a native backing file. Only grant this to
+trusted documents that need local paths. A path grants no filesystem access.
+Native drop handlers can use `DesktopWindow.FileDrag` to observe the source view,
+its local logical `Position` and the parent-relative logical `WindowPosition`
+on Windows and Linux.
+
+The trusted host can call `bindings.EmitAsync(name, value, metadata)` with
+static `JsonTypeInfo<T>`. It defaults to app scope. Supply an explicit window
+or WebView target for narrower delivery. The guest can use
+`desktop.events.listen<EventPayloads['progress']>('progress', { scope: 'App' })`.
+The 16 KiB payload limit and document subscription lifetime apply to host events.
+
 Named events have three separate scopes: `Window`, `WebView` and `App`. A
 listener always belongs to its authenticated document; it cannot subscribe as a
 different window or view. Window emissions default to the caller's window, and

@@ -30,7 +30,9 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         var endpoints = context.SyntaxProvider.ForAttributeWithMetadataName("NetWiv.Desktop.DesktopEndpointAttribute",
             static (node, _) => node is MethodDeclarationSyntax,
             static (value, _) => (IMethodSymbol)value.TargetSymbol);
-        context.RegisterSourceOutput(endpoints.Collect(), static (output, methods) => Generate(output, methods));
+        var events = context.CompilationProvider.Select(static (compilation, _) => compilation.Assembly.GetAttributes()
+            .Where(a => a.AttributeClass?.ToDisplayString() == "NetWiv.Desktop.EventPayloadAttribute").ToImmutableArray());
+        context.RegisterSourceOutput(endpoints.Collect().Combine(events), static (output, pair) => Generate(output, pair.Left, pair.Right));
         var plugins = context.SyntaxProvider.ForAttributeWithMetadataName("NetWiv.Desktop.DesktopPluginAttribute",
             static (node, _) => node is MethodDeclarationSyntax, static (value, _) => (IMethodSymbol)value.TargetSymbol);
         context.RegisterSourceOutput(plugins.Collect(), static (output, methods) => GeneratePlugins(output, methods));
@@ -51,7 +53,14 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         output.AddSource("DesktopPlugins.g.cs", source.AppendLine("    }\n}").ToString());
     }
 
-    private static void Generate(SourceProductionContext output, ImmutableArray<IMethodSymbol> methods)
+    private sealed class EventModel(string name, ITypeSymbol type, Codecs codec)
+    {
+        public string Name { get; } = name;
+        public ITypeSymbol Type { get; } = type;
+        public Codecs Codec { get; } = codec;
+    }
+
+    private static void Generate(SourceProductionContext output, ImmutableArray<IMethodSymbol> methods, ImmutableArray<AttributeData> events)
     {
         var models = new List<Endpoint>();
         var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -75,8 +84,12 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
                 error = "use a non-generic public or internal static method in accessible non-generic types";
             else if (method.Parameters.Any(static p => p.RefKind != RefKind.None || p.IsOptional || p.IsParams))
                 error = "ref, out, in, optional and params parameters are unsupported";
-            var args = method.Parameters.Where(p => !Injected(p.Type)).ToArray();
-            if (error is null && (args.Length != 1 || method.Parameters.Count(p => Name(p.Type) == "System.Threading.CancellationToken") > 1
+            var bodies = method.Parameters.Where(IsBody).ToArray();
+            var args = method.Parameters.Where(p => !Injected(p.Type) && !IsBody(p)).ToArray();
+            if (bodies.Length > 1 || bodies.Length == 1 && (Name(bodies[0].Type) != "System.ReadOnlyMemory<byte>" ||
+                method.Parameters.Any(p => Name(p.Type) == "System.IO.Stream")))
+                error = "use one [Body] ReadOnlyMemory<byte> parameter without a Stream";
+            if (error is null && (args.Length > 1 || args.Length == 0 && bodies.Length == 0 || method.Parameters.Count(p => Name(p.Type) == "System.Threading.CancellationToken") > 1
                 || method.Parameters.Count(p => Name(p.Type) == "NetWiv.Desktop.EndpointContext") > 1 || method.Parameters.Count(p => Name(p.Type) == "System.IO.Stream") > 1))
                 error = "accept exactly one JSON request and at most one EndpointContext, CancellationToken and upload Stream";
             var result = method.ReturnType;
@@ -98,7 +111,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
             else if (Name(result) == "System.IO.Stream") kind = "binary";
             else if (result.SpecialType == SpecialType.System_Void || Name(result) == "System.Threading.Tasks.Task" ||
                 Name(result) == "System.Threading.Tasks.ValueTask") error = "return a JSON value, IAsyncEnumerable<T>, or Stream";
-            if (method.Parameters.Any(p => Name(p.Type) == "System.IO.Stream"))
+            if (bodies.Length != 0 || method.Parameters.Any(p => Name(p.Type) == "System.IO.Stream"))
             {
                 if (kind != "invoke") error = "an upload endpoint must return a JSON value, Task<T> or ValueTask<T>";
                 kind = "upload";
@@ -108,8 +121,24 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
                 output.ReportDiagnostic(Diagnostic.Create(Signature, method.Locations.FirstOrDefault(), method.Name, error));
                 continue;
             }
-            if (!codec.AddRoot(args[0].Type, true) || (kind != "binary" && !codec.AddRoot(result, false))) continue;
-            models.Add(new Endpoint(id, method, args[0], result, async, kind, codec));
+            if (args.Length != 0 && !codec.AddRoot(args[0].Type, true) || (kind != "binary" && !codec.AddRoot(result, false))) continue;
+            models.Add(new Endpoint(id, method, args.FirstOrDefault(), result, async, kind, codec));
+        }
+        var payloads = new List<EventModel>();
+        foreach (var attribute in events)
+        {
+            if (attribute.ConstructorArguments.Length != 2 || attribute.ConstructorArguments[0].Value is not string name ||
+                string.IsNullOrWhiteSpace(name) || name.Length > 128 || !ValidUnicode(name) || name.Contains('\0') ||
+                payloads.Any(e => e.Name == name) || attribute.ConstructorArguments[1].Value is not ITypeSymbol type)
+            {
+                output.ReportDiagnostic(Diagnostic.Create(Dto, attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation(),
+                    "EventPayload", "use a unique event name of 1 to 128 characters and a payload type"));
+                continue;
+            }
+            var selected = attribute.NamedArguments.FirstOrDefault(pair => pair.Key == "JsonContext").Value.Value as INamedTypeSymbol;
+            var codec = codecs.FirstOrDefault(item => SymbolEqualityComparer.Default.Equals(item.Context, selected));
+            if (codec is null) { codec = new Codecs(output, selected, codecs.Count); codecs.Add(codec); }
+            if (codec.AddRoot(type, false)) payloads.Add(new(name, type, codec));
         }
         foreach (var codec in codecs) codec.ValidateUnions();
         if (codecs.Any(codec => codec.HasErrors)) return;
@@ -119,18 +148,19 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         foreach (var endpoint in models)
         {
             var codec = endpoint.Codec;
-            var argsType = Type(endpoint.Args.Type);
             var resultType = Type(endpoint.Result);
-            source.Append("        endpoints.").Append(endpoint.Kind == "stream" ? "AddStream" : endpoint.Kind == "binary" ? "AddBinary" : endpoint.Kind == "upload" ? "AddUpload" : "Add")
-                .Append('<').Append(argsType);
-            if (endpoint.Kind != "binary") source.Append(", ").Append(resultType);
-            source.Append(">(").Append(Literal(endpoint.Id)).Append(", Contract_").Append(codec.Group).Append(".Info_").Append(codec.Index(endpoint.Args.Type));
+            source.Append("        endpoints.").Append(endpoint.Buffered ? "AddBody" : endpoint.Kind == "stream" ? "AddStream" : endpoint.Kind == "binary" ? "AddBinary" : endpoint.Kind == "upload" ? "AddUpload" : "Add")
+                .Append('<');
+            if (endpoint.Args is not null) source.Append(Type(endpoint.Args.Type));
+            if (endpoint.Kind != "binary") source.Append(endpoint.Args is null ? "" : ", ").Append(resultType);
+            source.Append(">(").Append(Literal(endpoint.Id));
+            if (endpoint.Args is not null) source.Append(", Contract_").Append(codec.Group).Append(".Info_").Append(codec.Index(endpoint.Args.Type));
             if (endpoint.Kind != "binary") source.Append(", Contract_").Append(codec.Group).Append(".Info_").Append(codec.Index(endpoint.Result));
             source.Append(", ").Append(endpoint.Async ? "static async " : "static ")
-                .Append(endpoint.Kind == "upload" ? "(args, body, context, cancellation) => " : "(args, context, cancellation) => ");
+                .Append(endpoint.Args is null ? "(body, context, cancellation) => " : endpoint.Kind == "upload" ? "(args, body, context, cancellation) => " : "(args, context, cancellation) => ");
             var invocation = Type(endpoint.Method.ContainingType) + ".@" + endpoint.Method.Name + "(" +
                 string.Join(", ", endpoint.Method.Parameters.Select(p => SymbolEqualityComparer.Default.Equals(p, endpoint.Args) ? "args" :
-                    Name(p.Type) == "NetWiv.Desktop.EndpointContext" ? "context" : Name(p.Type) == "System.IO.Stream" ? "body" : "cancellation")) + ")";
+                    Name(p.Type) == "NetWiv.Desktop.EndpointContext" ? "context" : IsBody(p) || Name(p.Type) == "System.IO.Stream" ? "body" : "cancellation")) + ")";
             if (endpoint.Async) source.Append("await ").Append(invocation).Append(".ConfigureAwait(false)");
             else if (endpoint.Kind == "stream") source.Append(invocation);
             else source.Append("new global::System.Threading.Tasks.ValueTask<").Append(endpoint.Kind == "binary" ? "global::System.IO.Stream" : resultType)
@@ -138,6 +168,20 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
             source.AppendLine(");");
         }
         source.AppendLine("    }");
+        if (payloads.Count > 0)
+        {
+            source.AppendLine("    public static global::System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> EventMetadata<T>(string name)")
+                .AppendLine("    {")
+                .AppendLine("        global::System.Text.Json.Serialization.Metadata.JsonTypeInfo? info = name switch")
+                .AppendLine("        {");
+            foreach (var payload in payloads)
+                source.Append("            ").Append(Literal(payload.Name)).Append(" => Contract_").Append(payload.Codec.Group)
+                    .Append(".Info_").Append(payload.Codec.Index(payload.Type)).AppendLine(",");
+            source.AppendLine("            _ => null")
+                .AppendLine("        };")
+                .AppendLine("        return info as global::System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> ?? throw new global::System.ArgumentException(\"Unknown event or mismatched payload type.\", nameof(name));")
+                .AppendLine("    }");
+        }
         foreach (var codec in codecs.Where(codec => codec.Types.Count != 0))
         {
             source.Append("    private static class Contract_").Append(codec.Group).AppendLine("\n    {");
@@ -147,14 +191,14 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         source.AppendLine("}");
         output.AddSource("DesktopEndpoints.g.cs", source.ToString());
         EmitPartialConstructors(output, codecs);
-        var ts = EmitTypeScript(models, codecs);
-        var schema = EmitSchema(models, codecs);
+        var ts = EmitTypeScript(models, codecs, payloads);
+        var schema = EmitSchema(models, codecs, payloads);
         // The build task reads this compiler output. No generator filesystem access or assembly loading.
         output.AddSource("NetWivDesktopFrontendContract.g.cs", "// <auto-generated />\n// netwiv-desktop-contract-v1:" +
             Convert.ToBase64String(Encoding.UTF8.GetBytes("{\"typescript\":" + Json(ts) + ",\"schema\":" + Json(schema) + "}")) + "\n");
     }
 
-    private static string EmitTypeScript(List<Endpoint> endpoints, List<Codecs> codecs)
+    private static string EmitTypeScript(List<Endpoint> endpoints, List<Codecs> codecs, List<EventModel> payloads)
     {
         var source = new StringBuilder("// Generated by NetWiv.Desktop.Generators.\n");
         var kinds = endpoints.Select(e => e.Kind).Distinct().ToArray();
@@ -193,13 +237,16 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
                 .AppendLine(";\n");
         }
         }
-        source.AppendLine("export const endpoints = Object.freeze({");
+        source.AppendLine("export interface EventPayloads {");
+        foreach (var payload in payloads)
+            source.Append("  ").Append(Json(payload.Name)).Append(": ").Append(payload.Codec.Ts(payload.Type, false)).AppendLine(";");
+        source.AppendLine("}").AppendLine("export const endpoints = Object.freeze({");
         foreach (var endpoint in endpoints)
         {
             var codec = endpoint.Codec;
             source.Append("  [").Append(Json(endpoint.Id)).Append("]: ")
                 .Append(Descriptor(endpoint.Kind))
-                .Append('<').Append(codec.Ts(endpoint.Args.Type, true));
+                .Append('<').Append(endpoint.RequestType);
             if (endpoint.Kind != "binary") source.Append(", ").Append(codec.Ts(endpoint.Result, false));
             source.Append(">(").Append(Json(endpoint.Id)).AppendLine("),");
         }
@@ -212,8 +259,8 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         {
             var id = Json(endpoint.Id);
             var upload = endpoint.Kind == "upload";
-            source.Append("    [").Append(id).Append("]: (args: ").Append(endpoint.Codec.Ts(endpoint.Args.Type, true));
-            if (upload) source.Append(", source: Desktop.UploadSource");
+            source.Append("    [").Append(id).Append("]: (args: ").Append(endpoint.RequestType);
+            if (upload) source.Append(endpoint.Buffered ? ", source: Uint8Array | ArrayBuffer" : ", source: Desktop.UploadSource");
             source.Append(", options?: Desktop.").Append(endpoint.Kind is "stream" or "binary" ? "StreamOptions" : "InvokeOptions")
                 .Append(") => client.").Append(endpoint.Kind).Append("(endpoints[").Append(id).Append("], args, ")
                 .Append(upload ? "source, " : "").AppendLine("options),");
@@ -227,13 +274,15 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         };
     }
 
-    private static string EmitSchema(List<Endpoint> endpoints, List<Codecs> codecs)
+    private static string EmitSchema(List<Endpoint> endpoints, List<Codecs> codecs, List<EventModel> payloads)
     {
         return "{\"version\":1,\"integer64\":\"per-node\",\"defaultInteger64\":\"decimal-string\",\"endpoints\":[" +
             string.Join(",", endpoints.Select(e => "{\"id\":" + Json(e.Id) + ",\"kind\":" + Json(e.Kind) +
-                ",\"request\":" + e.Codec.Schema(e.Args.Type) + (e.Kind == "upload" ? ",\"body\":{\"type\":\"binary\"}" : "") +
+                ",\"request\":" + (e.Args is null ? "{\"type\":\"object\",\"additionalProperties\":false}" : e.Codec.Schema(e.Args.Type)) +
+                (e.Buffered ? ",\"body\":{\"type\":\"binary\",\"maxBytes\":1048576}" : e.Kind == "upload" ? ",\"body\":{\"type\":\"binary\"}" : "") +
                 ",\"result\":" + (e.Kind == "binary" ? "{\"type\":\"binary\"}" : e.Codec.Schema(e.Result, false)) + "}")) +
-            "],\"definitions\":{" + string.Join(",", codecs.SelectMany(codec => new[] { true, false }.SelectMany(reading =>
+            "],\"events\":{" + string.Join(",", payloads.Select(p => Json(p.Name) + ":" + p.Codec.Schema(p.Type, false))) +
+            "},\"definitions\":{" + string.Join(",", codecs.SelectMany(codec => new[] { true, false }.SelectMany(reading =>
                 codec.Types.Where(type => type.Kind is "object" or "union" && (reading ? type.InputUsed : type.OutputUsed))
                 .Select(type => Json(codec.Alias(type, reading)) + ":" + codec.Definition(type, reading))))) + "}}";
     }
@@ -242,6 +291,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         && (symbol.ContainingType is null || Accessible(symbol.ContainingType));
     private static bool HasGenericContainer(INamedTypeSymbol type) => type.IsGenericType || (type.ContainingType is not null && HasGenericContainer(type.ContainingType));
     private static bool Injected(ITypeSymbol type) => Name(type) == "NetWiv.Desktop.EndpointContext" || Name(type) == "System.Threading.CancellationToken" || Name(type) == "System.IO.Stream";
+    private static bool IsBody(IParameterSymbol parameter) => parameter.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "NetWiv.Desktop.BodyAttribute");
     private static string Name(ITypeSymbol type) => type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString();
     private static string Type(ITypeSymbol type) => type.ToDisplayString(TypeFormat);
     private static string Literal(string value) => SymbolDisplay.FormatLiteral(value, true);
@@ -257,11 +307,13 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         _ when c < 32 => "\\u" + ((int)c).ToString("x4", CultureInfo.InvariantCulture), _ => c.ToString()
     })) + "\"";
 
-    private sealed class Endpoint(string id, IMethodSymbol method, IParameterSymbol args, ITypeSymbol result, bool async, string kind, Codecs codec)
+    private sealed class Endpoint(string id, IMethodSymbol method, IParameterSymbol? args, ITypeSymbol result, bool async, string kind, Codecs codec)
     {
         public string Id { get; } = id;
         public IMethodSymbol Method { get; } = method;
-        public IParameterSymbol Args { get; } = args;
+        public IParameterSymbol? Args { get; } = args;
+        public bool Buffered { get; } = method.Parameters.Any(IsBody);
+        public string RequestType => Args is null ? "Record<string, never>" : Codec.Ts(Args.Type, true);
         public ITypeSymbol Result { get; } = result;
         public bool Async { get; } = async;
         public string Kind { get; } = kind;
@@ -396,13 +448,15 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
             Types.Add(model);
             string? error = null;
             if (numbers is < 0 or > 7) error = "invalid number handling flags";
-            else if (kind == "unsupported") error = "use JSON primitives, enums, arrays, supported standard collections, string-key dictionaries, or a concrete DTO with accessible constructor and members";
+            else if (kind == "unsupported") error = "use JSON primitives, enums, arrays, supported standard collections, string or integer-key dictionaries, or a concrete DTO with accessible constructor and members";
             else if (kind == "enum") error = ValidateEnum(model);
             else if (kind is "nullable" or "list" or "set" or "array" or "dictionary")
             {
                 model.Element = type is IArrayTypeSymbol array ? array.ElementType : ((INamedTypeSymbol)type).TypeArguments[kind == "dictionary" ? 1 : 0];
-                if (kind == "dictionary" && ((INamedTypeSymbol)type).TypeArguments[0].SpecialType != SpecialType.System_String)
-                    error = "dictionary keys must be strings";
+                if (kind == "dictionary" && ((INamedTypeSymbol)type).TypeArguments[0].SpecialType is not (SpecialType.System_String or
+                    SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16 or SpecialType.System_UInt16 or
+                    SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64))
+                    error = "dictionary keys must be strings or integers";
             }
             else if (kind == "union") error = AddUnion(model);
             else if (kind == "object") error = BuildObject(model);
@@ -571,9 +625,14 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
             else if (kind == "dictionary")
             {
                 source.AppendLine("        if (value.ValueKind != global::System.Text.Json.JsonValueKind.Object) throw new global::System.Text.Json.JsonException(\"Expected a dictionary object.\");");
-                source.Append("        var result = new global::System.Collections.Generic.Dictionary<string, ").Append(Type(model.Element!)).AppendLine(">(global::System.StringComparer.Ordinal);");
-                source.Append("        foreach (var item in value.EnumerateObject())\n            if (!result.TryAdd(item.Name, ").Append(Read(model.Element!, "item.Value", model.Numbers, model.StringEnum))
-                    .AppendLine(")) throw new global::System.Text.Json.JsonException(\"Duplicate dictionary key.\");\n        return result;");
+                var key = ((INamedTypeSymbol)model.Symbol).TypeArguments[0];
+                source.Append("        var result = new global::System.Collections.Generic.Dictionary<").Append(Type(key)).Append(", ")
+                    .Append(Type(model.Element!)).AppendLine(">();");
+                source.AppendLine("        foreach (var item in value.EnumerateObject())\n        {");
+                if (key.SpecialType == SpecialType.System_String) source.AppendLine("            var key = item.Name;");
+                else source.Append("            if (!").Append(Type(key)).AppendLine(".TryParse(item.Name, global::System.Globalization.NumberStyles.AllowLeadingSign, global::System.Globalization.CultureInfo.InvariantCulture, out var key)) throw new global::System.Text.Json.JsonException(\"Invalid integer dictionary key.\");");
+                source.Append("            if (!result.TryAdd(key, ").Append(Read(model.Element!, "item.Value", model.Numbers, model.StringEnum))
+                    .AppendLine(")) throw new global::System.Text.Json.JsonException(\"Duplicate dictionary key.\");\n        }\n        return result;");
             }
             else if (kind is "array" or "list" or "set")
             {
@@ -638,7 +697,10 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
             else if (kind == "union") EmitUnionWrite(source, model);
             else if (kind == "dictionary")
             {
-                source.AppendLine("        writer.WriteStartObject();\n        var names = new global::System.Collections.Generic.HashSet<string>(global::System.StringComparer.Ordinal);\n        foreach (var item in value)\n        {\n            if (item.Key is null || !names.Add(item.Key)) throw new global::System.Text.Json.JsonException(\"Invalid or duplicate dictionary key.\");\n            writer.WritePropertyName(item.Key);");
+                var key = ((INamedTypeSymbol)model.Symbol).TypeArguments[0];
+                source.AppendLine("        writer.WriteStartObject();\n        var names = new global::System.Collections.Generic.HashSet<string>(global::System.StringComparer.Ordinal);\n        foreach (var item in value)\n        {");
+                source.Append("            var key = item.Key").AppendLine(key.SpecialType == SpecialType.System_String ? ";" : ".ToString(global::System.Globalization.CultureInfo.InvariantCulture);");
+                source.AppendLine("            if (key is null || !names.Add(key)) throw new global::System.Text.Json.JsonException(\"Invalid or duplicate dictionary key.\");\n            writer.WritePropertyName(key);");
                 Write(source, model.Element!, "item.Value", "            ", model.Numbers, model.StringEnum);
                 source.AppendLine("        }\n        writer.WriteEndObject();");
             }

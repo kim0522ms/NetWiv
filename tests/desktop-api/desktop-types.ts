@@ -1,6 +1,10 @@
 import { createDesktopApi, createDesktopClient, type MenuAction, type MenuCapabilities, type AboutMetadata } from '@netwiv/desktop';
 
 const desktop = createDesktopApi(createDesktopClient());
+const filePath: Promise<string> = desktop.getFilePath(new File([], 'test.txt'));
+const progress = desktop.events.listen<{ completed: number }>('progress');
+progress.next().then(item => { if (!item.done) item.value.payload.completed.toFixed(); });
+void filePath;
 const path: Promise<string> = desktop.path.resolve(['folder', 'file.txt']);
 const relative: Promise<string> = desktop.path.relative('folder', 'folder/file.txt');
 const absolute: Promise<boolean> = desktop.path.isAbsolute('folder');

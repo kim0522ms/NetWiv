@@ -109,6 +109,8 @@ host registration; there is no implicit plugin ID, discovery or permission grant
 import { createDesktopClient, createFileSystemClient, createHttpClient } from '@netwiv/desktop';
 const client = createDesktopClient();
 const files = createFileSystemClient(client, 'workspace'); // new FileSystemPlugin("workspace", hostScope)
+await files.writeText('message.txt', 'Hello'); // UTF-8 within the granted write scope
+const message = await files.readText('message.txt', { encoding: 'utf-8' });
 for await (const bytes of files.read('relative.bin')) { /* Uint8Array; break cancels the stream */ }
 const http = createHttpClient(client, 'network'); // new HttpPlugin("network", hostHttpClient)
 for await (const event of http.send({ method: 'GET', destination: 'https://allowed.invalid/' })) {

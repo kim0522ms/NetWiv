@@ -10,7 +10,7 @@ public static class ToolchainCli
         {
             if (args.Length == 0 || args[0] is "--help" or "-h" or "help")
             {
-                Console.WriteLine("netwiv init <directory> [--integrate --assets <directory>] [--version <package-version>] [--source <NuGet-feed>] [--framework-source <directory>]\n" +
+                Console.WriteLine("netwiv init <directory> [--blazor | --integrate --assets <directory>] [--framework net8.0|net9.0|net10.0] [--yes] [--version <package-version>] [--source <NuGet-feed>] [--framework-source <directory>]\n" +
                     "netwiv build [--directory <app>] [--config <file>] [--rid win-x64|linux-x64|osx-arm64] [--aot | --framework-dependent] [--output <directory>]\n" +
                     "netwiv bundle [--directory <app>] [--config <file>] [--formats <comma-separated-formats>] [--aot | --framework-dependent] [--publish-directory <directory>] [--output <directory>] [--no-sign]\n" +
                     "netwiv plugin init <directory> [--name <identifier>] [--id <reverse-DNS>] [--version <package-version>] [--framework-source <directory>]\n" +
@@ -20,11 +20,21 @@ public static class ToolchainCli
                     "netwiv permissions inspect|compile <policy.json> [--contract <endpoints.schema.json>] [--output <file>]\n" +
                     "netwiv permissions check <policy.json> --endpoint <id> --origin <origin> --local-origin <origin> [--contract <schema>]\n" +
                     "netwiv info [--directory <app>]\nnetwiv completions --shell bash|zsh|fish|powershell|elvish [--output <file>]\n" +
+                    "netwiv mcp [--directory <app>]\n" +
                     "netwiv icon <source.png> [--output <directory>]\n" +
-                    "netwiv dev [--directory <app>] [--config <file>] [--aot] [--no-watch]");
+                    "netwiv dev [--directory <app>] [--config <file>] [--aot] [--no-watch | --hot-reload]");
                 return 0;
             }
+            if (args is ["--version"]) { Console.WriteLine(CurrentPackageVersion); return 0; }
             var options = Parse(args[1..]);
+            if (args[0] == "mcp")
+            {
+                RequireOptions(options, "directory");
+                if (options.Positionals.Count != 0) throw new ArgumentException("Use mcp [--directory <app>].");
+                await ProjectTools.RunAsync(Path.GetFullPath(options.Value("directory") ?? Environment.CurrentDirectory),
+                    cancellationToken).ConfigureAwait(false);
+                return 0;
+            }
             if (args[0] == "permissions")
             {
                 if (options.Positionals.Count == 0) throw new ArgumentException("Use permissions author, inspect, compile or check.");
@@ -107,24 +117,39 @@ public static class ToolchainCli
             }
             if (args[0] == "init")
             {
-                RequireOptions(options, "version", "source", "framework-source", "integrate", "assets");
+                RequireOptions(options, "version", "source", "framework-source", "integrate", "assets", "framework", "yes", "blazor");
                 if (options.Positionals.Count != 1) throw new ArgumentException("init requires one destination directory.");
-                if (options.Has("integrate")) Starter.Integrate(options.Positionals[0], options.Value("assets") ?? "dist", options.Value("version") ?? CurrentPackageVersion, options.Value("framework-source"), options.Value("source"));
+                if (options.Has("blazor") && options.Has("integrate")) throw new ArgumentException("--blazor requires a new project.");
+                var framework = options.Value("framework");
+                if (framework is null && !options.Has("yes") && !Console.IsInputRedirected && !Console.IsOutputRedirected)
+                {
+                    while (true)
+                    {
+                        Console.Write("Target framework (net8.0, net9.0, net10.0) [net8.0]: ");
+                        framework = (await Task.Run(Console.ReadLine, cancellationToken).WaitAsync(cancellationToken))?.Trim()
+                            ?? throw new InvalidOperationException("Input ended before framework selection.");
+                        if (framework == "") { framework = null; break; }
+                        if (framework is "net8.0" or "net9.0" or "net10.0") break;
+                    }
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                framework ??= "net8.0";
+                if (options.Has("integrate")) Starter.Integrate(options.Positionals[0], options.Value("assets") ?? "dist", options.Value("version") ?? CurrentPackageVersion, options.Value("framework-source"), options.Value("source"), framework);
                 else
                 {
                     if (options.Has("assets")) throw new ArgumentException("--assets requires --integrate.");
-                    Starter.Create(options.Positionals[0], options.Value("version") ?? CurrentPackageVersion, options.Value("framework-source"), options.Value("source"));
+                    Starter.Create(options.Positionals[0], options.Value("version") ?? CurrentPackageVersion, options.Value("framework-source"), options.Value("source"), framework, options.Has("blazor"));
                 }
                 Console.WriteLine("Created independent NetWiv desktop application.");
                 return 0;
             }
-            RequireOptions(options, args[0] switch { "info" => ["directory", "config", "rid"], "dev" => ["directory", "config", "aot", "no-watch"], "bundle" => ["directory", "config", "rid", "aot", "framework-dependent", "output", "formats", "publish-directory", "no-sign"], _ => ["directory", "config", "rid", "aot", "framework-dependent", "output"] });
+            RequireOptions(options, args[0] switch { "info" => ["directory", "config", "rid"], "dev" => ["directory", "config", "aot", "no-watch", "hot-reload"], "bundle" => ["directory", "config", "rid", "aot", "framework-dependent", "output", "formats", "publish-directory", "no-sign"], _ => ["directory", "config", "rid", "aot", "framework-dependent", "output"] });
             if (options.Positionals.Count != 0) throw new ArgumentException("Unexpected positional arguments.");
             var directory = Path.GetFullPath(options.Value("directory") ?? Environment.CurrentDirectory);
             if (args[0] == "info") DeveloperCommands.Info(directory, await ProjectConfiguration.LoadAsync(directory, options.Value("rid") ?? HostRid(), options.Value("config"), cancellationToken).ConfigureAwait(false));
             else if (args[0] == "build") await BuildAsync(directory, options.Value("rid") ?? HostRid(),
                 options.Has("aot"), options.Has("framework-dependent"), options.Value("output"), cancellationToken, options.Value("config")).ConfigureAwait(false);
-            else if (args[0] == "dev") await DevelopmentLoop.RunAsync(directory, !options.Has("no-watch"), cancellationToken, options.Has("aot"), options.Value("config")).ConfigureAwait(false);
+            else if (args[0] == "dev") await DevelopmentLoop.RunAsync(directory, !options.Has("no-watch"), cancellationToken, options.Has("aot"), options.Value("config"), options.Has("hot-reload")).ConfigureAwait(false);
             else if (args[0] == "bundle")
             {
                 var rid = options.Value("rid") ?? HostRid();
@@ -253,7 +278,7 @@ public static class ToolchainCli
             if (!argument.StartsWith("--", StringComparison.Ordinal)) { result.Positionals.Add(argument); continue; }
             var key = argument[2..];
             string? value = null;
-            if (key is not ("aot" or "framework-dependent" or "no-watch" or "no-sign" or "integrate"))
+            if (key is not ("aot" or "framework-dependent" or "no-watch" or "no-sign" or "integrate" or "yes" or "blazor" or "hot-reload"))
             {
                 if (++index == args.Length || args[index].StartsWith("--", StringComparison.Ordinal))
                     throw new ArgumentException($"--{key} requires a value.");

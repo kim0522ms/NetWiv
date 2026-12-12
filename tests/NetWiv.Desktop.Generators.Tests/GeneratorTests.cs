@@ -16,6 +16,9 @@ public sealed partial class GeneratorTests
     [InlineData("public static int Run(int args = 1) => args;", "NWD001")]
     [InlineData("public static object Run(object args) => args;", "NWD003")]
     [InlineData("public static System.IO.Stream Run(System.IO.Stream args) => args;", "NWD001")]
+    [InlineData("public static int Run([Body] byte[] body) => 0;", "NWD001")]
+    [InlineData("public static int Run([Body] System.ReadOnlyMemory<byte> a, [Body] System.ReadOnlyMemory<byte> b) => 0;", "NWD001")]
+    [InlineData("public static int Run([Body] System.ReadOnlyMemory<byte> a, System.IO.Stream b) => 0;", "NWD001")]
     public void RejectsUnsupportedSignaturesAndTypes(string method, string id)
     {
         var result = Run("using NetWiv.Desktop; public class Commands { [DesktopEndpoint(\"test\")] " + method + " }");
@@ -94,6 +97,22 @@ public sealed partial class GeneratorTests
         Assert.Contains(result.Sources, s => s.Contains("global::Plugins.@Register(plugins)", StringComparison.Ordinal));
         Assert.Contains(Run("using NetWiv.Desktop; public static class Plugins { [DesktopPlugin] public static void Register() {} }").Diagnostics,
             d => d.Id == "NWD004");
+    }
+
+    [Fact]
+    public void EventOnlyContractExportsOutputWithoutRegisteringACommand()
+    {
+        var result = Run("""
+            using NetWiv.Desktop;
+            [assembly: EventPayload("progress", typeof(Progress))]
+            public sealed record Progress(int Current);
+            """);
+        Assert.Empty(result.Diagnostics);
+        using var contract = Contract(result);
+        using var schema = JsonDocument.Parse(contract.RootElement.GetProperty("schema").GetString()!);
+        Assert.Equal(0, schema.RootElement.GetProperty("endpoints").GetArrayLength());
+        Assert.Contains("Output", schema.RootElement.GetProperty("events").GetProperty("progress").GetProperty("$ref").GetString());
+        Assert.Contains("export interface EventPayloads", contract.RootElement.GetProperty("typescript").GetString());
     }
 
     [Fact]
@@ -244,7 +263,7 @@ public sealed partial class GeneratorTests
     }
 
     [Theory]
-    [InlineData("public sealed class Dto { public System.Collections.Generic.Dictionary<int, string> Values {get;set;} = new(); }")]
+    [InlineData("public sealed class Dto { public System.Collections.Generic.Dictionary<decimal, string> Values {get;set;} = new(); }")]
     [InlineData("public class Base { public int Value {get;set;} } public sealed class Dto : Base { public new string Value {get;set;} = \"\"; }")]
     [InlineData("public sealed class Dto { [System.Text.Json.Serialization.JsonInclude] private int Hidden; }")]
     [InlineData("[System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter))] public enum Mode { A } public sealed class Dto { public Mode State {get;set;} }")]

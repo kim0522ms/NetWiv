@@ -21,6 +21,7 @@ var tests = new (string Name, Action Run)[]
     ("dispatcher concurrent producers cannot lose wakeups", DispatcherConcurrency),
     ("dispatcher modal reentrancy cannot run queued mutations recursively", DispatcherReentrancy),
     ("guest endpoints deny by default and exact origin denial wins", PermissionRules),
+    ("buffered binary bodies enforce size, empty arguments and cancellation", BodyAdmission),
     ("forged capabilities, native sender mismatch and subframes are rejected", NativeAuthority),
     ("navigation before queued execution prevents stale endpoint side effects", StaleQueuedInvocation),
     ("navigation discards late results and cancels old document work", StaleCompletion),
@@ -178,6 +179,32 @@ static void DispatcherReentrancy()
     });
     dispatcher.Drain();
     Check(sequence.SequenceEqual(["outer-start", "outer-end", "inner"]), "A nested native loop cannot drain inside an executing operation.");
+}
+
+static void BodyAdmission()
+{
+    var registry = new EndpointRegistry();
+    var calls = 0;
+    registry.AddBody("body", TestJsonContext.Default.String, (bytes, _, _) =>
+    {
+        calls++;
+        return ValueTask.FromResult(bytes.Length.ToString());
+    });
+    Check(registry.TryGet("body", out var endpoint), "Missing body registration.");
+    void Send(int size, string json = "{}", CancellationToken token = default)
+    {
+        using var document = JsonDocument.Parse(json);
+        using var stream = new MemoryStream(new byte[size]);
+        using var response = endpoint.Upload!(document.RootElement, stream,
+            new EndpointContext("main", Fixture.Local, "epoch"), token).AsTask().GetAwaiter().GetResult();
+        Check(stream.CanRead, "Body reader closed the caller stream.");
+    }
+    Send(0);
+    Send(1024 * 1024);
+    ExpandedTests.Expect<PayloadTooLargeException>(() => Send(1024 * 1024 + 1));
+    ExpandedTests.Expect<JsonException>(() => Send(1, "{\"unexpected\":true}"));
+    ExpandedTests.Expect<OperationCanceledException>(() => Send(1, token: new CancellationToken(true)));
+    Check(calls == 2, "An unapproved body reached the command.");
 }
 
 static void PermissionRules()

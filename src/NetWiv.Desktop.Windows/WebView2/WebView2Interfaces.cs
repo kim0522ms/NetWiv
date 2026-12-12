@@ -168,6 +168,25 @@ internal partial interface ICoreWebView2WebMessageReceivedEventArgs
     [PreserveSig] int TryGetWebMessageAsString(out nint value);
 }
 
+[GeneratedComInterface, Guid("06FC7AB7-C90C-4297-9389-33CA01CF6D5E")]
+internal partial interface ICoreWebView2WebMessageReceivedEventArgs2 : ICoreWebView2WebMessageReceivedEventArgs
+{
+    [PreserveSig] int GetAdditionalObjects([MarshalUsing(typeof(UniqueComInterfaceMarshaller<ICoreWebView2ObjectCollectionView>))] out ICoreWebView2ObjectCollectionView? objects);
+}
+
+[GeneratedComInterface, Guid("0F36FD87-4F69-4415-98DA-888F89FB9A33")]
+internal partial interface ICoreWebView2ObjectCollectionView
+{
+    [PreserveSig] int GetCount(out uint count);
+    [PreserveSig] int GetValueAtIndex(uint index, out nint value);
+}
+
+[GeneratedComInterface, Guid("F2C19559-6BC1-4583-A757-90021BE9AFEC")]
+internal partial interface ICoreWebView2File
+{
+    [PreserveSig] int GetPath(out nint value);
+}
+
 [GeneratedComInterface, Guid("97055CD4-512C-4264-8B5F-E3F446CEA6A5")]
 internal partial interface ICoreWebView2WebResourceRequest
 {

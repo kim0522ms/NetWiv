@@ -40,11 +40,34 @@ internal static class CliWorkflowTests
         try
         {
             var root = Path.Combine(temporary, "existing frontend");
+            var blazor = Path.Combine(temporary, "razor starter");
+            Check(await ToolchainCli.RunAsync(["init", blazor, "--blazor", "--framework", "net10.0", "--framework-source", RepositoryRoot()]) == 0);
+            var project = File.ReadAllText(Path.Combine(blazor, "App.csproj"));
+            Check(project.Contains("<TargetFramework>net10.0</TargetFramework>") && project.Contains("<OutputType>WinExe</OutputType>")
+                && project.Contains("Microsoft.NET.Sdk.Razor") && File.Exists(Path.Combine(blazor, "Counter.razor")));
+            Check(await ToolchainCli.RunAsync(["dev", "--hot-reload", "--no-watch"]) == 1);
+            Check(await ToolchainCli.RunAsync(["dev", "--hot-reload", "--aot"]) == 1);
+            Passed("managed Blazor starter, target framework, WinExe and conflicting hot reload flags");
+            Check(ProjectTools.ReadProject(temporary, "razor starter", "netwiv_project_info").Contains("App.csproj"));
+            Throws<InvalidDataException>(() => ProjectTools.ReadProject(blazor, "..", "netwiv_project_info"));
+            var contract = Path.Combine(blazor, "obj", "Release", "net10.0", "netwiv-frontend");
+            Directory.CreateDirectory(contract);
+            var schema = Path.Combine(contract, "endpoints.schema.json");
+            File.WriteAllText(schema, "{}");
+            Throws<InvalidDataException>(() => ProjectTools.ReadProject(blazor, null, "netwiv_commands"));
+            File.WriteAllText(schema, """{"endpoints":[],"events":{"ready":"boolean"}}""");
+            Check(ProjectTools.ReadProject(blazor, ".", "netwiv_commands") == File.ReadAllText(schema));
+            Passed("read-only MCP project selection, contract validation and root containment");
+            var verifier = Path.Combine(AppContext.BaseDirectory, "NetWiv.Toolchain.Tests" + (OperatingSystem.IsWindows() ? ".exe" : ""));
+            await DesktopBundler.VerifyDmgAsync(verifier, "fixture-busy.dmg", temporary, default);
+            await ThrowsAsync<InvalidOperationException>(() => DesktopBundler.VerifyDmgAsync(verifier, "fixture-invalid.dmg", temporary, default));
+            Passed("disk image verification retries temporary contention and fails immediately on checksum errors");
+            if (args.Contains("--hot-reload")) await HotReloadAsync();
             Directory.CreateDirectory(Path.Combine(root, "dist"));
             foreach (var name in new[] { "package.json", "README.md", ".gitignore", "NuGet.Config", "dist/index.html" })
                 File.WriteAllText(Path.Combine(root, name), "preserve " + name);
             var original = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).ToDictionary(file => file, File.ReadAllBytes);
-            Check(await ToolchainCli.RunAsync(["init", root, "--integrate", "--assets", "dist", "--version", "0.1.0-dev", "--framework-source", RepositoryRoot()]) == 0);
+            Check(await ToolchainCli.RunAsync(["init", root, "--yes", "--integrate", "--assets", "dist", "--version", "0.1.0-dev", "--framework-source", RepositoryRoot()]) == 0);
             foreach (var pair in original) Check(File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value));
             var configuration = DesktopConfiguration.Load(root);
             Check(configuration.Project == "src-netwiv/App.csproj" && configuration.AssetsDirectory == "dist");
@@ -165,6 +188,56 @@ internal static class CliWorkflowTests
                 string PathOption(int value) => value < args.Length ? args[value] : throw new ArgumentException(key + " requires a value.");
             }
             void Passed(string name) { count++; Console.WriteLine("PASS: " + name); }
+
+            async Task HotReloadAsync()
+            {
+                var app = Path.Combine(temporary, "live edit");
+                Directory.CreateDirectory(Path.Combine(app, "wwwroot"));
+                Directory.CreateDirectory(Path.Combine(app, ".netwiv"));
+                File.WriteAllText(Path.Combine(app, "netwiv.conf.json"), """{"schemaVersion":1}""");
+                File.WriteAllText(Path.Combine(app, "App.csproj"), """
+                    <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework>
+                    <OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings></PropertyGroup></Project>
+                    """);
+                File.WriteAllText(Path.Combine(app, "Program.cs"), """
+                    var identity = Guid.NewGuid().ToString();
+                    while (true) {
+                        File.WriteAllText(Path.Combine(".netwiv", State.Value()), identity);
+                        await Task.Delay(200);
+                    }
+                    """);
+                var source = Path.Combine(app, "State.cs");
+                File.WriteAllText(source, """static class State { public static string Value() => "first"; }""");
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+                var running = ToolchainCli.RunAsync(["dev", "--directory", app, "--hot-reload"], timeout.Token);
+                try
+                {
+                    var first = await Read("first");
+                    // The app can start before dotnet watch has loaded its workspace.
+                    for (var edit = 0; ; edit++)
+                    {
+                        File.WriteAllText(source, $$"""static class State { public static string Value() => "second"; } // {{edit}}""");
+                        await Task.Delay(2500, timeout.Token);
+                        if (File.Exists(Path.Combine(app, ".netwiv", "second"))) break;
+                        if (running.IsCompleted) throw new InvalidOperationException("Hot Reload exited before applying an edit.");
+                    }
+                    Check(await Read("second") == first);
+                }
+                finally { timeout.Cancel(); Check(await running == 130); }
+                Passed("managed edit changes method output while retaining process state");
+
+                async Task<string> Read(string name)
+                {
+                    var file = Path.Combine(app, ".netwiv", name);
+                    while (!running.IsCompleted)
+                    {
+                        await Task.Delay(100, timeout.Token);
+                        try { if (File.Exists(file) && File.ReadAllText(file) is { Length: 36 } id) return id; }
+                        catch (IOException) { }
+                    }
+                    throw new InvalidOperationException("Hot Reload process exited before applying the update.");
+                }
+            }
 
             async Task WatchAsync(bool aot)
             {

@@ -16,6 +16,19 @@ function host(options = {}) {
   return { sent, bridge, client, listeners, emit };
 }
 
+test('single binary bodies preserve typed array slice boundaries and ArrayBuffer bytes', async () => {
+  for (const source of [new Uint8Array([0, 1, 2, 3, 4]).subarray(1, 4), new Uint8Array([1, 2, 3]).buffer]) {
+    const h = host();
+    const result = h.client.upload(endpoint, {}, source);
+    h.emit('upload-ready', { credits: 1 }); await tick();
+    assert.equal(h.sent.at(-1).data, 'AQID');
+    h.emit('upload-credit', { sequence: '0' }); await tick();
+    assert.equal(h.sent.at(-1).type, 'upload-end');
+    h.emit('result', { ok: true, value: 3 }); assert.equal(await result, 3);
+    h.client.dispose();
+  }
+});
+
 test('upload pulls only after native admission and exactly one chunk per consumed credit', async () => {
   const h = host(); let pulls = 0; let closed = 0;
   const source = { [Symbol.iterator]() { return {

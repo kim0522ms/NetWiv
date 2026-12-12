@@ -104,7 +104,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Managed and NativeAOT development watcher lifecycle
         run: |
-          dotnet run --project tests/NetWiv.Toolchain.Tests -c Release --no-build -- --workflow-only --dev-aot
+          dotnet run --project tests/NetWiv.Toolchain.Tests -c Release --no-build -- --workflow-only --dev-aot --hot-reload
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Native managed and NativeAOT desktop plus vault checks
         run: |
@@ -132,6 +132,8 @@ jobs:
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               }
               if ($project -eq 'NetWiv.Desktop.Windows.Smoke') {
+                & $binary --browser-file
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                 & $binary --restart-check
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
                 & $binary --window-state-persistence

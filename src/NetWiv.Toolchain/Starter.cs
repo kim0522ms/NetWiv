@@ -6,12 +6,14 @@ namespace NetWiv.Toolchain;
 
 public static partial class Starter
 {
-    public static void Create(string directory, string packageVersion, string? frameworkSource = null, string? source = null) =>
-        CreateCore(directory, packageVersion, frameworkSource, source);
+    public static void Create(string directory, string packageVersion, string? frameworkSource = null, string? source = null,
+        string framework = "net8.0", bool blazor = false) =>
+        CreateCore(directory, packageVersion, frameworkSource, source, framework: framework, blazor: blazor);
 
     private static void CreateCore(string directory, string packageVersion, string? frameworkSource, string? source,
-        string? referenceDirectory = null, string? applicationDirectory = null)
+        string? referenceDirectory = null, string? applicationDirectory = null, string framework = "net8.0", bool blazor = false)
     {
+        if (framework is not ("net8.0" or "net9.0" or "net10.0")) throw new ArgumentException("Select net8.0, net9.0 or net10.0.");
         if (!PackageVersion().IsMatch(packageVersion)) throw new ArgumentException("Supply a literal NuGet package version.");
         var root = Path.GetFullPath(directory);
         var feed = source is null ? null : ResolveFeed(applicationDirectory ?? root, source);
@@ -19,6 +21,7 @@ public static partial class Starter
             throw new IOException("The starter destination must be empty.");
         if (File.Exists(root)) throw new IOException("The starter destination must be a directory.");
         var projects = new[] { "NetWiv.Desktop", "NetWiv.Desktop.Assets", "NetWiv.Desktop.Windows", "NetWiv.Desktop.Linux", "NetWiv.Desktop.MacOS", "NetWiv.Desktop.Sdk", "NetWiv.Desktop.Generators" };
+        if (blazor) projects = [.. projects, "NetWiv.Desktop.Blazor"];
         if (frameworkSource is not null)
         {
             frameworkSource = Path.GetFullPath(frameworkSource);
@@ -39,11 +42,13 @@ public static partial class Starter
         }
         var propsImport = frameworkSource is null ? "" : $"  <Import Project=\"{SourcePath("NetWiv.Desktop.Sdk", "buildTransitive/NetWiv.Desktop.Sdk.props")}\" />\n";
         var import = frameworkSource is null ? "" : $"  <Import Project=\"{SourcePath("NetWiv.Desktop.Sdk", "buildTransitive/NetWiv.Desktop.Sdk.targets")}\" />\n";
+        if (blazor && frameworkSource is not null)
+            import += $"  <Import Project=\"{SourcePath("NetWiv.Desktop.Blazor", "buildTransitive/NetWiv.Desktop.Blazor.targets")}\" />\n";
         var projectText = $$"""
-            <Project Sdk="Microsoft.NET.Sdk">
+            <Project Sdk="{{(blazor ? "Microsoft.NET.Sdk.Razor" : "Microsoft.NET.Sdk")}}">
             {{propsImport}}  <PropertyGroup>
-                <OutputType>Exe</OutputType>
-                <TargetFramework>net8.0</TargetFramework>
+                <OutputType>WinExe</OutputType>
+                <TargetFramework>{{framework}}</TargetFramework>
                 <Nullable>enable</Nullable>
                 <ImplicitUsings>enable</ImplicitUsings>
                 <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
@@ -63,6 +68,17 @@ public static partial class Starter
         Directory.CreateDirectory(Path.Combine(root, "wwwroot"));
         File.WriteAllText(Path.Combine(root, "App.csproj"), projectText + "\n");
         File.WriteAllText(Path.Combine(root, "netwiv.conf.json"), JsonSerializer.Serialize(new DesktopConfiguration { SchemaVersion = 1 }, ConfigurationJsonContext.Default.DesktopConfiguration) + "\n");
+        if (blazor) WriteBlazorStarter(root);
+        else WriteWebStarter(root);
+        if (feed is not null)
+            File.WriteAllText(Path.Combine(root, "NuGet.Config"), "<configuration><config><add key=\"globalPackagesFolder\" value=\".netwiv/packages\"/></config><fallbackPackageFolders><clear/></fallbackPackageFolders>" +
+                "<packageSources><clear/><add key=\"netwiv\" value=\"" + SecurityElement.Escape(feed) + "\"/><add key=\"nuget\" value=\"https://api.nuget.org/v3/index.json\"/></packageSources>" +
+                "<packageSourceMapping><clear/><packageSource key=\"netwiv\"><package pattern=\"NetWiv.*\"/></packageSource><packageSource key=\"nuget\"><package pattern=\"*\"/></packageSource></packageSourceMapping></configuration>\n");
+        File.WriteAllText(Path.Combine(root, ".gitignore"), "bin/\nobj/\nartifacts/\n.netwiv/\n");
+    }
+
+    private static void WriteWebStarter(string root)
+    {
         File.WriteAllText(Path.Combine(root, "Program.cs"), ProgramSource);
         File.WriteAllText(Path.Combine(root, "wwwroot", "index.html"), """
             <!doctype html>
@@ -94,15 +110,10 @@ public static partial class Starter
             using var module = typeof(Starter).Assembly.GetManifestResourceStream(name)!;
             using var output = File.Create(path); module.CopyTo(output);
         }
-        if (feed is not null)
-            File.WriteAllText(Path.Combine(root, "NuGet.Config"), "<configuration><config><add key=\"globalPackagesFolder\" value=\".netwiv/packages\"/></config><fallbackPackageFolders><clear/></fallbackPackageFolders>" +
-                "<packageSources><clear/><add key=\"netwiv\" value=\"" + SecurityElement.Escape(feed) + "\"/><add key=\"nuget\" value=\"https://api.nuget.org/v3/index.json\"/></packageSources>" +
-                "<packageSourceMapping><clear/><packageSource key=\"netwiv\"><package pattern=\"NetWiv.*\"/></packageSource><packageSource key=\"nuget\"><package pattern=\"*\"/></packageSource></packageSourceMapping></configuration>\n");
-        File.WriteAllText(Path.Combine(root, ".gitignore"), "bin/\nobj/\nartifacts/\n.netwiv/\n");
     }
 
     public static void Integrate(string directory, string assetsDirectory, string packageVersion,
-        string? frameworkSource = null, string? source = null)
+        string? frameworkSource = null, string? source = null, string framework = "net8.0")
     {
         var root = Path.GetFullPath(directory);
         if (!Directory.Exists(root)) throw new IOException("Integration requires an existing application directory.");
@@ -118,7 +129,7 @@ public static partial class Starter
         var movedFiles = new List<string>();
         try
         {
-            CreateCore(temporary, packageVersion, frameworkSource, source, host, root);
+            CreateCore(temporary, packageVersion, frameworkSource, source, host, root, framework);
             var project = System.Xml.Linq.XDocument.Load(Path.Combine(temporary, "App.csproj"));
             var properties = new System.Xml.Linq.XElement("PropertyGroup");
             properties.Add(new System.Xml.Linq.XElement("NetWivApplicationRoot", "$(MSBuildProjectDirectory)/.."),
@@ -182,7 +193,61 @@ public static partial class Starter
     [GeneratedRegex("^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$", RegexOptions.CultureInvariant)]
     private static partial Regex PackageVersion();
 
-    private const string ProgramSource = """
+    private static void WriteBlazorStarter(string root)
+    {
+        File.WriteAllText(Path.Combine(root, "Program.cs"), """
+            using Microsoft.Extensions.DependencyInjection;
+            using NetWiv.Desktop.Blazor;
+
+            """ + "\n" + ProgramHeader + """
+                var services = new ServiceCollection().AddNetWivDesktopBlazor().BuildServiceProvider();
+                var host = new BlazorDesktopHost(builder, services);
+                var plugins = NetWiv.Desktop.Generated.InstalledPlugins.Install(builder);
+                try
+                {
+                    using var app = builder.Build();
+                    app.Run(async session =>
+                    {
+                        var assets = AssetBundle.FromDirectory(Path.Combine(resourceDirectory, "wwwroot"), new AssetBundleOptions
+                        { ContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'" });
+                        var options = new BlazorWindowOptions(assets);
+                        options.AddRoot<Starter.Counter>("#app");
+                        await host.CreateWindowAsync(session, new WindowOptions { Title = "NetWiv Blazor" }, options);
+                    });
+                }
+                finally
+                {
+                    try { host.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+                    finally
+                    {
+                        try { plugins?.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+                        finally { services.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+                    }
+                }
+            }
+        }
+        """ + "\n");
+        File.WriteAllText(Path.Combine(root, "Counter.razor"), """
+            @namespace Starter
+            @using Microsoft.AspNetCore.Components.Web
+            <main>
+              <h1>NetWiv Blazor</h1>
+              <button @onclick="Increment">Count: @count</button>
+            </main>
+            @code {
+                private int count;
+                private void Increment() => count++;
+            }
+            """ + "\n");
+        File.WriteAllText(Path.Combine(root, "wwwroot", "index.html"), """
+            <!doctype html>
+            <html lang="en"><head><meta charset="utf-8"><base href="/"><title>NetWiv Blazor</title>
+            <script type="module" src="/_netwiv/blazor.js"></script></head>
+            <body><div id="app">Starting NetWiv…</div></body></html>
+            """ + "\n");
+    }
+
+    private const string ProgramHeader = """
         using NetWiv.Desktop;
         using NetWiv.Desktop.Assets;
         #if NETWIV_WINDOWS
@@ -208,6 +273,16 @@ public static partial class Starter
                 #error A supported desktop RuntimeIdentifier is required.
                 #endif
                 var builder = DesktopApplication.CreateBuilder(backend);
+                var resourceDirectory = AppContext.BaseDirectory;
+                #if NETWIV_MACOS
+                var executableDirectory = new DirectoryInfo(AppContext.BaseDirectory);
+                if (executableDirectory.Name == "MacOS" && executableDirectory.Parent?.Name == "Contents" &&
+                    executableDirectory.Parent.Parent?.Extension == ".app" && File.Exists(Path.Combine(executableDirectory.Parent.FullName, "Info.plist")))
+                    resourceDirectory = Path.Combine(executableDirectory.Parent.FullName, "Resources");
+                #endif
+        """ + "\n";
+
+    private const string ProgramSource = ProgramHeader + """
                 NetWiv.Desktop.Generated.DesktopEndpoints.Register(builder.Endpoints);
                 builder.Permissions.AllowLocal("greet");
                 Uri? developmentSource = null;
@@ -220,13 +295,6 @@ public static partial class Starter
                         throw new InvalidOperationException("The development server must use loopback HTTP(S).");
                     // Add exact origin grants here for endpoints the development page needs.
                 }
-                #endif
-                var resourceDirectory = AppContext.BaseDirectory;
-                #if NETWIV_MACOS
-                var executableDirectory = new DirectoryInfo(AppContext.BaseDirectory);
-                if (executableDirectory.Name == "MacOS" && executableDirectory.Parent?.Name == "Contents" &&
-                    executableDirectory.Parent.Parent?.Extension == ".app" && File.Exists(Path.Combine(executableDirectory.Parent.FullName, "Info.plist")))
-                    resourceDirectory = Path.Combine(executableDirectory.Parent.FullName, "Resources");
                 #endif
                 var assets = developmentSource is null
                     ? AssetBundle.FromDirectory(Path.Combine(resourceDirectory, "wwwroot"))

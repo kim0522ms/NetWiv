@@ -112,6 +112,14 @@ export function createFileSystemClient(client, prefix) {
     return {
         endpoints,
         read: (path, options) => client.binary(endpoints.read, { path }, options),
+        async readText(path, options) {
+            const decoder = new TextDecoder(options?.encoding);
+            let text = '';
+            for await (const bytes of client.binary(endpoints.read, { path }, options))
+                text += decoder.decode(bytes, { stream: true });
+            return text + decoder.decode();
+        },
+        writeText: (path, text, options) => client.invoke(endpoints.write, { path, data: encode(new TextEncoder().encode(text)) }, options),
         write: (path, data, options) => client.invoke(endpoints.write, { path, data: encode(data) }, options),
         list: (path = '.', options) => client.invoke(endpoints.list, { path }, options),
         mkdir: (path, options) => client.invoke(endpoints.mkdir, { path }, options),

@@ -14,6 +14,9 @@ internal static partial class Program
         try
         {
             if (args is ["--script-evaluation"]) return ScriptEvaluationSmoke.Run(new WindowsDesktopBackend());
+            if (args is ["--browser-file"]) { RunBrowserFileScenario(); return 0; }
+            if (args is ["--ipc"]) { RunScenario(); Console.WriteLine("PASS Windows desktop IPC and binary bodies"); return 0; }
+            if (args is ["--typed-events"]) { RunEventScenario(); Console.WriteLine("PASS typed, scoped and revoked events"); return 0; }
             if (args.Length == 1 && args[0] == "--window-state-persistence") { RunWindowStatePersistence(); Console.WriteLine("PASS: published native window-state persistence across processes"); return 0; }
             if (args.Length == 4 && args[0] == "--window-state-phase") { RunWindowStatePhase(args[1], args[2], args[3]); return 0; }
             if (args.Length == 1 && args[0] == "--restart-check") { RunRestartCheck(); Console.WriteLine("PASS: published native application restart"); return 0; }
@@ -104,6 +107,9 @@ internal static partial class Program
             slowFinished.TrySetResult();
             return "old-document-secret";
         });
+        builder.Endpoints.AddBody("body", SmokeJson.Default.String, (bytes, _, _) =>
+            ValueTask.FromResult(Convert.ToHexString(bytes.Span)));
+        builder.Permissions.AllowLocal("body");
         builder.Endpoints.AddUpload("upload", SmokeJson.Default.String, SmokeJson.Default.String, async (mode, body, context, cancellation) =>
         {
             if (context.WindowId != "main") throw new InvalidOperationException("Upload lost native sender identity.");
@@ -274,6 +280,9 @@ internal static partial class Program
             try { await client.invoke(defineEndpoint('denied'),'value'); throw 'denial'; } catch(e) { if(e.code !== 'permission_denied') throw e; }
             try { await client.invoke(defineEndpoint('policy-denied'),'value'); throw 'host policy denial'; } catch(e) { if(e.code !== 'permission_denied') throw e; }
             const bytes=Uint8Array.from({length:200003},(_,index)=>index%251);
+            const body=defineUploadEndpoint('body');
+            if(await client.upload(body,{},bytes.subarray(1,4))!=='010203') throw 'typed array slice';
+            if(await client.upload(body,{},bytes.buffer.slice(4,7))!=='040506') throw 'array buffer';
             const upload=defineUploadEndpoint('upload');
             if(await client.upload(upload,'bytes',[bytes.subarray(0,100003),bytes.subarray(100003)])!=='200003') throw 'upload bytes';
             if(await client.upload(upload,'empty',[])!=='0') throw 'empty upload';

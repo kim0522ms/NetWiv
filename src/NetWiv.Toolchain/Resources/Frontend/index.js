@@ -113,6 +113,19 @@ export class DesktopClient {
         }
     }
     invoke(endpoint, args, options = {}) {
+        return this.invokeRequest(endpoint, args, options);
+    }
+    /** Resolve a real file input or HTML drop through the current WebView2 document. */
+    getFilePath(file, options = {}) {
+        if (this.closed)
+            return Promise.reject(this.closed);
+        if (!this.bridge?.supportsFileObjects)
+            return Promise.reject(new DesktopError('unsupported', 'Browser file paths are unavailable.'));
+        if (typeof File === 'undefined' || !(file instanceof File))
+            return Promise.reject(new DesktopError('invalid_args', 'A browser File is required.'));
+        return this.invokeRequest({ id: 'desktop.webview.getFilePath' }, {}, options, file);
+    }
+    invokeRequest(endpoint, args, options, file) {
         if (this.closed)
             return Promise.reject(this.closed);
         if (options.signal?.aborted)
@@ -157,10 +170,19 @@ export class DesktopClient {
                 removeAbort: () => signal?.removeEventListener('abort', cancel) });
             signal?.addEventListener('abort', cancel, { once: true });
             try {
-                this.bridge.postMessage(envelope);
+                if (file)
+                    this.bridge.postMessage(envelope, file);
+                else
+                    this.bridge.postMessage(envelope);
             }
             catch {
-                this.fail(new DesktopError('transport_error', 'The desktop bridge could not send the request.'));
+                if (!file)
+                    this.fail(new DesktopError('transport_error', 'The desktop bridge could not send the request.'));
+                else {
+                    this.pending.delete(id);
+                    signal?.removeEventListener('abort', cancel);
+                    reject(new DesktopError('file_path_unavailable', 'The browser file could not be attached.'));
+                }
             }
             if (signal?.aborted)
                 cancel();
@@ -189,7 +211,7 @@ export class DesktopClient {
             if (endpoint?.kind !== 'upload')
                 throw new DesktopError('invalid_endpoint_kind', 'An upload endpoint is required.');
             defineEndpoint(endpoint.id);
-            if (!source || (typeof source[Symbol.asyncIterator] !== 'function' &&
+            if (!source || (!(source instanceof ArrayBuffer) && typeof source[Symbol.asyncIterator] !== 'function' &&
                 typeof source[Symbol.iterator] !== 'function')) {
                 throw new DesktopError('invalid_args', 'An upload byte source is required.');
             }

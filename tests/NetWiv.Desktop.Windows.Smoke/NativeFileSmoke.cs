@@ -49,6 +49,15 @@ internal static partial class Program
                     await session.Dispatcher.InvokeAsync(() => { NativeDragFixture.Click(handle, 60, 30); NativeDragFixture.TypeCharacter(handle, 'Z'); return true; });
                     await window.WebView.EvaluateAsync("report('edit:'+document.querySelector('#edit').value+':'+document.hasFocus());");
                     await ReadInputReport(reports.Reader, "edit:Z:true");
+                    if (!osPointers)
+                    {
+                        // The edit above already proved browser focus. Forward packets before
+                        // automation or another window can change activation. OS ingress has its own gate.
+                        await session.Dispatcher.InvokeAsync(() => { NativeDragFixture.ForwardOwnedPointer((WindowsWindow)window.Host, false); return true; });
+                        await ReadInputReport(reports.Reader, "pointer:touch");
+                        await session.Dispatcher.InvokeAsync(() => { NativeDragFixture.ForwardOwnedPointer((WindowsWindow)window.Host, true); return true; });
+                        await ReadInputReport(reports.Reader, "pointer:pen");
+                    }
                     await NativeDragFixture.OnSourceThread(() => NativeDragFixture.CheckAutomation(handle));
 
                     // A native leave/cancel delivers no Drop and retains path order.
@@ -97,6 +106,16 @@ internal static partial class Program
                     DesktopWebView child = await window.CreateWebViewAsync("drop-child", NativeFileOptions(), new LogicalRect(200, 20, 300, 300));
                     await ReadInputReport(reports.Reader, "ready");
                     var childEvents = Channel.CreateUnbounded<FileDragEvent>();
+                    var parentDrops = 0;
+                    void Observe(DesktopWebView view, FileDragEvent change)
+                    {
+                        if (change.Kind != FileDragKind.Dropped || view != child) return;
+                        if (Math.Abs(change.WindowPosition.X - change.Position.X - 200) > 1 ||
+                            Math.Abs(change.WindowPosition.Y - change.Position.Y - 20) > 1)
+                            throw new InvalidOperationException("Child and parent drag coordinates diverged.");
+                        Interlocked.Increment(ref parentDrops);
+                    }
+                    window.FileDrag += Observe;
                     child.FileDrag += change => childEvents.Writer.TryWrite(change);
                     nint childHandle = ((INativeWindowHandle)child.Host).Handle;
                     await NativeDragFixture.OnSourceThread(() => NativeDragFixture.Drag(childHandle, paths));
@@ -106,12 +125,16 @@ internal static partial class Program
                         NativeFileOptions() with { ExternalDrop = ExternalDropMode.Disabled });
                     await ReadInputReport(reports.Reader, "ready");
                     await child.ReparentAsync(destination, new LogicalRect(200, 20, 300, 300));
+                    if (parentDrops != 1) throw new InvalidOperationException("Initial parent missed or duplicated a drop.");
+                    window.FileDrag += (view, _) => { if (view == child) throw new InvalidOperationException("Stale parent received drag."); };
+                    destination.FileDrag += Observe;
                     nint destinationHandle = ((INativeWindowHandle)destination.Host).Handle;
                     if (((INativeWindowHandle)child.Host).Handle != childHandle || NativeDragFixture.ParentOf(childHandle) != destinationHandle)
                         throw new InvalidOperationException("Composition reparent replaced its native container.");
                     await NativeDragFixture.OnSourceThread(() => NativeDragFixture.Drag(childHandle, paths));
                     await AssertNativeDrop(childEvents.Reader, paths, FileDragKind.Dropped);
                     await NativeDragFixture.OnSourceThread(() => NativeDragFixture.CheckAutomation(childHandle));
+                    if (parentDrops != 2) throw new InvalidOperationException("New parent missed or duplicated a drop.");
                     Console.WriteLine("Native file drag: navigation and child reparent checked");
                     if (osPointers)
                     {
@@ -125,17 +148,6 @@ internal static partial class Program
                         await NativeDragFixture.OnSourceThread(() => NativeDragFixture.InjectOwnedPointer(childHandle, false));
                         await ReadInputReport(reports.Reader, "pointer:touch");
                         await NativeDragFixture.OnSourceThread(() => NativeDragFixture.InjectOwnedPointer(childHandle, true));
-                        await ReadInputReport(reports.Reader, "pointer:pen");
-                    }
-                    else
-                    {
-                        // This verifies native WebView2 packet mapping, not OS ingress.
-                        // The separate OS gate first requires a positive plain-window control.
-                        await window.FocusAsync();
-                        await window.WebView.FocusAsync();
-                        await session.Dispatcher.InvokeAsync(() => { NativeDragFixture.ForwardOwnedPointer((WindowsWindow)window.Host, false); return true; });
-                        await ReadInputReport(reports.Reader, "pointer:touch");
-                        await session.Dispatcher.InvokeAsync(() => { NativeDragFixture.ForwardOwnedPointer((WindowsWindow)window.Host, true); return true; });
                         await ReadInputReport(reports.Reader, "pointer:pen");
                     }
 

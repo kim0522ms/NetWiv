@@ -4,12 +4,13 @@ namespace NetWiv.Toolchain;
 
 public static class ProcessRunner
 {
-    public static Process Start(ToolCommand command, string directory, string? developmentUrl = null)
+    public static Process Start(ToolCommand command, string directory, string? developmentUrl = null, bool suppressBrowserRefresh = false)
     {
         command.Validate();
         var info = new ProcessStartInfo(command.FileName) { WorkingDirectory = directory, UseShellExecute = false };
         foreach (var argument in command.Arguments) info.ArgumentList.Add(argument);
         if (developmentUrl is not null) info.Environment["NETWIV_DESKTOP_DEV_URL"] = developmentUrl;
+        if (suppressBrowserRefresh) info.Environment["DOTNET_WATCH_SUPPRESS_BROWSER_REFRESH"] = "1";
         return Process.Start(info) ?? throw new InvalidOperationException("The subprocess could not be started.");
     }
 

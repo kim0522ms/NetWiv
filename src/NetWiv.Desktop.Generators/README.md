@@ -94,6 +94,20 @@ no endpoint permissions.
 
 ### Endpoint shapes
 
+For a buffered request, use one `[Body] ReadOnlyMemory<byte> bytes` parameter
+and optionally one JSON argument. The generated command accepts the JSON
+argument (use `{}` when absent), a `Uint8Array` or `ArrayBuffer`, and optional
+invoke options including `signal`. The host rejects bodies over 1 MiB before
+calling the handler. Use a `Stream` instead for larger bodies.
+
+Declare `[assembly: EventPayload("progress", typeof(Progress))]` to export
+`EventPayloads['progress']` and the event schema, even without any commands.
+Pass `DesktopEndpoints.EventMetadata<Progress>("progress")` to
+`DesktopGuestBindings.EmitAsync` to use the generated wire format. The optional
+`JsonContext` property selects the same static policies as an endpoint.
+An event declaration grants no permissions and does not validate incoming
+guest events at runtime.
+
 An additional `Stream` parameter makes a method an upload endpoint. It receives
 a framework-owned, nonseekable read-only body plus its typed JSON request, and
 returns a JSON value, `Task<T>` or `ValueTask<T>`. Read it asynchronously with the
@@ -268,7 +282,7 @@ duplicate input keys and undefined `JsonElement` output fail. The enclosing
 transport's byte/depth bounds still apply to arbitrary JSON subtrees. This does
 not map arbitrary CLR `object` or converters to `any`.
 
-Unmapped polymorphic/custom serialization, arbitrary `object`, non-string
+Unmapped polymorphic/custom serialization, arbitrary `object`, unsupported
 dictionary keys, runtime service injection and instance handlers are diagnosed
 rather than inferred. Static plugin hooks can construct scoped service owners
 explicitly.
@@ -276,8 +290,8 @@ explicitly.
 Supported values are strings, booleans, finite numeric primitives, nullable
 values, named enums, one-dimensional arrays, `List<T>`, `IList<T>`,
 `IReadOnlyList<T>`, `IEnumerable<T>`, `ICollection<T>`, `IReadOnlyCollection<T>`,
-`HashSet<T>`, and `Dictionary<string,T>`/`IDictionary<string,T>`/
-`IReadOnlyDictionary<string,T>`. Standard scalar mappings also include `char`,
+`HashSet<T>`, and `Dictionary<TKey,T>`/`IDictionary<TKey,T>`/
+`IReadOnlyDictionary<TKey,T>`. Standard scalar mappings also include `char`,
 `Guid`, `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan` and `Uri`. `long`, `ulong` and `decimal` use invariant decimal **strings**
 in JSON and the generated TypeScript `DecimalString` alias. Integer JSON numbers
 are rejected for 64-bit types. Enums use exact declared names, including aliases
@@ -344,8 +358,10 @@ runtime option mutations and non-generic enum factories are diagnosed or require
 manual static metadata plus a frontend descriptor. This is not general serializer
 or retired-emitter parity.
 
-Dictionary keys use ordinal identity, remain unchanged on the wire and may include
-names such as `__proto__`. Duplicate JSON keys are rejected. Their TypeScript
+String dictionary keys use ordinal identity, remain unchanged on the wire and may include
+names such as `__proto__`. Signed and unsigned 8-, 16-, 32- and 64-bit integer
+keys use invariant decimal property names. Out-of-range and duplicate keys
+(including `"1"` and `"01"` for an integer key) are rejected. Their TypeScript
 contract is `Readonly<Record<string,T>>`, and the schema describes the value under
 `additionalProperties`. These contracts describe the statically declared DTO
 shape: runtime-derived properties are not discovered. For a custom converter or

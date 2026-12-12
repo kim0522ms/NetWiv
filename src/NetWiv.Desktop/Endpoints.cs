@@ -8,6 +8,7 @@ public sealed record EndpointContext(string WindowId, Uri Origin, string Documen
 {
     public string WebViewId { get; init; } = WindowId + ":main";
     public CancellationToken DocumentLifetime { get; init; }
+    public string? BrowserFilePath { get; internal init; }
     /// <summary>Present only for authorized managed calls without a document.</summary>
     public BackendScope? BackendScope { get; internal init; }
     public BackendResources? BackendResources { get; internal init; }
@@ -74,6 +75,38 @@ public sealed class EndpointRegistry
             var response = await handler(json.Deserialize(arguments)!, body, context, cancellation).ConfigureAwait(false);
             return BoundedJson.SerializePayload(response, result, 1024 * 1024 - 1024);
         }));
+    }
+
+    /// <summary>Collect a bounded upload only after admission. Larger uploads should use AddUpload.</summary>
+    public void AddBody<TArgs, TResult>(string id, JsonTypeInfo<TArgs> arguments, JsonTypeInfo<TResult> result,
+        Func<TArgs, ReadOnlyMemory<byte>, EndpointContext, CancellationToken, ValueTask<TResult>> handler)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        AddUpload(id, arguments, result, async (args, stream, context, token) =>
+        {
+            const int limit = 1024 * 1024;
+            using var bytes = new MemoryStream();
+            var buffer = new byte[16 * 1024];
+            int count;
+            while ((count = await stream.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false)) != 0)
+            {
+                if (bytes.Length + count > limit) throw new PayloadTooLargeException();
+                bytes.Write(buffer, 0, count);
+            }
+            token.ThrowIfCancellationRequested();
+            return await handler(args, bytes.GetBuffer().AsMemory(0, (int)bytes.Length), context, token).ConfigureAwait(false);
+        });
+    }
+
+    public void AddBody<TResult>(string id, JsonTypeInfo<TResult> result,
+        Func<ReadOnlyMemory<byte>, EndpointContext, CancellationToken, ValueTask<TResult>> handler)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        AddBody(id, EndpointPolicyJsonContext.Default.JsonElement, result, (args, bytes, context, token) =>
+        {
+            if (args.ValueKind != JsonValueKind.Object || args.EnumerateObject().Any()) throw new JsonException("Expected empty arguments.");
+            return handler(bytes, context, token);
+        });
     }
 
     private void Register(string id, Endpoint endpoint)

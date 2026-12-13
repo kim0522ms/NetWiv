@@ -9,6 +9,7 @@ internal sealed partial class WindowsWindow : IWindowFeaturesHost
     private const int StyleIndex = -16;
     private const int ExtendedStyleIndex = -20;
     private const uint Caption = 0x00C00000;
+    private const uint SystemMenu = 0x00080000;
     private const uint ThickFrame = 0x00040000;
     private const uint MinimizeBox = 0x00020000;
     private const uint MaximizeBox = 0x00010000;
@@ -121,6 +122,7 @@ internal sealed partial class WindowsWindow : IWindowFeaturesHost
     {
         uint original = _fullscreen ? _normalStyle : CurrentStyle;
         uint style = value ? original | Caption : original & ~Caption;
+        style = overlay ? style & ~SystemMenu : style | SystemMenu;
         bool previous = _overlayTitleBar;
         _overlayTitleBar = overlay;
         if (_fullscreen) { _normalStyle = style; return; }

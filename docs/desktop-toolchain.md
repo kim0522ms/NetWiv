@@ -245,6 +245,27 @@ native library를 다운로드하지 않으며 패키지를 공개 feed로 업�
 기본 버전은 `Directory.Build.props`에서 읽는다. `-Version`을 지정하면 모든 패키지·assembly와 설치된 CLI의 기본 starter 버전에 적용된다.
 all-RID vault는 `-SodiumNativeAssetsDirectory`의 완전한 `runtimes/` tree가 필요하다.
 
+## WebView별 브라우저 정책
+
+`WebViewOptions.JavaScriptEnabled`는 페이지의 스크립트 정책이다. Linux는
+[WebKitGTK의 스크립트 마크업 설정](https://webkitgtk.org/reference/webkit2gtk/stable/property.Settings.enable-javascript-markup.html)을
+사용해 파싱 시 스크립트 요소와 이벤트 특성을 제거한다. macOS는 탐색 시
+`allowsContentJavaScript`를 설정한다. 호스트가 명시적으로 실행하는 코드는
+별도로 동작한다. 신뢰하지 않는 페이지에는 별도로 권한을 제한한다.
+
+`ZoomHotkeysEnabled`는 Windows·Linux에서 Ctrl, macOS에서 Command와
+`+`, `-`, `0` 조합을 제어한다. 생략하면 엔진 기본값을 사용한다.
+`SetZoomAsync`는 키 설정과 별개다. macOS 13.3 이상은 `DevTools = true`로
+검사를 허용한 뒤 Safari 개발자 메뉴에서 대상 WebView를 선택한다. WKWebView의
+Inspector 직접 열기·닫기는 지원하지 않는다. macOS 14 이상에서 영속 프로필은
+`BrowserContextOptions`의 `Ephemeral = false`와 앱별 `ProfileId`로 구분한다.
+임의 저장 경로와 언어 재정의는 거부하며 시스템 언어를 사용한다.
+
+Linux·macOS에서 파일 경로가 필요하면 `desktop.dialog.file` 권한으로
+`api.dialog.selectFiles({ kind: 'OpenFiles' })`를 호출한 뒤 선택 항목을
+같은 클라이언트의 `api.getFilePath`에 전달한다. 브라우저에서 임의 생성한
+`File`은 허용하지 않는다. 파일 자체에 대한 읽기·쓰기 권한은 별도로 필요하다.
+
 ## 배포 폴더 화이트라벨
 
 앱의 `netwiv.conf.json`에서 기존 설정을 유지한 채 아래 항목을 추가하거나 변경한다.

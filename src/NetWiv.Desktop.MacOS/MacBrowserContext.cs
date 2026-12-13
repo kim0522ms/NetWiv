@@ -12,10 +12,10 @@ public sealed partial class MacOSDesktopBackend
 
     internal MacBrowserContext AcquireContext(WebViewOptions options)
     {
-        if (options.JavaScriptEnabled is not null || options.Context is { BrowserExtensionsEnabled: true } or { FluentScrollbars: true })
+        if (options.Context is { BrowserExtensionsEnabled: true } or { FluentScrollbars: true })
             throw new NotSupportedException("The requested browser policy requires WebView2.");
-        if (options.ZoomHotkeysEnabled is not null || options.Context?.GeneralAutofillEnabled is not null)
-            throw new NotSupportedException("WKWebView does not expose supported zoom-hotkey or general-autofill overrides.");
+        if (options.Context?.GeneralAutofillEnabled is not null)
+            throw new NotSupportedException("WKWebView does not expose a general-autofill override.");
         if (!Enum.IsDefined(options.ExternalDrop)) throw new ArgumentOutOfRangeException(nameof(options.ExternalDrop));
         if (options.ProfileDirectory is not null)
             throw new NotSupportedException("WKWebView does not expose custom website-data directories. Use an OS-managed BrowserContext.");

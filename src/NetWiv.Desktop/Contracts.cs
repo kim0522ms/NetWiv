@@ -76,9 +76,9 @@ public sealed record WebViewOptions
     /// <summary>Permits developer tools for this view without opening them automatically.
     /// When false, explicit host and guest requests to open developer tools are rejected.</summary>
     public bool DevTools { get; init; }
-    /// <summary>Windows WebView2 page script policy. Host-injected scripts are separate.</summary>
+    /// <summary>Page script policy. Host-injected scripts are separate.</summary>
     public bool? JavaScriptEnabled { get; init; }
-    /// <summary>Windows browser zoom-key and Ctrl+wheel policy. Null preserves the engine default.
+    /// <summary>Browser zoom keys (Ctrl on Windows/Linux, Command on macOS) and Windows Ctrl+wheel policy. Null preserves the engine default.
     /// Programmatic zoom remains available. Explicit requests reject on unsupported backends.</summary>
     public bool? ZoomHotkeysEnabled { get; init; }
     public string? ProfileDirectory { get; init; }

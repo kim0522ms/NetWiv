@@ -44,6 +44,7 @@ int nw_apple_window_show(void *window);
 int nw_apple_window_activate_application(void *window);
 int nw_apple_window_focus(void *window);
 int nw_apple_webview_focus(void *window);
+int nw_apple_webview_policies(void *window, int javascript, int zoom_keys, int inspectable);
 int nw_apple_webview_drop_mode(void *window, int mode);
 int nw_apple_window_focusable(void *window, int focusable);
 /* Menu action accepts an exact native NSWindow, not the managed window-owner handle. */

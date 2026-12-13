@@ -64,6 +64,7 @@ internal sealed partial class LinuxWindow : IWindowHost, IWebViewHost, IGuardedU
             if (_window == 0 || _view == 0) throw new InvalidOperationException("GTK could not create a window and WebView.");
             InitializeFocusGuard();
             _browser.Add(_view, this);
+            ApplyBrowserPolicies(options);
             Native.webkit_settings_set_enable_developer_extras(Native.webkit_web_view_get_settings(_view), options.DevTools ? 1 : 0);
             if (options.UserAgent is { } agent) AppearanceNative.webkit_settings_set_user_agent(Native.webkit_web_view_get_settings(_view), agent);
             if (options.BackgroundColor is { } color) ApplyBackground(color);

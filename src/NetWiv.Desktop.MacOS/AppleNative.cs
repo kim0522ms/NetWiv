@@ -40,6 +40,8 @@ internal static unsafe partial class AppleNative
     internal static partial int WindowActivateApplication(nint window);
     [LibraryImport(Library, EntryPoint = "nw_apple_webview_focus")]
     internal static partial int WebViewFocus(nint window);
+    [LibraryImport(Library, EntryPoint = "nw_apple_webview_policies")]
+    internal static partial int WebViewPolicies(nint window, int javascript, int zoomKeys, int inspectable);
     [LibraryImport(Library, EntryPoint = "nw_apple_webview_drop_mode")]
     internal static partial int WebViewDropMode(nint window, int mode);
     [LibraryImport(Library, EntryPoint = "nw_apple_window_focusable")]

@@ -91,8 +91,6 @@ public sealed partial class MacOSDesktopBackend : IDesktopBackend
             if (window.Width <= 0 || window.Height <= 0) throw new ArgumentOutOfRangeException(nameof(window));
             if (window.State == WindowState.Fullscreen && (!window.InitiallyFocused || !window.Focusable || !window.Enabled || !window.Visible))
                 throw new NotSupportedException("AppKit fullscreen cannot be requested as a nonactivating initial state. Create the window normally, then explicitly activate and enter fullscreen.");
-            if (webView.DevTools)
-                throw new NotSupportedException("The macOS 12 baseline does not expose a supported inspectability API.");
             var host = new MacOSWindowHost(this, window, webView, callbacks);
             _windows.Add(host);
             try { host.NavigateInitial(); }

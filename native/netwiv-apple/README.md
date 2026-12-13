@@ -6,7 +6,8 @@ methods, and exposes C ABI version 9. Endpoint decoding, authorization policy,
 document authority and scheme-task ownership live in .NET. The native binary
 reply adapter holds only its exact view's transport lease and two frame copies.
 ABI 9 adds retained request streams for WKURLSchemeTask, with bounded reads
-off the AppKit thread. Rebuild both shim variants when upgrading.
+off the AppKit thread. It also configures page scripts, zoom keys and Safari
+inspection for each WKWebView. Rebuild both shim variants when upgrading.
 
 ABI 8 adds terminal navigation-failure forwarding for the exact active
 `WKNavigation`. Superseded navigation and explicit Stop callbacks do not revoke

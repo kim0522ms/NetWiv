@@ -4,6 +4,44 @@ using NetWiv.Desktop.Assets;
 
 internal static class ScriptEvaluationSmoke
 {
+    internal static int RunPolicies(IDesktopBackend backend)
+    {
+        using var app = DesktopApplication.CreateBuilder(backend).Build();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        Task? work = null;
+        app.Run(session => new ValueTask(work = CheckAsync(session)));
+        (work ?? throw new InvalidOperationException("Policy fixture did not start.")).GetAwaiter().GetResult();
+        Console.WriteLine("PASS native main and child WebView page script policies and independent programmatic zoom");
+        return 0;
+
+        async Task CheckAsync(DesktopSession session)
+        {
+            try
+            {
+                var assets = AssetBundle.FromFiles([
+                    new("index.html", "<!doctype html><script src='/policy.js'></script><title>policy</title>"u8.ToArray()),
+                    new("policy.js", "window.inlineRan=true;"u8.ToArray())
+                ]);
+                var options = new WebViewOptions { ResourceHandler = assets.HandleAsync, JavaScriptEnabled = true,
+                    ZoomHotkeysEnabled = true, DevTools = !OperatingSystem.IsMacOS() || OperatingSystem.IsMacOSVersionAtLeast(13, 3) };
+                var window = await session.CreateWindowAsync(new WindowOptions { Visible = false }, options);
+                await Ready(window.WebView, "policy", timeout.Token);
+                var child = await window.CreateWebViewAsync("policy-off", options with
+                    { JavaScriptEnabled = false, ZoomHotkeysEnabled = false, DevTools = false }, new LogicalRect(0, 0, 200, 160));
+                await Ready(child, "policy", timeout.Token);
+                foreach (var view in new[] { child, window.WebView })
+                {
+                    var enabled = (await view.EvaluateScriptAsync("window.inlineRan === true", timeout.Token)).GetBoolean();
+                    if (enabled != (view == window.WebView)) throw new InvalidOperationException($"Page script ran={enabled}, expected={view == window.WebView}.");
+                }
+                await child.SetZoomAsync(1.25);
+                if ((await child.GetSnapshotAsync()).ZoomFactor != 1.25 || (await window.WebView.GetSnapshotAsync()).ZoomFactor != 1)
+                    throw new InvalidOperationException("Disabling zoom keys affected programmatic zoom or the other view.");
+            }
+            finally { await session.StopAsync(); }
+        }
+    }
+
     internal static int Run(IDesktopBackend backend)
     {
         using var app = DesktopApplication.CreateBuilder(backend).Build();

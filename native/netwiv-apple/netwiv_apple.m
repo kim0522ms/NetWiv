@@ -67,6 +67,7 @@ static void wake_source(void *info) {
                                 WKURLSchemeHandler, NSWindowDelegate>
 @property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, strong) WKWebView *webView;
+@property(nonatomic, assign) BOOL disablePageScripts;
 @property(nonatomic, strong) NWBinarySink *binary;
 @property(nonatomic, strong) WKNavigation *activeNavigation;
 @property(nonatomic, assign) uint64_t navigationGeneration;
@@ -88,6 +89,13 @@ static void wake_source(void *info) {
 #include "netwiv_apple_binary.inc"
 
 @implementation NWWindow
+- (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
+    preferences:(WKWebpagePreferences *)preferences
+    decisionHandler:(void (^)(WKNavigationActionPolicy, WKWebpagePreferences *))decisionHandler {
+    (void)view;
+    if (action.targetFrame.mainFrame) preferences.allowsContentJavaScript = !_disablePageScripts;
+    decisionHandler(WKNavigationActionPolicyAllow, preferences);
+}
 - (void)updateCursorState {
     BOOL hide = _cursorHidden && _window.keyWindow;
     if (hide != _cursorHiddenApplied) { if (hide) [NSCursor hide]; else [NSCursor unhide]; _cursorHiddenApplied = hide; }
@@ -183,11 +191,23 @@ static void emit_active_window_focus(void) {
 @property(nonatomic, strong) NSCursor *forcedCursor;
 @property(nonatomic, weak) NWWindow *dropOwner;
 @property(nonatomic, assign) int dropMode;
+@property(nonatomic, assign) int zoomKeys;
 @property(nonatomic, copy) NSArray<NSString *> *dropPaths;
 @property(nonatomic, assign) uint64_t dropNavigation;
 @property(nonatomic, assign) NSInteger dropSequence;
 @end
 @implementation NWWebView
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    if (_zoomKeys >= 0 && (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl)) == NSEventModifierFlagCommand) {
+        NSString *key = event.charactersIgnoringModifiers;
+        if ([key isEqualToString:@"0"] || [key isEqualToString:@"+"] || [key isEqualToString:@"="] || [key isEqualToString:@"-"]) {
+            if (_zoomKeys) self.pageZoom = [key isEqualToString:@"0"] ? 1.0 :
+                fmin(5.0, fmax(0.25, self.pageZoom * ([key isEqualToString:@"-"] ? 1.0 / 1.1 : 1.1)));
+            return YES;
+        }
+    }
+    return [super performKeyEquivalent:event];
+}
 - (BOOL)emitDrop:(id<NSDraggingInfo>)sender kind:(int)kind {
     NWWindow *owner = _dropOwner;
     if (!owner || !owner.callback || !_dropPaths || _dropMode != 2 || _dropSequence != sender.draggingSequenceNumber ||
@@ -423,6 +443,15 @@ int nw_apple_window_focus(void *window) {
         NWNativeWindow *parent = (NWNativeWindow *)owner.window;
         if (!owner.ownsWindow || !parent || !owner.webView || !parent.inputEnabled || !parent.allowsFocus || !parent.visible || parent.miniaturized) return 0;
         [parent makeKeyAndOrderFront:nil])
+}
+int nw_apple_webview_policies(void *window, int javascript, int zoom_keys, int inspectable) {
+    NW_OPERATION(NWWindow *owner = (__bridge NWWindow *)window;
+        NWWebView *view = (NWWebView *)owner.webView;
+        if (!view) return 0;
+        owner.disablePageScripts = javascript == 0;
+        view.zoomKeys = zoom_keys;
+        if (@available(macOS 13.3, *)) view.inspectable = inspectable != 0;
+        else if (inspectable) return 0)
 }
 int nw_apple_webview_drop_mode(void *window, int mode) {
     NW_OPERATION(NWWindow *owner = (__bridge NWWindow *)window;

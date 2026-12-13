@@ -6,6 +6,15 @@ namespace NetWiv.Desktop.MacOS;
 internal sealed partial class MacOSWindowHost : IWindowHost, IWebViewHost, INativeWindowHandle,
     IWindowFeaturesHost, IWebViewFeaturesHost, IChildWebViewFactory, IGuardedBinaryDocumentHost
 {
+    private void ApplyBrowserPolicies(WebViewOptions options)
+    {
+        if (options.DevTools && !OperatingSystem.IsMacOSVersionAtLeast(13, 3))
+            throw new PlatformNotSupportedException("Safari inspection of WKWebView requires macOS 13.3 or later.");
+        if (AppleNative.WebViewPolicies(_native, options.JavaScriptEnabled == false ? 0 : 1,
+            options.ZoomHotkeysEnabled is bool zoom ? (zoom ? 1 : 0) : -1, options.DevTools ? 1 : 0) == 0)
+            throw new InvalidOperationException("WKWebView rejected the requested browser policies.");
+    }
+
     private const string HandshakePrefix = "__netwiv_document:";
     private const int MaximumBodyBytes = 16 * 1024 * 1024;
     private const int MaximumPendingResources = 256;
@@ -56,6 +65,7 @@ internal sealed partial class MacOSWindowHost : IWindowHost, IWebViewHost, INati
                 0, BuildInitialScript(), browserContext.Native, &NativeCallback, GCHandle.ToIntPtr(_root));
             if (_native == 0) throw new InvalidOperationException("AppKit window creation failed.");
             ApplyInitialOptionsOnUi(window);
+            ApplyBrowserPolicies(options);
             if (options.ExternalDrop != ExternalDropMode.Browser && AppleNative.WebViewDropMode(_native, (int)options.ExternalDrop) == 0)
                 throw new InvalidOperationException("WKWebView rejected the external drop mode.");
             ApplyInitialAppearanceOnUi();

@@ -16,10 +16,11 @@ internal static partial class InputChecks
         try
         {
             await parent.FocusAsync();
-            if (Environment.GetEnvironmentVariable("NETWIV_TEST_OWNED_X11") == "1")
+            // X11 activation is asynchronous even when the window manager is not the test fixture.
+            if (((await parent.GetCapabilitiesAsync()) & WindowCapabilities.Focusable) != 0)
             {
                 for (var attempt = 0; attempt < 200 && !(await parent.GetSnapshotAsync()).Focused; attempt++) await Task.Delay(10);
-                if (!(await parent.GetSnapshotAsync()).Focused) throw new TimeoutException("The owned X11 window manager did not activate the parent.");
+                if (!(await parent.GetSnapshotAsync()).Focused) throw new TimeoutException("The X11 window manager did not activate the parent.");
             }
             await view.FocusAsync();
             await view.FocusAsync(WebViewFocusDirection.Next);

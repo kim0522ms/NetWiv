@@ -156,7 +156,15 @@ internal static partial class FeatureChecks
             Require(await Eval(reopened.WebView, "document.cookie.includes('persisted=yes')&&localStorage.getItem('persisted')==='yes'") == "true", "persistent cookie/storage profile reopen");
             await reopened.CloseAsync();
         }
-        finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+        finally
+        {
+            // WebKit's storage process can still create the origin file after the last view closes.
+            for (var attempt = 0; Directory.Exists(directory); attempt++)
+            {
+                try { Directory.Delete(directory, recursive: true); break; }
+                catch (IOException) when (attempt < 40) { await Task.Delay(50); }
+            }
+        }
     }
     private static void Require(bool value, string name) { if (!value) throw new InvalidOperationException(name); Console.WriteLine("PASS: " + name); }
     private static async Task GrabAfterRemap(DesktopWindow window)

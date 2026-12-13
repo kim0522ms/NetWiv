@@ -170,6 +170,31 @@ and OS integration currently have no portable guest endpoints and are not
 invented by these factories. These wrappers do not extend native functionality
 or claim additional platform/GUI acceptance.
 
+### Wayland cursor confinement
+
+The .NET host must opt the window into `EnableCursorConfinement` and grant
+`desktop.window.cursorConfinement`. A grant for `desktop.window.cursorGrab`
+does not authorize this stream. Check the window's interaction capabilities
+using the separate `desktop.window.interactionCapabilities` grant.
+
+```ts
+import { createDesktopApi, WindowInteractionCapability } from '@netwiv/desktop';
+
+const windowApi = createDesktopApi(desktop).window();
+const control = new AbortController();
+if ((await windowApi.interactionCapabilities()) & WindowInteractionCapability.CursorConfinementRequest) {
+  for await (const state of windowApi.requestCursorConfinement({ signal: control.signal })) {
+    console.log(state);
+  }
+}
+```
+
+The stream reports `Pending`, optionally `Active`, then `Released` on native
+release. A compositor may leave the request pending. Abort from another event
+handler with `control.abort()`, or exit the loop to release early. Local
+cancellation ends the subscription without waiting for a final item.
+Only opted-in windows deny WebKit pointer lock.
+
 ### Native file selections
 
 Call `const files = await api.dialog.selectFiles({ kind: 'OpenFiles' })` and

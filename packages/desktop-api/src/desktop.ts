@@ -9,6 +9,7 @@ export type WindowState = 'Normal' | 'Minimized' | 'Maximized' | 'Fullscreen';
 export type WindowEffect = 'None' | 'Blur' | 'Acrylic' | 'Mica';
 export type CursorIcon = 'Default' | 'Pointer' | 'Text' | 'Crosshair' | 'Move' | 'Wait' | 'Help' | 'NotAllowed'
   | 'ResizeHorizontal' | 'ResizeVertical' | 'ResizeNorthWestSouthEast' | 'ResizeNorthEastSouthWest' | 'Grab' | 'Grabbing';
+export type CursorConfinementState = 'Pending' | 'Active' | 'Released';
 export type CursorGrabMode = 'None' | 'Confined' | 'Locked';
 export type ResizeEdge = 'Left' | 'Top' | 'Right' | 'Bottom' | 'TopLeft' | 'TopRight' | 'BottomLeft' | 'BottomRight';
 export type UserAttentionKind = 'Informational' | 'Critical';
@@ -19,7 +20,7 @@ export type WebViewPrintDialog = 'System' | 'Browser';
 export interface WebViewPresentationInfo { readonly appearance: number; readonly printing: number }
 export const WindowInteractionCapability = Object.freeze({ CursorIcon: 1, CursorVisibility: 2, CursorPosition: 4,
   CursorGrab: 8, HitTest: 16, MoveDrag: 32, ResizeDrag: 64, Attention: 128, TaskbarProgress: 256,
-  Badge: 512, Workspaces: 1024, TitleBar: 2048, Owner: 4096 });
+  Badge: 512, Workspaces: 1024, TitleBar: 2048, Owner: 4096, CursorConfinementRequest: 8192 });
 export const WebViewAppearanceCapability = Object.freeze({ UserAgent: 1, BackgroundColor: 2 });
 export const WebViewPrintCapability = Object.freeze({ SystemDialog: 1, BrowserDialog: 2 });
 export const WindowCapability = Object.freeze({ Position: 1, Minimize: 2, Maximize: 4, Fullscreen: 8,
@@ -224,6 +225,7 @@ export const desktopEndpoints = Object.freeze({
   windowCursor: defineEndpoint<Target & { icon: CursorIcon }, boolean>('desktop.window.cursor'),
   windowCursorVisible: defineEndpoint<Target & { value: boolean }, boolean>('desktop.window.cursorVisible'),
   windowCursorPosition: defineEndpoint<Target & { position: PhysicalPoint }, boolean>('desktop.window.cursorPosition'),
+  windowCursorConfinement: defineStreamEndpoint<Target, CursorConfinementState>('desktop.window.cursorConfinement'),
   windowCursorGrab: defineEndpoint<Target & { mode: CursorGrabMode }, boolean>('desktop.window.cursorGrab'),
   windowHitTest: defineEndpoint<Target & { value: boolean }, boolean>('desktop.window.hitTest'),
   windowMoveDrag: defineEndpoint<Target, boolean>('desktop.window.moveDrag'),
@@ -585,6 +587,7 @@ export function createDesktopApi(client: DesktopClient) {
       setCursor: (icon: CursorIcon, options?: InvokeOptions) => client.invoke(desktopEndpoints.windowCursor, { ...target(windowId), icon }, options),
       setCursorVisible: (value: boolean, options?: InvokeOptions) => client.invoke(desktopEndpoints.windowCursorVisible, { ...target(windowId), value }, options),
       setCursorPosition: (position: PhysicalPoint, options?: InvokeOptions) => client.invoke(desktopEndpoints.windowCursorPosition, { ...target(windowId), position }, options),
+      requestCursorConfinement: (options?: StreamOptions) => client.stream(desktopEndpoints.windowCursorConfinement, target(windowId), options),
       setCursorGrab: (mode: CursorGrabMode, options?: InvokeOptions) => client.invoke(desktopEndpoints.windowCursorGrab, { ...target(windowId), mode }, options),
       setHitTestVisible: (value: boolean, options?: InvokeOptions) => client.invoke(desktopEndpoints.windowHitTest, { ...target(windowId), value }, options),
       beginMoveDrag: (options?: InvokeOptions) => client.invoke(desktopEndpoints.windowMoveDrag, target(windowId), options),

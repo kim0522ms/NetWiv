@@ -1,7 +1,7 @@
 import { defineEndpoint, defineStreamEndpoint, defineBinaryEndpoint, DesktopError } from './index.js';
 export const WindowInteractionCapability = Object.freeze({ CursorIcon: 1, CursorVisibility: 2, CursorPosition: 4,
     CursorGrab: 8, HitTest: 16, MoveDrag: 32, ResizeDrag: 64, Attention: 128, TaskbarProgress: 256,
-    Badge: 512, Workspaces: 1024, TitleBar: 2048, Owner: 4096 });
+    Badge: 512, Workspaces: 1024, TitleBar: 2048, Owner: 4096, CursorConfinementRequest: 8192 });
 export const WebViewAppearanceCapability = Object.freeze({ UserAgent: 1, BackgroundColor: 2 });
 export const WebViewPrintCapability = Object.freeze({ SystemDialog: 1, BrowserDialog: 2 });
 export const WindowCapability = Object.freeze({ Position: 1, Minimize: 2, Maximize: 4, Fullscreen: 8,
@@ -46,6 +46,7 @@ export const desktopEndpoints = Object.freeze({
     windowCursor: defineEndpoint('desktop.window.cursor'),
     windowCursorVisible: defineEndpoint('desktop.window.cursorVisible'),
     windowCursorPosition: defineEndpoint('desktop.window.cursorPosition'),
+    windowCursorConfinement: defineStreamEndpoint('desktop.window.cursorConfinement'),
     windowCursorGrab: defineEndpoint('desktop.window.cursorGrab'),
     windowHitTest: defineEndpoint('desktop.window.hitTest'),
     windowMoveDrag: defineEndpoint('desktop.window.moveDrag'),
@@ -459,6 +460,7 @@ export function createDesktopApi(client) {
             setCursor: (icon, options) => client.invoke(desktopEndpoints.windowCursor, { ...target(windowId), icon }, options),
             setCursorVisible: (value, options) => client.invoke(desktopEndpoints.windowCursorVisible, { ...target(windowId), value }, options),
             setCursorPosition: (position, options) => client.invoke(desktopEndpoints.windowCursorPosition, { ...target(windowId), position }, options),
+            requestCursorConfinement: (options) => client.stream(desktopEndpoints.windowCursorConfinement, target(windowId), options),
             setCursorGrab: (mode, options) => client.invoke(desktopEndpoints.windowCursorGrab, { ...target(windowId), mode }, options),
             setHitTestVisible: (value, options) => client.invoke(desktopEndpoints.windowHitTest, { ...target(windowId), value }, options),
             beginMoveDrag: (options) => client.invoke(desktopEndpoints.windowMoveDrag, target(windowId), options),

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { createDesktopClient, createDesktopApi, desktopEndpoints, WindowCapability, WebViewCapability, DesktopCapability, BrowsingDataKind,
+import { createDesktopClient, createDesktopApi, desktopEndpoints, WindowCapability, WindowInteractionCapability, WebViewCapability, DesktopCapability, BrowsingDataKind,
   toPhysical, toLogical, DesktopError } from '../../packages/desktop-api/lib/index.js';
 
 function host(answer = () => true) {
@@ -198,6 +198,24 @@ test('advanced interactions and appearance use typed IDs and carry window scopes
   await current.api.webview().print();
   assert.deepEqual(current.sent.at(-1).args, { dialog: 'System' });
   assert.ok(current.sent.every(request => !Object.hasOwn(request.args, 'handle')));
+  current.client.dispose();
+});
+
+test('cursor confinement is a separately authorized stream with explicit cancellation', async () => {
+  const current = host(() => 8192);
+  assert.equal(await current.api.window().interactionCapabilities(), WindowInteractionCapability.CursorConfinementRequest);
+  const control = new AbortController();
+  const stream = current.api.window('viewer').requestCursorConfinement({ signal: control.signal });
+  const request = current.sent.at(-1);
+  assert.equal(request.endpoint, 'desktop.window.cursorConfinement');
+  assert.equal(request.type, 'stream');
+  assert.deepEqual(request.args, { windowId: 'viewer' });
+  for (const [sequence, value] of ['Pending', 'Active'].entries()) {
+    current.emit({ type: 'stream-item', id: request.id, sequence: String(sequence), value });
+    assert.equal((await stream.next()).value, value);
+  }
+  control.abort();
+  assert.ok(current.sent.some(frame => frame.type === 'cancel' && frame.id === request.id));
   current.client.dispose();
 });
 

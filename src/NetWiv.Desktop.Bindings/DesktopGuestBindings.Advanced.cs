@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace NetWiv.Desktop.Bindings;
 
 public sealed partial class DesktopGuestBindings
@@ -9,6 +11,7 @@ public sealed partial class DesktopGuestBindings
         Mutate(endpoints, "window.cursor", json.WindowCursorRequest, (r, c) => Target(c, r.WindowId).SetCursorAsync(r.Icon));
         Mutate(endpoints, "window.cursorVisible", json.WindowFlagRequest, (r, c) => Target(c, r.WindowId).SetCursorVisibleAsync(r.Value));
         Mutate(endpoints, "window.cursorPosition", json.WindowPositionRequest, (r, c) => Target(c, r.WindowId).SetCursorPositionAsync(r.Position));
+        endpoints.AddStream(Prefix + "window.cursorConfinement", json.WindowTarget, json.String, CursorConfinement);
         Mutate(endpoints, "window.cursorGrab", json.WindowCursorGrabRequest, (r, c) => Target(c, r.WindowId).SetCursorGrabAsync(r.Mode));
         Mutate(endpoints, "window.hitTest", json.WindowFlagRequest, (r, c) => Target(c, r.WindowId).SetHitTestVisibleAsync(r.Value));
         Mutate(endpoints, "window.moveDrag", json.WindowTarget, (r, c) => Target(c, r.WindowId).BeginMoveDragAsync());
@@ -37,4 +40,15 @@ public sealed partial class DesktopGuestBindings
         Mutate(endpoints, "webview.print", json.WebViewPrintRequest, (r, c) => WithView(c, r.WindowId, r.WebViewId, view => view.ShowPrintDialogAsync(r.Dialog)));
     }
 
+    private async IAsyncEnumerable<string> CursorConfinement(WindowTarget request, EndpointContext context,
+        [EnumeratorCancellation] CancellationToken token)
+    {
+        await using var confinement = await Session.InvokeForDocumentAsync(context,
+            _ => Target(context, request.WindowId).RequestCursorConfinementAsync(token), token).ConfigureAwait(false);
+        yield return nameof(CursorConfinementState.Pending);
+        if (await confinement.Activation.WaitAsync(token).ConfigureAwait(false))
+            yield return nameof(CursorConfinementState.Active);
+        await confinement.Completion.WaitAsync(token).ConfigureAwait(false);
+        yield return nameof(CursorConfinementState.Released);
+    }
 }

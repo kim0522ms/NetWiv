@@ -4,14 +4,18 @@ using System.Runtime.CompilerServices;
 
 namespace NetWiv.Desktop;
 
+/// <summary>Identity and lifetime supplied by the host for one admitted call.</summary>
 public sealed record EndpointContext(string WindowId, Uri Origin, string DocumentEpoch)
 {
+    /// <summary>Identifies the originating WebView for document calls. The primary view uses the window ID followed by :main.</summary>
     public string WebViewId { get; init; } = WindowId + ":main";
+    /// <summary>Observe this token to stop document-bound work when its owner navigates or closes.</summary>
     public CancellationToken DocumentLifetime { get; init; }
     public string? BrowserFilePath { get; internal init; }
     /// <summary>Present only for authorized managed calls without a document.</summary>
     public BackendScope? BackendScope { get; internal init; }
     public BackendResources? BackendResources { get; internal init; }
+    /// <summary>True when an authorized managed backend issued the call without a document.</summary>
     public bool IsBackend => BackendScope is not null;
 }
 
@@ -28,6 +32,7 @@ public sealed class EndpointRegistry
     /// <summary>Register document-bound handlers that backend grants can never expose.</summary>
     public EndpointRegistry ForDocumentsOnly() => documentOwner is null ? new(this) : this;
 
+    /// <summary>Registers a single-response handler with explicit JSON metadata for both directions.</summary>
     public void Add<TArgs, TResult>(string id, JsonTypeInfo<TArgs> arguments, JsonTypeInfo<TResult> result,
         Func<TArgs, EndpointContext, CancellationToken, ValueTask<TResult>> handler)
     {
@@ -148,9 +153,14 @@ public sealed partial class EndpointPermissions
     private readonly List<Rule> rules = [];
     private bool frozen;
 
+    /// <summary>Permits the named operation for bundled application pages unless explicitly denied.</summary>
     public void AllowLocal(string endpoint) => Add(endpoint, null, true);
+    /// <summary>Rejects the operation for local documents even when another rule permits it.</summary>
     public void DenyLocal(string endpoint) => Add(endpoint, null, false);
+    /// <summary>Allows one exact scheme, host and port. Use a separate rule for a development server.</summary>
+    /// <exception cref="ArgumentException">The URI includes credentials, a non-root path, a query or a fragment, or lacks a host.</exception>
     public void AllowOrigin(string endpoint, Uri origin) => Add(endpoint, ValidateOrigin(origin), true);
+    /// <summary>Blocks one exact origin. A matching allow rule cannot override this denial.</summary>
     public void DenyOrigin(string endpoint, Uri origin) => Add(endpoint, ValidateOrigin(origin), false);
 
     private void Add(string endpoint, Uri? origin, bool allow)

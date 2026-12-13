@@ -62,7 +62,9 @@ public static class AssetPipeline
                     key = "_desktop-bridge" + key["netwiv-desktop".Length..];
                 else if (key.Equals("_desktop-bridge.js", StringComparison.OrdinalIgnoreCase) ||
                          key.StartsWith("_desktop-bridge/", StringComparison.OrdinalIgnoreCase) ||
-                         key.Equals("_desktop-bridge", StringComparison.OrdinalIgnoreCase))
+                         key.Equals("_desktop-bridge", StringComparison.OrdinalIgnoreCase) ||
+                         key.Equals("appweb-desktop.js", StringComparison.OrdinalIgnoreCase) ||
+                         key.StartsWith("appweb-desktop/", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException($"Reserved white-label frontend path '{key}'.");
                 if (key.Contains("netwiv", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException($"Rename frontend asset '{key}' before white-label publishing.");
@@ -105,16 +107,23 @@ public static class AssetPipeline
             var target = ResolveAsset(targetRoot, entry.Key);
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             File.Copy(ResolveAsset(sourceRoot, sourceKeys?[entry.Key] ?? entry.Key), target, overwrite: true);
-            using var copied = File.OpenRead(target);
-            if (!Convert.ToHexString(SHA256.HashData(copied)).Equals(entry.Sha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("An asset changed while staging. Run the build again.");
+            using (var copied = File.OpenRead(target))
+                if (!Convert.ToHexString(SHA256.HashData(copied)).Equals(entry.Sha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("An asset changed while staging. Run the build again.");
+            if (whiteLabel && Path.GetExtension(target).ToLowerInvariant() is ".js" or ".mjs" or ".html" or ".cjs")
+            {
+                var text = File.ReadAllText(target, new System.Text.UTF8Encoding(false, true));
+                var rewritten = WhiteLabel.Frontend(text);
+                if (text != rewritten) File.WriteAllText(target, rewritten);
+            }
         }
         // An existing nonempty parent may prevent a case-only directory rename. Keep
         // its contents and reject the mismatched physical spelling instead of publishing it.
-        if (!Inspect(targetRoot).Assets.Select(entry => entry.Key).SequenceEqual(manifest.Assets.Select(entry => entry.Key), StringComparer.Ordinal))
+        var staged = Inspect(targetRoot);
+        if (!staged.Assets.Select(entry => entry.Key).SequenceEqual(manifest.Assets.Select(entry => entry.Key), StringComparer.Ordinal))
             throw new InvalidDataException("Asset output path casing does not match the source. Choose an empty dedicated asset output directory.");
         File.WriteAllText(manifestPath,
-            JsonSerializer.Serialize(manifest, ConfigurationJsonContext.Default.AssetManifest) + "\n");
+            JsonSerializer.Serialize(staged, ConfigurationJsonContext.Default.AssetManifest) + "\n");
     }
 
     private static string ResolveAsset(string root, string key)

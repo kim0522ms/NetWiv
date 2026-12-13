@@ -348,7 +348,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Stage distributable Apple shim
         if: matrix.lane == 'feed' && inputs.release-artifacts && runner.os == 'macOS'
-        run: Copy-Item native/netwiv-apple/runtimes/osx-arm64/native/libnetwiv-apple.dylib artifacts/desktop-native/runtimes/osx-arm64/native/
+        run: |
+          Copy-Item native/netwiv-apple/runtimes/osx-arm64/native/libnetwiv-apple.dylib artifacts/desktop-native/runtimes/osx-arm64/native/
+          Copy-Item native/netwiv-apple/runtimes/osx-arm64/native/libdesktop-apple.dylib artifacts/desktop-native/runtimes/osx-arm64/native/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: matrix.lane == 'feed' && inputs.release-artifacts
         with:

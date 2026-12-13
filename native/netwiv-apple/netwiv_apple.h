@@ -3,6 +3,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef NW_WHITE_LABEL
+#define NW_SCHEME "appweb"
+#define NW_SCRIPT_PREFIX "__APPWEB_"
+#else
+#define NW_SCHEME "netwiv"
+#define NW_SCRIPT_PREFIX "__NETWIV_"
+#endif
+
 /* This ABI forwards AppKit/WebKit objects only. Policy and task registries live in .NET. */
 typedef void (*nw_wake_callback)(void *context);
 typedef void (*nw_application_callback)(void *context, int event, size_t count, const char *const *urls);

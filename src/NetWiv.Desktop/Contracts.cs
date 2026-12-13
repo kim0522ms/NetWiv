@@ -1,9 +1,13 @@
 namespace NetWiv.Desktop;
 
+/// <summary>Schedules native UI operations on the thread that owns the desktop event loop.</summary>
 public interface IUiDispatcher
 {
+    /// <summary>Reports whether the caller is on the dispatcher thread.</summary>
     bool CheckAccess();
+    /// <summary>Queues work without waiting for its result.</summary>
     void Post(Action work);
+    /// <summary>Schedules a function and returns its result. The token controls cancellation before admission.</summary>
     ValueTask<T> InvokeAsync<T>(Func<T> work, CancellationToken beforeAdmission = default);
 }
 
@@ -28,12 +32,18 @@ public interface IDesktopBackend
         WebViewCallbacks callbacks, CancellationToken beforeAdmission = default);
 }
 
+/// <summary>Initial placement, appearance and interaction policy for a top-level window.</summary>
 public sealed record WindowOptions
 {
+    /// <summary>Unique live window ID. Override the default main ID when opening a second window.</summary>
     public string Id { get; init; } = "main";
+    /// <summary>Initial native window title. Change it later with DesktopWindow.SetTitleAsync.</summary>
     public string Title { get; init; } = "NetWiv";
+    /// <summary>Requested initial width. Must be positive and defaults to 1000.</summary>
     public int Width { get; init; } = 1000;
+    /// <summary>Requested initial height. Must be positive and defaults to 700.</summary>
     public int Height { get; init; } = 700;
+    /// <summary>Show the window at creation. A hidden window does not receive initial focus.</summary>
     public bool Visible { get; init; } = true;
     /// <summary>One-time best-effort activation and primary browser entry. Hidden, minimized,
     /// disabled or nonfocusable windows do not acquire focus or defer this request.</summary>
@@ -56,9 +66,12 @@ public sealed record WindowOptions
     public TimeSpan CloseDeferralTimeout { get; init; } = TimeSpan.FromSeconds(30);
 }
 
+/// <summary>Selects the initial document, browser settings and resource handler for one view.</summary>
 public sealed record WebViewOptions
 {
+    /// <summary>Explicit document URL, for example the loopback development server. Configure its origin permissions separately.</summary>
     public Uri? Source { get; init; }
+    /// <summary>Initial bundled page relative to the local origin. Defaults to index.html.</summary>
     public string LocalPath { get; init; } = "index.html";
     /// <summary>Permits developer tools for this view without opening them automatically.
     /// When false, explicit host and guest requests to open developer tools are rejected.</summary>
@@ -73,6 +86,7 @@ public sealed record WebViewOptions
     public string? UserAgent { get; init; }
     public RgbaColor? BackgroundColor { get; init; }
     public ExternalDropMode ExternalDrop { get; init; } = ExternalDropMode.Browser;
+    /// <summary>Serves local requests. Assign AssetBundle.HandleAsync when using a trusted asset snapshot.</summary>
     public Func<ResourceRequest, CancellationToken, ValueTask<ResourceResponse>>? ResourceHandler { get; init; }
 }
 

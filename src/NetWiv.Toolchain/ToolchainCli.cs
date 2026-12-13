@@ -10,7 +10,7 @@ public static class ToolchainCli
         {
             if (args.Length == 0 || args[0] is "--help" or "-h" or "help")
             {
-                Console.WriteLine("netwiv init <directory> [--blazor | --integrate --assets <directory>] [--framework net8.0|net9.0|net10.0] [--yes] [--version <package-version>] [--source <NuGet-feed>] [--framework-source <directory>]\n" +
+                Console.WriteLine($"netwiv init <directory> [--blazor | --integrate --assets <directory>] [--framework net8.0|net9.0|net10.0] (default {Starter.DefaultFramework}) [--yes] [--version <package-version>] [--source <NuGet-feed>] [--framework-source <directory>]\n" +
                     "netwiv build [--directory <app>] [--config <file>] [--rid win-x64|linux-x64|osx-arm64] [--aot | --framework-dependent] [--output <directory>]\n" +
                     "netwiv bundle [--directory <app>] [--config <file>] [--formats <comma-separated-formats>] [--aot | --framework-dependent] [--publish-directory <directory>] [--output <directory>] [--no-sign]\n" +
                     "netwiv plugin init <directory> [--name <identifier>] [--id <reverse-DNS>] [--version <package-version>] [--framework-source <directory>]\n" +
@@ -145,7 +145,7 @@ public static class ToolchainCli
                 {
                     while (true)
                     {
-                        Console.Write("Target framework (net8.0, net9.0, net10.0) [net8.0]: ");
+                        Console.Write($"Target framework (net8.0, net9.0, net10.0) [{Starter.DefaultFramework}]: ");
                         framework = (await Task.Run(Console.ReadLine, cancellationToken).WaitAsync(cancellationToken))?.Trim()
                             ?? throw new InvalidOperationException("Input ended before framework selection.");
                         if (framework == "") { framework = null; break; }
@@ -153,7 +153,7 @@ public static class ToolchainCli
                     }
                 }
                 cancellationToken.ThrowIfCancellationRequested();
-                framework ??= "net8.0";
+                framework ??= Starter.DefaultFramework;
                 if (options.Has("integrate")) Starter.Integrate(options.Positionals[0], options.Value("assets") ?? "dist", options.Value("version") ?? CurrentPackageVersion, options.Value("framework-source"), options.Value("source"), framework);
                 else
                 {
@@ -214,7 +214,11 @@ public static class ToolchainCli
         arguments.AddRange(MetadataArguments(directory, config));
         if (whiteLabel && !aot) arguments.Add("-p:PublishSingleFile=true");
         await ProcessRunner.RunAsync(new() { FileName = "dotnet", Arguments = arguments.ToArray() }, directory, cancellationToken).ConfigureAwait(false);
-        if (whiteLabel) DeploymentPayload.Validate(destination, rid, whiteLabel: true);
+        if (whiteLabel)
+        {
+            DeploymentPayload.Validate(destination, rid, whiteLabel: true);
+            WhiteLabel.VerifyExecutable(Path.Combine(destination, config.Application.ExecutableName + (rid == "win-x64" ? ".exe" : "")));
+        }
         Console.WriteLine("Published independent desktop application.");
     }
 

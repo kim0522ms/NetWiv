@@ -70,7 +70,7 @@ AppImage 자체 교체는 제공하지 않습니다. 업데이트 제어는 C# �
 
 `netwiv init Demo --framework net10.0`은 WinExe 앱을 만든다. `net8.0`,
 `net9.0`, `net10.0` 중 선택한다. 터미널에서 버전을 생략하면 입력을 받고
-`--yes` 또는 비대화형 실행은 기존 기본값인 `net8.0`을 사용한다.
+`--yes` 또는 비대화형 실행은 기본값인 `net10.0`을 사용한다. .NET 8과 9는 Microsoft 지원이 종료되어 기존 앱 호환용으로만 명시적으로 선택한다.
 `netwiv --version`은 CLI 버전을 표시하고 `init --version`은 참조할
 NetWiv 패키지 버전을 정한다.
 
@@ -275,11 +275,33 @@ CLI와 앱의 SDK 및 런타임 패키지 모두 이 옵션을 지원하는 같�
 
 `app.assets.json`, `app.deployment.json`, `resources/.app-resources.json`과
 `wwwroot/_desktop-bridge.js`, `wwwroot/_desktop-bridge/`는 예약 경로다.
-`AssetBundle.FromDirectory`가 SDK 파일을 원래 모듈 URL로 제공하므로 import와
-WebView 오리진, 저장소, 권한 정책은 유지된다. 고유한 자산 서버를 사용한다면
-동일한 URL 매핑을 제공하거나 프런트엔드 빌드에서 SDK를 번들링한다.
-이 설정은 파일 내용, 앱의 창 제목 및 HTML, 내부 API 이름, 라이선스 및 저작권
-고지를 바꾸지 않는다. 필요한 고지 파일도 함께 배포한다.
+SDK는 게시용 어셈블리 복사본의 엔진 이름과 참조를 `AppWeb`으로 바꾼 뒤
+NativeAOT 컴파일 또는 단일 파일 번들링을 실행한다. 소스와 NuGet 캐시는 그대로 둔다.
+강력한 이름으로 서명한 엔진 참조 어셈블리는 변경하지 않고 게시를 거부한다.
+디버그 심벌은 빌드 디렉터리에 보관한다. macOS 패키지를 만드는 경우
+`native/netwiv-apple/build.sh`가 생성한 일반용과 화이트라벨용 dylib가 모두 필요하다.
+
+| 게시된 런타임 | 화이트라벨 값 |
+| --- | --- |
+| Windows 로컬 오리진 | `https://appweb.localhost` |
+| Linux 및 macOS 로컬 오리진 | `appweb://app` |
+| IPC 브리지 및 준비 이벤트 | `__APPWEB_DESKTOP__`, `appweb:desktop-ready` |
+| 모듈 URL | `appweb-desktop.js`, `appweb-desktop/` |
+
+`AssetBundle.FromDirectory`가 모듈 URL을 예약 경로에 연결한다. 자체 자산 서버에서도
+이 매핑을 제공한다. SDK는 배포할 HTML 및 JS에서 브리지, 오리진, 기본 템플릿 문구와
+모듈 경로를 치환하고 실제 게시한 바이트로 자산 해시를 계산한다. 별도로 SRI나
+CSP 해시를 사용하면 치환 후의 내용에 맞춰 생성해야 한다.
+
+기존 앱에서 이 옵션을 전환하면 오리진별 저장소, 프로필 잠금, 단일 인스턴스,
+OS 등록 정보 및 SQLite 마이그레이션 테이블 이름이 달라질 수 있다. 기존 사용자
+데이터는 자동 이관하지 않는다. 로컬 문서 권한은 `AllowLocal`을 사용하고 앱이
+직접 정의한 오리진 제한과 데이터 이관 계획을 확인한 뒤 전환한다.
+
+게시와 번들 생성 시 실행 파일에 대소문자를 무시하고 `NetWiv`가 남으면 실패한다.
+검사 대상은 UTF-8과 UTF-16·32의 양쪽 바이트 순서로 기록한 평문이다. 앱 고유의
+명령 ID, 이전 경로, 외부 리소스와 종속성은 앱에서 점검한다. 압축된 데이터의
+내부까지 검사하지 않는다. 라이선스와 저작권 고지는 그대로 포함한다.
 
 ## Existing frontend integration and development
 

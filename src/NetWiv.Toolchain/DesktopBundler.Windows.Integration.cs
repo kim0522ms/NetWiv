@@ -104,7 +104,7 @@ public static partial class DesktopBundler
             : EscapeNsis(value.Value);
     }
 
-    private static string RenderMsiIntegration(DesktopConfiguration config, string upgradeCode, StringBuilder refs)
+    private static string RenderMsiIntegration(DesktopConfiguration config, string upgradeCode, StringBuilder refs, string targetProperty)
     {
         var values = WindowsIntegrationValues(config);
         var result = new StringBuilder();
@@ -115,7 +115,7 @@ public static partial class DesktopBundler
             var value = values[index];
             var component = "Integration" + index;
             refs.AppendLine($"<ComponentRef Id=\"{component}\" />");
-            var renderedValue = value.Executable ? "\"[NETWIVTARGET]\"" + MsiLiteral(value.Value) : MsiLiteral(value.Value);
+            var renderedValue = value.Executable ? $"\"[{targetProperty}]\"" + MsiLiteral(value.Value) : MsiLiteral(value.Value);
             result.AppendLine($"<Component Id=\"{component}\" Guid=\"{Uuid5(upgradeCode + ":integration:" + value.Key + ":" + value.Name)}\" Win64=\"yes\"><RegistryValue Root=\"{config.Deployment.Windows.RegistryHive}\" Key=\"{WixXml(value.Key)}\"{(value.Name.Length == 0 ? "" : " Name=\"" + WixXml(value.Name) + "\"")} Type=\"string\" Value=\"{WixXml(renderedValue)}\" KeyPath=\"yes\" /></Component>");
         }
         return result.ToString();

@@ -6,12 +6,14 @@ namespace NetWiv.Toolchain;
 
 public static partial class Starter
 {
+    public const string DefaultFramework = "net10.0";
+
     public static void Create(string directory, string packageVersion, string? frameworkSource = null, string? source = null,
-        string framework = "net8.0", bool blazor = false) =>
+        string framework = DefaultFramework, bool blazor = false) =>
         CreateCore(directory, packageVersion, frameworkSource, source, framework: framework, blazor: blazor);
 
     private static void CreateCore(string directory, string packageVersion, string? frameworkSource, string? source,
-        string? referenceDirectory = null, string? applicationDirectory = null, string framework = "net8.0", bool blazor = false)
+        string? referenceDirectory = null, string? applicationDirectory = null, string framework = DefaultFramework, bool blazor = false)
     {
         if (framework is not ("net8.0" or "net9.0" or "net10.0")) throw new ArgumentException("Select net8.0, net9.0 or net10.0.");
         if (!PackageVersion().IsMatch(packageVersion)) throw new ArgumentException("Supply a literal NuGet package version.");
@@ -127,7 +129,7 @@ public static partial class Starter
     }
 
     public static void Integrate(string directory, string assetsDirectory, string packageVersion,
-        string? frameworkSource = null, string? source = null, string framework = "net8.0")
+        string? frameworkSource = null, string? source = null, string framework = DefaultFramework)
     {
         var root = Path.GetFullPath(directory);
         if (!Directory.Exists(root)) throw new IOException("Integration requires an existing application directory.");

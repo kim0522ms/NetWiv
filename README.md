@@ -42,10 +42,14 @@ and version selection.
 
 ## Quick start
 
-Use .NET SDK 8 or later with the .NET 8 runtime and the target platform's WebView
+Use the .NET 10 LTS SDK for new apps and the target platform’s WebView
 engine. Windows additionally needs WebView2 Runtime. Linux needs GTK3 and
 WebKitGTK 4.1 in a desktop session. NativeAOT publishing needs the platform C/C++
 compiler and linker. Maintainers building the macOS shim need Apple compiler tools.
+
+New apps default to `net10.0`. The CLI accepts `--framework net8.0` or
+`--framework net9.0` for existing projects. Both targets have reached Microsoft
+end of support. The framework libraries still target `net8.0`.
 
 From this source checkout:
 

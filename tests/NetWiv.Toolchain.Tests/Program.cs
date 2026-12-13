@@ -139,7 +139,7 @@ try
     {
         count += DeploymentResourceTests.Run(directory);
         count += DeploymentPayloadTests.Run(directory);
-        await TestAsync("white-label publishing remaps SDK paths without changing source files or hashes", () =>
+        await TestAsync("white-label publishing specializes the staged bridge and hashes the deployed bytes", () =>
         {
             var app = Path.Combine(directory, "white label starter");
             Starter.Create(app, packageVersion);
@@ -151,15 +151,20 @@ try
             Throws<InvalidDataException>(() => DesktopConfiguration.Load(app));
             var source = Path.Combine(app, "wwwroot");
             var target = Path.Combine(app, "out", "wwwroot");
-            AssetPipeline.Stage(source, target, true);
-            AssetPipeline.Stage(source, target, true);
             var sdk = File.ReadAllBytes(Path.Combine(source, "netwiv-desktop.js"));
-            Assert(sdk.SequenceEqual(File.ReadAllBytes(Path.Combine(target, "_desktop-bridge.js"))));
+            AssetPipeline.Stage(source, target, true);
+            AssetPipeline.Stage(source, target, true);
+            Assert(sdk.SequenceEqual(File.ReadAllBytes(Path.Combine(source, "netwiv-desktop.js"))));
+            var staged = File.ReadAllText(Path.Combine(target, "_desktop-bridge.js"));
+            Assert(staged.Contains("appweb-desktop/index.js", StringComparison.Ordinal));
+            var client = File.ReadAllText(Path.Combine(target, "_desktop-bridge", "index.js"));
+            Assert(client.Contains("__APPWEB_DESKTOP__", StringComparison.Ordinal) && client.Contains("appweb:desktop-ready", StringComparison.Ordinal));
+            Assert(!client.Contains("netwiv", StringComparison.OrdinalIgnoreCase));
             var manifest = JsonSerializer.Deserialize<AssetManifest>(File.ReadAllText(Path.Combine(app, "out", "app.assets.json")), ConfigurationJsonContext.Default.AssetManifest)!;
             Assert(manifest.Assets.SequenceEqual(AssetPipeline.Inspect(target).Assets));
             File.WriteAllText(Path.Combine(source, "_desktop-bridge.js"), "user file");
             Throws<InvalidDataException>(() => AssetPipeline.Stage(source, target, true));
-            Assert(sdk.SequenceEqual(File.ReadAllBytes(Path.Combine(target, "_desktop-bridge.js"))));
+            Assert(staged == File.ReadAllText(Path.Combine(target, "_desktop-bridge.js")));
             File.Delete(Path.Combine(source, "_desktop-bridge.js"));
             File.WriteAllText(Path.Combine(source, "my-NetWiv-data.txt"), "user data");
             Throws<InvalidDataException>(() => AssetPipeline.Stage(source, target, true));
@@ -507,6 +512,17 @@ try
     }
     if (!selected)
     {
+        await TestAsync("init defaults to .NET 10 and honors explicit compatibility targets", async () =>
+        {
+            foreach (var target in new[] { "net8.0", "net9.0", "net10.0" })
+            {
+                var path = Path.Combine(directory, "target-" + target);
+                string[] options = target == "net10.0" ? [] : ["--framework", target];
+                Assert(await ToolchainCli.RunAsync(["init", path, "--yes", ..options]) == 0);
+                var xml = System.Xml.Linq.XDocument.Load(Path.Combine(path, "App.csproj"));
+                Assert(xml.Descendants("TargetFramework").Single().Value == target);
+            }
+        });
         await TestAsync("init source writes scoped local feed configuration", async () =>
         {
             var feed = Path.Combine(directory, "local & feed"); Directory.CreateDirectory(feed);
@@ -582,7 +598,7 @@ try
                 Console.WriteLine("PASS: inherited NUGET_PACKAGES override cannot replace the isolated package cache");
             }
             AssertIsolatedPackages(app);
-            var root = Path.Combine(app, "bin", "Release", "net8.0", ToolchainCli.HostRid());
+            var root = Path.Combine(app, "bin", "Release", "net10.0", ToolchainCli.HostRid());
             Assert(File.Exists(Path.Combine(root, "wwwroot", "index.html")));
             Assert(File.Exists(Path.Combine(root, "netwiv.assets.json")));
             Assert(!Directory.EnumerateFiles(root, "NetWiv.Toolchain*", SearchOption.AllDirectories).Any());
@@ -621,7 +637,7 @@ try
                 File.Delete(probe);
                 File.WriteAllText(project, original.Replace("<PropertyGroup>", "<PropertyGroup><AssemblyName>ConfiguredApp</AssemblyName>", StringComparison.Ordinal));
                 await ConsumerProcess.RunAsync(new() { FileName = "dotnet", Arguments = ["build", "App.csproj", "--disable-build-servers", "--no-restore", "-c", "Release", "-r", ToolchainCli.HostRid(), "-p:NetWivApplicationAssemblyName=ConfiguredApp"] }, app, default);
-                Assert(File.Exists(Path.Combine(app, "bin", "Release", "net8.0", ToolchainCli.HostRid(), "ConfiguredApp.dll")));
+                Assert(File.Exists(Path.Combine(app, "bin", "Release", "net10.0", ToolchainCli.HostRid(), "ConfiguredApp.dll")));
             }
             finally { File.Delete(probe); File.WriteAllText(project, original); }
         });
@@ -705,6 +721,8 @@ try
                     Assert(File.ReadAllText(Path.Combine(publish, "resources", "NOTICE.txt")) == "NetWiv attribution");
                     Assert(File.Exists(Path.Combine(publish, "app.assets.json")));
                     Assert(File.Exists(Path.Combine(publish, "wwwroot", "_desktop-bridge", "index.js")));
+                    WhiteLabel.VerifyExecutable(Path.Combine(publish, OperatingSystem.IsWindows() ? "App.exe" : "App"));
+                    Assert(!Directory.EnumerateFileSystemEntries(publish).Any(path => Path.GetExtension(path).ToLowerInvariant() is ".pdb" or ".dbg" or ".dsym"));
                     Assert(DeploymentPayload.Validate(publish, ToolchainCli.HostRid(), whiteLabel: true).Backend != "none");
                 }
                 using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60)))
@@ -945,12 +963,13 @@ string? Option(string name)
 }
 static void AssertAotRestore(JsonElement assets)
 {
-    const string version = "8.0.34";
     var rid = ToolchainCli.HostRid();
-    var downloads = assets.GetProperty("project").GetProperty("frameworks").GetProperty("net8.0").GetProperty("downloadDependencies");
+    var downloads = assets.GetProperty("project").GetProperty("frameworks").GetProperty("net10.0").GetProperty("downloadDependencies");
     var runtime = downloads.EnumerateArray().Single(item => item.GetProperty("name").GetString() == "Microsoft.NETCore.App.Runtime." + rid);
+    var version = assets.GetProperty("libraries").EnumerateObject()
+        .Single(package => package.Name.StartsWith("Microsoft.DotNet.ILCompiler/", StringComparison.Ordinal)).Name.Split('/')[1];
+    Assert(version.StartsWith("10.0.", StringComparison.Ordinal));
     Assert(runtime.GetProperty("version").GetString() == $"[{version}, {version}]");
-    Assert(assets.GetProperty("libraries").TryGetProperty("Microsoft.DotNet.ILCompiler/" + version, out _));
 }
 void AssertIsolatedPackages(string app)
 {

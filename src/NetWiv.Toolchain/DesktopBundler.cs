@@ -50,6 +50,7 @@ public static partial class DesktopBundler
         if (Overlaps(publish, output)) throw new ArgumentException("Bundle output and publish payload must not overlap.");
         var binary = config.Application.ExecutableName + (rid == "win-x64" ? ".exe" : "");
         if (!File.Exists(Path.Combine(publish, binary))) throw new InvalidDataException("The published application executable is missing; build the configured application first.");
+        if (config.Deployment.WhiteLabel) WhiteLabel.VerifyExecutable(Path.Combine(publish, binary));
         AssetPipeline.Inspect(publish);
         Directory.CreateDirectory(output);
         var temporary = Path.Combine(output, ".netwiv-staging-" + Guid.NewGuid().ToString("N"));

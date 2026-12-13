@@ -40,6 +40,7 @@ public sealed class DesktopConfiguration
         {
             if (result.Application.Name == "NetWiv desktop") result.Application.Name = result.Application.ExecutableName;
             foreach (var value in new[] { result.Application.ExecutableName, result.Application.Name, result.Application.Identifier,
+                                          result.Application.Publisher, result.Application.Description,
                                           result.Deployment.Windows.ShortcutName }.Concat(result.Deployment.Resources))
                 if (value?.Contains("netwiv", StringComparison.OrdinalIgnoreCase) == true)
                     throw new InvalidDataException($"deployment.whiteLabel requires a neutral application, shortcut or resource name. Rename '{value}'.");

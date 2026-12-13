@@ -183,7 +183,10 @@ SectionEnd
         var product = Product(config);
         var configuredUpgradeCode = Guid.Parse(UpgradeCode(config)).ToString("D").ToUpperInvariant();
         var upgradeCode = options.PerMachine ? Uuid5(configuredUpgradeCode + ":perMachine") : configuredUpgradeCode;
-        var registryKey = @"Software\NetWiv\" + upgradeCode;
+        var registryKey = (config.Deployment.WhiteLabel ? @"Software\AppWeb\" : @"Software\NetWiv\") + upgradeCode;
+        var targetProperty = config.Deployment.WhiteLabel ? "APPWEBTARGET" : "NETWIVTARGET";
+        var workProperty = config.Deployment.WhiteLabel ? "APPWEBWORKDIR" : "NETWIVWORKDIR";
+        var argumentsProperty = config.Deployment.WhiteLabel ? "AppWebShortcutArguments" : "NetWivShortcutArguments";
         var destination = InstallerDestinationName(product, upgradeCode, 115);
         var shortcutName = options.ShortcutName ?? destination;
         var refs = new StringBuilder();
@@ -206,7 +209,7 @@ SectionEnd
         }
         if (options.WorkingDirectory != ".") tree.AddDirectory(options.WorkingDirectory.Replace('\\', Path.DirectorySeparatorChar));
         var components = tree.Render(refs, registryKey, "INSTALLDIR", options.RegistryHive, options.PerMachine);
-        components += RenderMsiIntegration(config, upgradeCode, refs);
+        components += RenderMsiIntegration(config, upgradeCode, refs, targetProperty);
         var shortcuts = new StringBuilder();
         if (options.StartMenu)
             shortcuts.Append($"<Directory Id=\"ProgramMenuFolder\"><Directory Id=\"ApplicationProgramsFolder\" Name=\"{WixXml(destination)}\">{(options.PerMachine ? "" : Shortcut("StartMenuShortcut", "AppShortcut", true))}</Directory></Directory>");
@@ -224,13 +227,13 @@ SectionEnd
     {(options.PerMachine ? "" : $"<Property Id=\"WEBVIEW2_USER\"><RegistrySearch Id=\"WebView2User\" Root=\"HKCU\" Key=\"Software\\Microsoft\\EdgeUpdate\\Clients\\{WebView2Client}\" Name=\"pv\" Type=\"raw\" Win64=\"no\" /></Property>")}
     <Property Id="WEBVIEW2_MACHINE"><RegistrySearch Id="WebView2Machine" Root="HKLM" Key="Software\Microsoft\EdgeUpdate\Clients\{WebView2Client}" Name="pv" Type="raw" Win64="no" /></Property>
     <Condition Message="Microsoft Edge WebView2 Runtime{(options.PerMachine ? " installed for all users" : "")} is required. Install it from https://developer.microsoft.com/microsoft-edge/webview2/ and run this installer again.">Installed OR {(options.PerMachine ? "" : "(WEBVIEW2_USER AND WEBVIEW2_USER &lt;&gt; &quot;0.0.0.0&quot;) OR ")}(WEBVIEW2_MACHINE AND WEBVIEW2_MACHINE &lt;&gt; "0.0.0.0")</Condition>
-    {(options.Arguments.Length == 0 ? "" : $"<Property Id=\"NetWivShortcutArguments\" Value=\"{WixXml(options.CommandLine)}\" />")}
+    {(options.Arguments.Length == 0 ? "" : $"<Property Id=\"{argumentsProperty}\" Value=\"{WixXml(options.CommandLine)}\" />")}
     <Property Id="INSTALLDIR" Secure="yes" />
     <Property Id="EXISTINGINSTALLDIR" Secure="yes"><RegistrySearch Id="PreviousInstallPath" Root="{options.RegistryHive}" Key="{WixXml(registryKey)}" Name="InstallLocation" Type="raw" Win64="{(options.PerMachine ? "yes" : "no")}" /></Property>
     <SetProperty Id="INSTALLDIR" Value="[EXISTINGINSTALLDIR]" Before="CostInitialize" Sequence="both">NOT INSTALLDIR AND EXISTINGINSTALLDIR</SetProperty>
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLDIR]" After="CostFinalize" Sequence="execute" />
-    <SetProperty Id="NETWIVTARGET" Value="[INSTALLDIR]{WixXml(MsiLiteral(binary))}" After="CostFinalize" Sequence="both" />
-    <SetProperty Id="NETWIVWORKDIR" Value="[INSTALLDIR]{WixXml(workDir)}" After="CostFinalize" Sequence="both" />
+    <SetProperty Id="{targetProperty}" Value="[INSTALLDIR]{WixXml(MsiLiteral(binary))}" After="CostFinalize" Sequence="both" />
+    <SetProperty Id="{workProperty}" Value="[INSTALLDIR]{WixXml(workDir)}" After="CostFinalize" Sequence="both" />
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="{(options.PerMachine ? "ProgramFiles64Folder" : "LocalAppDataFolder")}"><Directory Id="INSTALLDIR" Name="{WixXml(destination)}">
         {components}{machineExecutable}
@@ -254,7 +257,7 @@ SectionEnd
         // Advertised machine shortcuts use the executable as their key path, avoiding
         // per-user repair keys and ICE38/43/57 violations in an all-users installation.
         string AdvertisedShortcut(string id, string directory) => $"""
-<Shortcut Id="{id}" Directory="{directory}" Name="{WixXml(shortcutName)}" Advertise="yes" WorkingDirectory="NETWIVWORKDIR" {(options.Arguments.Length == 0 ? "" : "Arguments=\"[NetWivShortcutArguments]\"")}>{MsiNotificationShortcut(config, directory == "ApplicationProgramsFolder")}</Shortcut>
+<Shortcut Id="{id}" Directory="{directory}" Name="{WixXml(shortcutName)}" Advertise="yes" WorkingDirectory="{workProperty}" {(options.Arguments.Length == 0 ? "" : $"Arguments=\"[{argumentsProperty}]\"")}>{MsiNotificationShortcut(config, directory == "ApplicationProgramsFolder")}</Shortcut>
 """;
 
         string Shortcut(string component, string id, bool startMenu)
@@ -262,7 +265,7 @@ SectionEnd
             refs.AppendLine($"<ComponentRef Id=\"{component}\" />");
             return $"""
 <Component Id="{component}" Guid="{Uuid5(upgradeCode + (startMenu ? ":shortcut" : ":desktop-shortcut"))}" Win64="{(options.PerMachine ? "yes" : "no")}">
-  <Shortcut Id="{id}" Name="{WixXml(shortcutName)}" Target="[NETWIVTARGET]" WorkingDirectory="NETWIVWORKDIR" {(options.Arguments.Length == 0 ? "" : "Arguments=\"[NetWivShortcutArguments]\"")}>{MsiNotificationShortcut(config, startMenu)}</Shortcut>
+  <Shortcut Id="{id}" Name="{WixXml(shortcutName)}" Target="[{targetProperty}]" WorkingDirectory="{workProperty}" {(options.Arguments.Length == 0 ? "" : $"Arguments=\"[{argumentsProperty}]\"")}>{MsiNotificationShortcut(config, startMenu)}</Shortcut>
   {(startMenu ? "<RemoveFolder Id=\"RemoveProgramsFolder\" Directory=\"ApplicationProgramsFolder\" On=\"uninstall\" />" : "")}
   <RegistryValue Root="{options.RegistryHive}" Key="{WixXml(registryKey)}" Name="{component}" Type="integer" Value="1" KeyPath="yes" />
 </Component>

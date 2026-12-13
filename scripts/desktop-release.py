@@ -13,7 +13,7 @@ PACKAGES = ('NetWiv.Desktop', 'NetWiv.Desktop.Assets', 'NetWiv.Desktop.Services'
             'NetWiv.Toolchain', 'NetWiv.Security.Vault')
 NATIVE = {
     'NetWiv.Desktop.Windows': ('win-x64/native/WebView2Loader.dll',),
-    'NetWiv.Desktop.MacOS': ('osx-arm64/native/libnetwiv-apple.dylib',),
+    'NetWiv.Desktop.MacOS': ('osx-arm64/native/libnetwiv-apple.dylib', 'osx-arm64/native/libdesktop-apple.dylib'),
     'NetWiv.Security.Vault': ('win-x64/native/libsodium.dll', 'linux-x64/native/libsodium.so', 'osx-arm64/native/libsodium.dylib'),
 }
 FORBIDDEN = re.compile(r'NetWiv\.(?:Core|Platform|Plugin|Cli|Build|Hosting|BlazorHybrid)(?:\.|$)|netwiv[_-]native|tauri|(?:^|[/_.-])(?:wry|tao|muda|stronghold)(?:[/_.-]|$)', re.I)

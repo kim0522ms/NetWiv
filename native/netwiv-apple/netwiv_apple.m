@@ -279,8 +279,8 @@ static int release_window(NWWindow *owner) {
        keep each object alive while the managed/native retain cycle is broken. */
 #define NW_CLEANUP(operation) @try { operation; } @catch (NSException *exception) { (void)exception; success = 0; }
     NW_CLEANUP(webView.navigationDelegate = nil)
-    NW_CLEANUP([webView.configuration.userContentController removeScriptMessageHandlerForName:@"netwiv"])
-    NW_CLEANUP([webView.configuration.userContentController removeScriptMessageHandlerForName:@"netwiv_binary" contentWorld:WKContentWorld.pageWorld])
+    NW_CLEANUP([webView.configuration.userContentController removeScriptMessageHandlerForName:@NW_SCHEME])
+    NW_CLEANUP([webView.configuration.userContentController removeScriptMessageHandlerForName:@NW_SCHEME "_binary" contentWorld:WKContentWorld.pageWorld])
     owner.binary = nil;
     NW_CLEANUP([webView stopLoading])
     NW_CLEANUP([webView removeFromSuperview])
@@ -362,10 +362,10 @@ void *nw_apple_window_create(const char *title, int width, int height, int visib
         owner.hitTestVisible = YES;
         WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
         configuration.websiteDataStore = browser_context ? (__bridge WKWebsiteDataStore *)browser_context : WKWebsiteDataStore.nonPersistentDataStore;
-        [configuration setURLSchemeHandler:owner forURLScheme:@"netwiv"];
-        [configuration.userContentController addScriptMessageHandler:owner name:@"netwiv"];
+        [configuration setURLSchemeHandler:owner forURLScheme:@NW_SCHEME];
+        [configuration.userContentController addScriptMessageHandler:owner name:@NW_SCHEME];
         owner.binary = [[NWBinarySink alloc] initWithOwner:owner];
-        [configuration.userContentController addScriptMessageHandlerWithReply:owner.binary contentWorld:WKContentWorld.pageWorld name:@"netwiv_binary"];
+        [configuration.userContentController addScriptMessageHandlerWithReply:owner.binary contentWorld:WKContentWorld.pageWorld name:@NW_SCHEME "_binary"];
         WKUserScript *userScript = [[WKUserScript alloc]
             initWithSource:[NSString stringWithUTF8String:script]
             injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES];
@@ -696,10 +696,10 @@ void *nw_apple_child_create(void *parent, double x, double y, double width, doub
         owner.ownsWindow = NO; owner.callback = callback; owner.context = callback_context;
         WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
         configuration.websiteDataStore = context ? (__bridge WKWebsiteDataStore *)context : WKWebsiteDataStore.nonPersistentDataStore;
-        [configuration setURLSchemeHandler:owner forURLScheme:@"netwiv"];
-        [configuration.userContentController addScriptMessageHandler:owner name:@"netwiv"];
+        [configuration setURLSchemeHandler:owner forURLScheme:@NW_SCHEME];
+        [configuration.userContentController addScriptMessageHandler:owner name:@NW_SCHEME];
         owner.binary = [[NWBinarySink alloc] initWithOwner:owner];
-        [configuration.userContentController addScriptMessageHandlerWithReply:owner.binary contentWorld:WKContentWorld.pageWorld name:@"netwiv_binary"];
+        [configuration.userContentController addScriptMessageHandlerWithReply:owner.binary contentWorld:WKContentWorld.pageWorld name:@NW_SCHEME "_binary"];
         [configuration.userContentController addUserScript:[[WKUserScript alloc] initWithSource:[NSString stringWithUTF8String:script]
             injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
         owner.webView = [[NWWebView alloc] initWithFrame:NSMakeRect(x, owner.window.contentView.bounds.size.height - y - height, width, height)

@@ -37,9 +37,9 @@ static void nw_about_cancel_all(NWServices *sink);
 @end
 static NWNotificationDelegate *nwNotificationDelegate;
 static NSString *nwNotificationProcessOrigin;
-static NSString *const NWNotificationOwnerKey = @"netwiv.owner";
-static NSString *const NWNotificationOriginKey = @"netwiv.origin";
-static NSString *const NWNotificationForegroundKey = @"netwiv.foreground";
+static NSString *const NWNotificationOwnerKey = @NW_SCHEME ".owner";
+static NSString *const NWNotificationOriginKey = @NW_SCHEME ".origin";
+static NSString *const NWNotificationForegroundKey = @NW_SCHEME ".foreground";
 static NSString *nw_notification_origin(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{ nwNotificationProcessOrigin = NSUUID.UUID.UUIDString; });

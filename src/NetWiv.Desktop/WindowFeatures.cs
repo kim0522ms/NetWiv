@@ -9,11 +9,18 @@ public sealed partial class DesktopWindow
     private readonly object snapshotGate = new();
     private long nativeSnapshotVersion;
     private long querySnapshotVersion;
+    /// <summary>Most recently published window state, or null before the first snapshot. Use GetSnapshotAsync to query the host.</summary>
     public WindowSnapshot? LastSnapshot => Volatile.Read(ref lastSnapshot);
+    /// <summary>Last snapshot in the normal state, or null if none was observed. Use it to preserve restore bounds while maximized.</summary>
     public WindowSnapshot? LastNormalSnapshot => Volatile.Read(ref lastNormalSnapshot);
+    /// <summary>Indicates that the window has closed. A pending request can still be vetoed.</summary>
     public bool IsClosed => Volatile.Read(ref closed) != 0;
+    /// <summary>Receives window changes on the dispatcher. Unsubscribe when the consumer is disposed.</summary>
     public event Action<WindowEvent>? Changed;
 
+    /// <summary>Registers a listener for window changes.</summary>
+    /// <returns>Dispose this handle to detach the listener.</returns>
+    /// <exception cref="ObjectDisposedException">The window has already closed.</exception>
     public IDisposable Subscribe(Action<WindowEvent> listener)
     {
         ArgumentNullException.ThrowIfNull(listener);
@@ -57,6 +64,8 @@ public sealed partial class DesktopWindow
         Changed = null;
     }
 
+    /// <summary>Queries the current host before using optional window operations.</summary>
+    /// <returns>The supported flags, or None when the host exposes no window features.</returns>
     public async ValueTask<WindowCapabilities> GetCapabilitiesAsync(CancellationToken beforeAdmission = default)
     {
         var host = await hostReady.Task.ConfigureAwait(false);
@@ -64,6 +73,7 @@ public sealed partial class DesktopWindow
             beforeAdmission).ConfigureAwait(false);
     }
 
+    /// <summary>Queries native window state. A newer native event takes precedence when updating LastSnapshot.</summary>
     public async ValueTask<WindowSnapshot> GetSnapshotAsync(CancellationToken beforeAdmission = default)
     {
         long nativeVersion, queryVersion;
@@ -93,18 +103,22 @@ public sealed partial class DesktopWindow
         Volatile.Write(ref lastSnapshot, snapshot);
     }
 
+    /// <summary>Requests client area size in logical units. Position uses physical coordinates.</summary>
     public ValueTask SetSizeAsync(LogicalSize size, CancellationToken beforeAdmission = default)
     {
         FeatureValidation.Size(size);
         return MutateFeatures(WindowCapabilities.None, host => host.SetClientSizeAsync(size), beforeAdmission);
     }
+    /// <summary>Requests physical screen coordinates. Check the Position capability before moving a window.</summary>
     public ValueTask SetPositionAsync(PhysicalPoint position, CancellationToken beforeAdmission = default) =>
         MutateFeatures(WindowCapabilities.Position, host => host.SetPositionAsync(position), beforeAdmission);
+    /// <summary>Applies validated size limits. Requires the SizeConstraints capability.</summary>
     public ValueTask SetSizeConstraintsAsync(WindowSizeConstraints constraints, CancellationToken beforeAdmission = default)
     {
         FeatureValidation.Constraints(constraints);
         return MutateFeatures(WindowCapabilities.SizeConstraints, host => host.SetSizeConstraintsAsync(constraints), beforeAdmission);
     }
+    /// <summary>Checks Minimize, Maximize or Fullscreen support for the requested state before dispatch.</summary>
     public ValueTask SetStateAsync(WindowState state, CancellationToken beforeAdmission = default)
     {
         if (!Enum.IsDefined(state)) throw new ArgumentOutOfRangeException(nameof(state));
@@ -117,20 +131,29 @@ public sealed partial class DesktopWindow
         };
         return MutateFeatures(capability, host => host.SetStateAsync(state), beforeAdmission);
     }
+    /// <summary>Shows or hides the window without closing it. Requires the Visibility capability.</summary>
     public ValueTask SetVisibleAsync(bool visible, CancellationToken beforeAdmission = default) =>
         MutateFeatures(WindowCapabilities.Visibility, host => host.SetVisibleAsync(visible), beforeAdmission);
+    /// <summary>Requests native window decorations. Requires the Decorations capability.</summary>
     public ValueTask SetDecorationsAsync(bool decorated, CancellationToken beforeAdmission = default) =>
         MutateFeatures(WindowCapabilities.Decorations, host => host.SetDecorationsAsync(decorated), beforeAdmission);
+    /// <summary>Controls whether the user can resize the window. Requires the Resizable capability.</summary>
     public ValueTask SetResizableAsync(bool resizable, CancellationToken beforeAdmission = default) =>
         MutateFeatures(WindowCapabilities.Resizable, host => host.SetResizableAsync(resizable), beforeAdmission);
+    /// <summary>Requests topmost placement. Requires the AlwaysOnTop capability.</summary>
     public ValueTask SetAlwaysOnTopAsync(bool alwaysOnTop, CancellationToken beforeAdmission = default) =>
         MutateFeatures(WindowCapabilities.AlwaysOnTop, host => host.SetAlwaysOnTopAsync(alwaysOnTop), beforeAdmission);
+    /// <summary>Changes the enabled state without changing visibility. Requires the Enabled capability.</summary>
     public ValueTask SetEnabledAsync(bool enabled, CancellationToken beforeAdmission = default) =>
         MutateFeatures(WindowCapabilities.Enabled, host => host.SetEnabledAsync(enabled), beforeAdmission);
+    /// <summary>Controls focus eligibility. Use FocusAsync to request focus after enabling it.</summary>
     public ValueTask SetFocusableAsync(bool focusable, CancellationToken beforeAdmission = default) =>
         MutateFeatures(WindowCapabilities.Focusable, host => host.SetFocusableAsync(focusable), beforeAdmission);
+    /// <summary>Requests native centering. Requires the Position capability.</summary>
     public ValueTask CenterAsync(CancellationToken beforeAdmission = default) =>
         MutateFeatures(WindowCapabilities.Position, host => host.CenterAsync(), beforeAdmission);
+    /// <summary>Applies a window effect after checking the Effects capability.</summary>
+    /// <exception cref="NotSupportedException">The backend does not support effects.</exception>
     public ValueTask SetEffectsAsync(WindowEffect effect, CancellationToken beforeAdmission = default)
     {
         if (!Enum.IsDefined(effect)) throw new ArgumentOutOfRangeException(nameof(effect));

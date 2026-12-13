@@ -10,6 +10,7 @@
     <_NetWivDesktopTaskAssembly Condition="!Exists('$(_NetWivDesktopTaskAssembly)')">$(MSBuildThisFileDirectory)../bin/$(Configuration)/net8.0/NetWiv.Desktop.Sdk.dll</_NetWivDesktopTaskAssembly>
   </PropertyGroup>
   <UsingTask TaskName="NetWiv.Desktop.Sdk.StageDesktopAssets" AssemblyFile="$(_NetWivDesktopTaskAssembly)" />
+  <UsingTask TaskName="NetWiv.Desktop.Sdk.PrepareWhiteLabelAssemblies" AssemblyFile="$(_NetWivDesktopTaskAssembly)" />
   <UsingTask TaskName="NetWiv.Desktop.Sdk.DesktopBuildMetadata" AssemblyFile="$(_NetWivDesktopTaskAssembly)" />
   <UsingTask TaskName="NetWiv.Desktop.Sdk.ExportDesktopFrontend" AssemblyFile="$(_NetWivDesktopTaskAssembly)" />
   <UsingTask TaskName="NetWiv.Desktop.Sdk.StageDesktopResources" AssemblyFile="$(_NetWivDesktopTaskAssembly)" />
@@ -68,11 +69,48 @@
       <Output TaskParameter="Icon" PropertyName="ApplicationIcon" Condition="'$(RuntimeIdentifier)' == 'win-x64'" />
     </NetWiv.Desktop.Sdk.DesktopBuildMetadata>
     <PropertyGroup><NetWivDesktopFrontendOutput Condition="'$(_NetWivConfiguredFrontendOutput)' != ''">$(_NetWivConfiguredFrontendOutput)</NetWivDesktopFrontendOutput></PropertyGroup>
+    <PropertyGroup Condition="'$(_NetWivWhiteLabel)' == 'true'">
+      <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+    </PropertyGroup>
   </Target>
   <Target Name="NetWivStageDesktopBuildAssets" AfterTargets="CopyFilesToOutputDirectory" Condition="'$(DesignTimeBuild)' != 'true' and '$(IsCrossTargetingBuild)' != 'true' and '$(NetWivGenerateFrontendOnly)' != 'true'">
     <NetWiv.Desktop.Sdk.StageDesktopAssets SourceDirectory="$(NetWivAssetsDirectory)" DestinationDirectory="$(TargetDir)wwwroot" Condition="'$(Configuration)' != 'Debug' or '$(NetWivSkipLocalAssets)' != 'true'" />
   </Target>
+  <Target Name="NetWivWhiteLabelBundle" AfterTargets="PrepareForBundle" Condition="'$(_NetWivWhiteLabel)' == 'true' and '$(PublishSingleFile)' == 'true'">
+    <NetWiv.Desktop.Sdk.PrepareWhiteLabelAssemblies Inputs="@(FilesToBundle)" Bundle="true" OutputDirectory="$(IntermediateOutputPath)white-label-bundle">
+      <Output TaskParameter="Outputs" ItemName="_NetWivBundleFiles" />
+    </NetWiv.Desktop.Sdk.PrepareWhiteLabelAssemblies>
+    <ItemGroup>
+      <FilesToBundle Remove="@(FilesToBundle)" />
+      <FilesToBundle Include="@(_NetWivBundleFiles)" />
+    </ItemGroup>
+  </Target>
+  <Target Name="NetWivWhiteLabelNative" AfterTargets="ComputeIlcCompileInputs" DependsOnTargets="NetWivDesktopBuildMetadata"
+          Condition="'$(PublishAot)' == 'true'">
+    <ItemGroup Condition="'$(_NetWivWhiteLabel)' == 'true'">
+      <LinkerArg Include="/PDBALTPATH:%25_FILE%25" Condition="'$(OS)' == 'Windows_NT'" />
+    </ItemGroup>
+    <NetWiv.Desktop.Sdk.PrepareWhiteLabelAssemblies Inputs="@(IlcCompileInput)" OutputDirectory="$(IntermediateOutputPath)white-label"
+        Condition="'$(_NetWivWhiteLabel)' == 'true'">
+      <Output TaskParameter="Outputs" ItemName="_NeutralInputs" />
+    </NetWiv.Desktop.Sdk.PrepareWhiteLabelAssemblies>
+    <NetWiv.Desktop.Sdk.PrepareWhiteLabelAssemblies Inputs="@(IlcReference)" OutputDirectory="$(IntermediateOutputPath)white-label"
+        Condition="'$(_NetWivWhiteLabel)' == 'true'">
+      <Output TaskParameter="Outputs" ItemName="_NeutralReferences" />
+    </NetWiv.Desktop.Sdk.PrepareWhiteLabelAssemblies>
+    <ItemGroup Condition="'$(_NetWivWhiteLabel)' == 'true'">
+      <IlcCompileInput Remove="@(IlcCompileInput)" />
+      <IlcCompileInput Include="@(_NeutralInputs)" />
+      <IlcReference Remove="@(IlcReference)" />
+      <IlcReference Include="@(_NeutralReferences)" />
+    </ItemGroup>
+  </Target>
   <Target Name="NetWivWhiteLabelFiles" AfterTargets="ComputeResolvedFilesToPublishList" DependsOnTargets="NetWivDesktopBuildMetadata">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+          Condition="('%(ResolvedFileToPublish.RelativePath)' == 'libdesktop-apple.dylib' and '$(_NetWivWhiteLabel)' != 'true')
+                  or ('%(ResolvedFileToPublish.RelativePath)' == 'libnetwiv-apple.dylib' and '$(_NetWivWhiteLabel)' == 'true')" />
+    </ItemGroup>
     <Error Condition="'$(_NetWivWhiteLabel)' == 'true' and '$(PublishAot)' != 'true' and '$(PublishSingleFile)' != 'true'"
            Text="deployment.whiteLabel requires managed single-file publishing. Use netwiv build or pass -p:PublishSingleFile=true to dotnet publish." />
     <ItemGroup Condition="'$(_NetWivWhiteLabel)' == 'true'">
@@ -85,11 +123,8 @@
                   or '%(ResolvedFileToPublish.FullPath)' == '$(NetWivConfigPath)'" />
       <ResolvedFileToPublish Remove="@(_NetWivBuildInput)" />
       <!-- Keep symbols in the build tree. Single-file publishing leaves referenced PDBs loose. -->
-      <_NetWivSymbols Include="@(ResolvedFileToPublish)" Condition="$([System.String]::Copy('%(ResolvedFileToPublish.Filename)').StartsWith('NetWiv.')) and '%(ResolvedFileToPublish.Extension)' == '.pdb'" />
+      <_NetWivSymbols Include="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Extension)' == '.pdb' or '%(ResolvedFileToPublish.Extension)' == '.dbg' or '%(ResolvedFileToPublish.Extension)' == '.dSYM'" />
       <ResolvedFileToPublish Remove="@(_NetWivSymbols)" />
-      <ResolvedFileToPublish Condition="'%(ResolvedFileToPublish.RelativePath)' == 'libnetwiv-apple.dylib'">
-        <RelativePath>libdesktop-apple.dylib</RelativePath>
-      </ResolvedFileToPublish>
       <ResolvedFileToPublish Condition="'%(ResolvedFileToPublish.RelativePath)' == 'NetWiv.Desktop.Blazor.MIT.txt'">
         <RelativePath>Blazor.MIT.txt</RelativePath>
       </ResolvedFileToPublish>
@@ -99,9 +134,13 @@
     </ItemGroup>
   </Target>
   <Target Name="NetWivStageDesktopPublishAssets" AfterTargets="Publish" Condition="'$(DesignTimeBuild)' != 'true' and '$(IsCrossTargetingBuild)' != 'true' and '$(NetWivGenerateFrontendOnly)' != 'true'">
+    <PropertyGroup>
+      <_NetWivExecutable Condition="'$(PublishAot)' == 'true'">$(TargetName)$(NativeBinaryExt)</_NetWivExecutable>
+      <_NetWivExecutable Condition="'$(PublishSingleFile)' == 'true'">$(PublishedSingleFileName)</_NetWivExecutable>
+    </PropertyGroup>
     <NetWiv.Desktop.Sdk.StageDesktopAssets SourceDirectory="$(NetWivAssetsDirectory)" DestinationDirectory="$(PublishDir)wwwroot" WhiteLabel="$(_NetWivWhiteLabel)" Condition="'$(Configuration)' != 'Debug' or '$(NetWivSkipLocalAssets)' != 'true'" />
     <NetWiv.Desktop.Sdk.StageDesktopResources ConfigurationPath="$(NetWivConfigPath)" ApplicationDirectory="$(NetWivApplicationRoot)" DestinationDirectory="$(PublishDir)" />
-    <NetWiv.Desktop.Sdk.WriteDesktopDeploymentManifest PublishDirectory="$(PublishDir)" RuntimeIdentifier="$(RuntimeIdentifier)" HostRuntimeIdentifier="$(NETCoreSdkRuntimeIdentifier)" RuntimeReferences="@(ReferencePath)" WhiteLabel="$(_NetWivWhiteLabel)" />
+    <NetWiv.Desktop.Sdk.WriteDesktopDeploymentManifest PublishDirectory="$(PublishDir)" RuntimeIdentifier="$(RuntimeIdentifier)" HostRuntimeIdentifier="$(NETCoreSdkRuntimeIdentifier)" RuntimeReferences="@(ReferencePath)" WhiteLabel="$(_NetWivWhiteLabel)" Executable="$(_NetWivExecutable)" />
   </Target>
   <ItemGroup>
     <Watch Include="$(NetWivAssetsDirectory)/**/*" />

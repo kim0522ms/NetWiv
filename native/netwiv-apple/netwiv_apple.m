@@ -297,7 +297,7 @@ _Static_assert(sizeof(nw_apple_window_snapshot) == 88, "Window snapshot ABI layo
 _Static_assert(offsetof(nw_apple_window_snapshot, focusable) == 84, "Window focus policy ABI offset");
 _Static_assert(sizeof(nw_apple_webview_snapshot) == 24, "WebView snapshot ABI layout");
 _Static_assert(sizeof(nw_apple_monitor) == 80, "Monitor ABI layout");
-uint32_t nw_apple_abi_version(void) { return 8; }
+uint32_t nw_apple_abi_version(void) { return 9; }
 int nw_apple_is_main_thread(void) { return NSThread.isMainThread ? 1 : 0; }
 void *nw_apple_application_create(nw_wake_callback callback, nw_application_callback events, void *context) {
     if (!NSThread.isMainThread) return NULL;
@@ -503,6 +503,27 @@ const uint8_t *nw_apple_task_body(void *task, size_t *length, int *has_stream) {
     *length = request.HTTPBody.length;
     *has_stream = request.HTTPBodyStream ? 1 : 0;
     return request.HTTPBody.bytes;
+}
+void *nw_apple_task_body_stream(void *task) {
+    NSURLRequest *request = ((__bridge id<WKURLSchemeTask>)task).request;
+    NSInputStream *stream = request.HTTPBodyStream;
+    if (!stream && request.HTTPBody) stream = [NSInputStream inputStreamWithData:request.HTTPBody];
+    return (__bridge_retained void *)stream;
+}
+intptr_t nw_apple_body_read(void *body, uint8_t *buffer, size_t count) {
+    @autoreleasepool {
+        @try {
+            NSInputStream *stream = (__bridge NSInputStream *)body;
+            if (stream.streamStatus == NSStreamStatusNotOpen) [stream open];
+            return [stream read:buffer maxLength:count];
+        } @catch (NSException *exception) { return -1; }
+    }
+}
+void nw_apple_body_close(void *body) {
+    @autoreleasepool {
+        NSInputStream *stream = (__bridge_transfer NSInputStream *)body;
+        @try { [stream close]; } @catch (NSException *exception) { }
+    }
 }
 int nw_apple_task_response(void *task, int status, const char *content_type, const char *headers) {
     NW_OPERATION(

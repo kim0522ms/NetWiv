@@ -179,7 +179,7 @@ the prior delegate only while it still owns the slot. Per-request foreground
 policy survives the submitting service's disposal while that broker remains
 installed. After the last service releases it, the host's restored delegate
 controls any requests still queued in the OS. Notification activation is
-not provided by these options. All macOS consumers need the matching Apple ABI 8.
+not provided by these options. All macOS consumers need the matching Apple ABI 9.
 Linux tray, notifications and Wayland global shortcuts depend on the relevant
 session services; Wayland shortcut registration is asynchronous and may require
 user consent. macOS services require the main thread and matching Apple shim.

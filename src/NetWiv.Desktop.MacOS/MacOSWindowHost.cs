@@ -272,17 +272,14 @@ internal sealed partial class MacOSWindowHost : IWindowHost, IWebViewHost, INati
         {
             var bytes = AppleNative.TaskBody(pointer, out var length, out var hasStream);
             if (hasStream != 0 || length > MaximumBodyBytes)
-            {
-                _backend.Dispatcher.PostSystem(() => FailTaskOnUi(pending));
-                return;
-            }
-            var body = new ReadOnlySpan<byte>((void*)bytes, checked((int)length)).ToArray();
+                pending.Body = new MacRequestStream(AppleNative.TaskBodyStream(pointer));
+            var body = pending.Body is null ? new ReadOnlySpan<byte>((void*)bytes, checked((int)length)).ToArray() : [];
             var headers = AppleNative.TaskHeaders(pointer);
             IReadOnlyList<KeyValuePair<string, string>> headerValues;
             try { headerValues = ParseHeaders(Copy(headers)); }
             finally { AppleNative.StringFree(headers); }
             var request = new ResourceRequest(new Uri(uri), method,
-                headerValues, body);
+                headerValues, body) { BodyStream = pending.Body };
             _backend.Dispatcher.PostSystem(() => { if (IsRegistered(pending)) _ = RespondAsync(pending, request); });
         }
         catch
@@ -295,49 +292,67 @@ internal sealed partial class MacOSWindowHost : IWindowHost, IWebViewHost, INati
     private async Task RespondAsync(PendingResource pending, ResourceRequest request)
     {
         using var execution = UiExecutionContext.Suppress();
-        ResourceResponse response;
+        var token = pending.Cancellation.Token;
         try
         {
-            response = _options.ResourceHandler is null
-                ? new ResourceResponse(404, "text/plain", ReadOnlyMemory<byte>.Empty)
-                : await _options.ResourceHandler(request, pending.Cancellation.Token).ConfigureAwait(false);
-            if (response.Body.Length > MaximumBodyBytes)
-                throw new InvalidOperationException("WKWebView response exceeds its bounded buffer.");
+            ResourceResponse response;
+            using (pending.Body)
+            {
+                if (pending.Body is not null) await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+                token.ThrowIfCancellationRequested();
+                response = _options.ResourceHandler is null
+                    ? new ResourceResponse(404, "text/plain", ReadOnlyMemory<byte>.Empty)
+                    : await _options.ResourceHandler(request, token).ConfigureAwait(false);
+            }
+            await using var stream = response.BodyStream;
+            bool head = string.Equals(pending.Method, "HEAD", StringComparison.OrdinalIgnoreCase);
+            var headers = EncodeHeaders(response, response.RepresentationLength(head));
+            if (!await _backend.Dispatcher.InvokeSystemAsync(() =>
+                IsRegistered(pending) && AppleNative.TaskResponse(pending.Pointer, response.Status, response.ContentType, headers) != 0,
+                token).ConfigureAwait(false)) throw new IOException("Failed to send WKWebView response headers.");
+            if (!head)
+            {
+                if (stream is not null)
+                {
+                    await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+                    await response.CopyStreamAsync(SendAsync, token).ConfigureAwait(false);
+                }
+                else
+                {
+                    var remaining = response.Body;
+                    while (!remaining.IsEmpty)
+                    {
+                        int size = Math.Min(64 * 1024, remaining.Length);
+                        await SendAsync(remaining[..size], token).ConfigureAwait(false);
+                        remaining = remaining[size..];
+                    }
+                }
+            }
+            _backend.Dispatcher.PostSystem(() =>
+            {
+                if (!IsRegistered(pending)) return;
+                AppleNative.TaskFinish(pending.Pointer);
+                StopTaskOnUi(pending.Pointer, pending.Generation);
+            });
         }
         catch
         {
             try { _backend.Dispatcher.PostSystem(() => FailTaskOnUi(pending)); }
             catch (InvalidOperationException error) { if (!_backend.IsStopping) _backend.CallbackFailed(error); }
-            return;
         }
-        try { _backend.Dispatcher.PostSystem(() => CompleteTaskOnUi(pending, response)); }
-        catch (InvalidOperationException error) { if (!_backend.IsStopping) _backend.CallbackFailed(error); }
+
+        async ValueTask SendAsync(ReadOnlyMemory<byte> chunk, CancellationToken cancellation)
+        {
+            if (!await _backend.Dispatcher.InvokeSystemAsync(() => SendDataOnUi(pending, chunk), cancellation).ConfigureAwait(false))
+                throw new IOException("WKWebView stopped reading the resource.");
+        }
     }
 
-    private unsafe void CompleteTaskOnUi(PendingResource pending, ResourceResponse response)
+    private unsafe bool SendDataOnUi(PendingResource pending, ReadOnlyMemory<byte> chunk)
     {
-        if (!IsRegistered(pending)) return;
-        var headers = EncodeHeaders(response, pending.Method);
-        if (AppleNative.TaskResponse(pending.Pointer, response.Status, response.ContentType, headers) == 0)
-        {
-            FailTaskOnUi(pending);
-            return;
-        }
-        if (!IsRegistered(pending)) return;
-        if (!string.Equals(pending.Method, "HEAD", StringComparison.OrdinalIgnoreCase))
-        {
-            fixed (byte* bytes = response.Body.Span)
-            {
-                if (AppleNative.TaskData(pending.Pointer, bytes, (nuint)response.Body.Length) == 0)
-                {
-                    FailTaskOnUi(pending);
-                    return;
-                }
-            }
-        }
-        if (!IsRegistered(pending)) return;
-        AppleNative.TaskFinish(pending.Pointer);
-        StopTaskOnUi(pending.Pointer, pending.Generation);
+        if (!IsRegistered(pending)) return false;
+        fixed (byte* bytes = chunk.Span)
+            return AppleNative.TaskData(pending.Pointer, bytes, (nuint)chunk.Length) != 0;
     }
 
     private bool IsRegistered(PendingResource pending) => _native != 0 &&
@@ -355,6 +370,7 @@ internal sealed partial class MacOSWindowHost : IWindowHost, IWebViewHost, INati
         if (!_requests.TryGetValue(pointer, out var pending) ||
             expectedGeneration is { } generation && pending.Generation != generation) return;
         _requests.Remove(pointer);
+        pending.Body?.Dispose();
         _ = CancelAsync(pending.Cancellation);
         AppleNative.ObjectRelease(pointer);
     }
@@ -374,7 +390,7 @@ internal sealed partial class MacOSWindowHost : IWindowHost, IWebViewHost, INati
             return new KeyValuePair<string, string>(line[..split], line[(split + 1)..]);
         }).ToArray();
 
-    private static string EncodeHeaders(ResourceResponse response, string method)
+    private static string EncodeHeaders(ResourceResponse response, long length)
     {
         if (response.Status is < 100 or > 599 || string.IsNullOrWhiteSpace(response.ContentType) ||
             response.ContentType.Any(character => character < ' ' || character == 127))
@@ -392,8 +408,6 @@ internal sealed partial class MacOSWindowHost : IWindowHost, IWebViewHost, INati
                 throw new NotSupportedException("WK response headers require unique token names and single-line values.");
             lines.Add(name + "\t" + value + "\n");
         }
-        var length = string.Equals(method, "HEAD", StringComparison.OrdinalIgnoreCase) ? response.HeadRepresentationLength ?? response.Body.Length : response.Body.Length;
-        if (length < 0) throw new ArgumentException("The representation length cannot be negative.", nameof(response));
         lines.Add("Content-Length\t" + length.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\n");
         return string.Concat(lines);
     }
@@ -489,5 +503,6 @@ internal sealed partial class MacOSWindowHost : IWindowHost, IWebViewHost, INati
         internal ulong Generation { get; } = generation;
         internal string Method { get; } = method;
         internal CancellationTokenSource Cancellation { get; } = new();
+        internal MacRequestStream? Body { get; set; }
     }
 }

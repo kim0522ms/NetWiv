@@ -112,6 +112,10 @@ const char *nw_apple_task_method(void *task);
 char *nw_apple_task_headers(void *task);
 void nw_apple_string_free(char *value);
 const uint8_t *nw_apple_task_body(void *task, size_t *length, int *has_stream);
+/* Return a retained, unopened stream. Read off the UI thread and close exactly once. */
+void *nw_apple_task_body_stream(void *task);
+intptr_t nw_apple_body_read(void *body, uint8_t *buffer, size_t count);
+void nw_apple_body_close(void *body);
 int nw_apple_task_response(void *task, int status, const char *content_type,
                            const char *headers);
 int nw_apple_task_data(void *task, const uint8_t *bytes, size_t length);
@@ -137,6 +141,7 @@ typedef void (*nw_apple_status_pointer_callback)(void *context, int64_t identifi
 void *nw_apple_services_create(nw_apple_action_callback action, nw_apple_completion_callback completion,
                               nw_apple_files_callback files, void *context);
 void nw_apple_services_release(void *services);
+int nw_apple_services_dock_progress(void *services, int state, double value);
 int nw_apple_services_about_set(void *services, nw_apple_about_callback callback);
 int nw_apple_services_about_cancel(void *services, uint64_t operation);
 void nw_apple_services_wake(void *services);

@@ -168,7 +168,12 @@ public sealed record DocumentActivation(string Epoch, string Capability, string 
 }
 
 public sealed record ResourceRequest(Uri Uri, string Method,
-    IReadOnlyList<KeyValuePair<string, string>> Headers, ReadOnlyMemory<byte> Body);
+    IReadOnlyList<KeyValuePair<string, string>> Headers, ReadOnlyMemory<byte> Body)
+{
+    /// <summary>WKWebView stream or large request body. Body is empty in this case.
+    /// Read during the handler call. The backend closes the stream when the handler returns.</summary>
+    public Stream? BodyStream { get; init; }
+}
 
 /// <summary>The backend retains Body until the engine has consumed the response.
 /// Handlers return the representation bytes for HEAD too; backends preserve its length and suppress transfer.</summary>
@@ -178,6 +183,43 @@ public sealed record ResourceResponse(int Status, string ContentType, ReadOnlyMe
     /// <summary>Optional nonnegative HEAD representation length without buffering its bytes.
     /// Backends ignore this value for other methods and always suppress HEAD body transfer.</summary>
     public long? HeadRepresentationLength { get; init; }
+
+    /// <summary>Single-use content transferred to the backend. Body is empty for streamed responses.</summary>
+    public Stream? BodyStream { get; private init; }
+    private long StreamLength { get; init; }
+    public long BodyLength => BodyStream is null ? Body.Length : StreamLength;
+
+    /// <summary>Transfer a readable stream at its current position. The backend reads exactly
+    /// length bytes, or none for HEAD, and disposes the stream on completion, failure or cancellation.</summary>
+    public static ResourceResponse FromStream(int status, string contentType, Stream body, long length,
+        IReadOnlyList<KeyValuePair<string, string>>? headers = null)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        if (!body.CanRead) throw new ArgumentException("The resource stream must be readable.", nameof(body));
+        ArgumentOutOfRangeException.ThrowIfNegative(length);
+        return new(status, contentType, default, headers) { BodyStream = body, StreamLength = length };
+    }
+
+    internal long RepresentationLength(bool head)
+    {
+        long length = head ? HeadRepresentationLength ?? BodyLength : BodyLength;
+        return length < 0 ? throw new InvalidDataException("A HEAD representation length cannot be negative.") : length;
+    }
+
+    internal async Task CopyStreamAsync(Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> write, CancellationToken token)
+    {
+        long remaining = BodyLength;
+        var buffer = new byte[(int)Math.Min(remaining, 64 * 1024)];
+        while (remaining > 0)
+        {
+            token.ThrowIfCancellationRequested();
+            int count = await BodyStream!.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)), token).ConfigureAwait(false);
+            if (count == 0) throw new EndOfStreamException("The resource ended before its declared length.");
+            token.ThrowIfCancellationRequested();
+            await write(buffer.AsMemory(0, count), token).ConfigureAwait(false);
+            remaining -= count;
+        }
+    }
 }
 
 public enum DesktopSessionState { Created, Starting, Running, Stopping, Stopped }

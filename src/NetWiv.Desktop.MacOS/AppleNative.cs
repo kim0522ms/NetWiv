@@ -75,6 +75,12 @@ internal static unsafe partial class AppleNative
     internal static partial void StringFree(nint value);
     [LibraryImport(Library, EntryPoint = "nw_apple_task_body")]
     internal static partial nint TaskBody(nint task, out nuint length, out int hasStream);
+    [LibraryImport(Library, EntryPoint = "nw_apple_task_body_stream")]
+    internal static partial nint TaskBodyStream(nint task);
+    [LibraryImport(Library, EntryPoint = "nw_apple_body_read")]
+    internal static partial nint BodyRead(nint body, byte* buffer, nuint count);
+    [LibraryImport(Library, EntryPoint = "nw_apple_body_close")]
+    internal static partial void BodyClose(nint body);
     [LibraryImport(Library, EntryPoint = "nw_apple_task_response", StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int TaskResponse(nint task, int status, string contentType, string headers);
     [LibraryImport(Library, EntryPoint = "nw_apple_task_data")]

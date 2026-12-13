@@ -2,9 +2,12 @@
 
 This arm64 macOS 12+ Objective-C shim forwards AppKit/WebKit delegate methods,
 copies WebKit response bytes into `NSData`, contains exceptions from task progress
-methods, and exposes C ABI version 8. Endpoint decoding, authorization policy,
+methods, and exposes C ABI version 9. Endpoint decoding, authorization policy,
 document authority and scheme-task ownership live in .NET. The native binary
 reply adapter holds only its exact view's transport lease and two frame copies.
+ABI 9 adds retained request streams for WKURLSchemeTask, with bounded reads
+off the AppKit thread. Rebuild both shim variants when upgrading.
+
 ABI 8 adds terminal navigation-failure forwarding for the exact active
 `WKNavigation`. Superseded navigation and explicit Stop callbacks do not revoke
 the surviving document. A failed provisional load preserves the authority of
@@ -123,9 +126,10 @@ Automatic status-item recovery following a system menu-bar service restart has
 no implemented public notification path and remains unverified/partial; visibility
 is not used as a speculative loss signal.
 
-Request-body streams, responses over the bounded 16 MiB buffer, more than 256
-simultaneous resource requests, and repeated response-header names fail rather
-than silently losing data. A task stopped by WebKit is invalidated immediately;
+Request streams and request bodies larger than 16 MiB use a handler-scoped
+stream. Responses can transfer a known-length stream or a buffer. Scheme task
+delivery is serialized in chunks of at most 64 KiB. More than 256 simultaneous
+resource requests and repeated response-header names fail explicitly. A task stopped by WebKit is invalidated immediately;
 asynchronous responses compare a managed generation before invoking any task
 progress method. WebKit owns task-to-document association: a navigation commit
 does not infer which pending task belongs to a replacement document, since its

@@ -3,18 +3,47 @@ using System.Runtime.InteropServices;
 
 namespace NetWiv.Desktop.Services;
 
-internal sealed class LinuxMenuDriver(IUiDispatcher dispatcher, Action<MenuSnapshot, long, nint>? showAbout = null) : IMenuDriver, IMenuActionDriver, IMenuPopupDriver
+internal sealed class LinuxMenuDriver(IUiDispatcher dispatcher, Action<MenuSnapshot, long, nint>? showAbout = null, bool x11 = false) : IMenuDriver, IMenuActionDriver, IMenuPopupDriver, IApplicationMenuDriver
 {
     private readonly IUiDispatcher ui = dispatcher;
+    private readonly Action? requestStop = (dispatcher as QueuedUiDispatcher)?.RequestApplicationStop;
+    private MenuSnapshot? applicationMenu;
+    private void AttachDefault(INativeWindowHandle window)
+    {
+        if (applicationMenu is null || live.ContainsKey(window.Handle)) return;
+        ReplaceWindows([new(window.Handle, window.Platform, applicationMenu)], append: true);
+    }
     private static readonly Dictionary<nint, LinuxMenuDriver> Owners = [];
     private readonly Dictionary<nint, Attachment> live = [];
     private readonly HashSet<Popup> popups = [];
+    public bool SupportsApplicationMenu => ui is QueuedUiDispatcher { TopLevels: not null };
     public IReadOnlySet<MenuAction> SupportedActions { get; } = new HashSet<MenuAction>
-    { MenuAction.Undo, MenuAction.Redo, MenuAction.Cut, MenuAction.Copy, MenuAction.Paste, MenuAction.SelectAll, MenuAction.Hide, MenuAction.Minimize, MenuAction.Maximize, MenuAction.Restore, MenuAction.CloseWindow }
-        .Concat(showAbout is null ? Array.Empty<MenuAction>() : new[] { MenuAction.About }).ToHashSet();
+    { MenuAction.Undo, MenuAction.Redo, MenuAction.Cut, MenuAction.Copy, MenuAction.Paste, MenuAction.SelectAll, MenuAction.Fullscreen, MenuAction.Hide, MenuAction.Minimize, MenuAction.Maximize, MenuAction.Restore, MenuAction.CloseWindow }
+        .Concat(showAbout is null ? Array.Empty<MenuAction>() : new[] { MenuAction.About })
+        .Concat(x11 && dispatcher is QueuedUiDispatcher { TopLevels: not null } ? new[] { MenuAction.BringAllToFront } : [])
+        .Concat(dispatcher is QueuedUiDispatcher { RequestApplicationStop: not null } ? new[] { MenuAction.Quit } : []).ToHashSet();
     public Action<long>? Activate { get; set; }
     public Action<nint>? WindowDestroyed { get; set; }
     public void Replace(IReadOnlyList<MenuAttachmentSnapshot> attachments)
+    {
+        var fallback = attachments.SingleOrDefault(a => a.Placement == MenuPlacement.Application)?.Menu;
+        var windows = attachments.Where(a => a.Placement == MenuPlacement.Window).ToDictionary(a => a.Window);
+        var pump = ui as QueuedUiDispatcher;
+        if (fallback is not null)
+        {
+            if (pump?.TopLevels is null) throw new NotSupportedException("Application menus require the GTK backend dispatcher.");
+            if (applicationMenu is null && pump.TopLevelAdded is not null)
+                throw new InvalidOperationException("An application menu already owns this dispatcher.");
+            foreach (var window in pump.TopLevels)
+                windows.TryAdd(window.Handle, new(window.Handle, window.Platform, fallback));
+        }
+        ReplaceWindows(windows.Values, append: false);
+        if (pump is not null && (applicationMenu is not null || fallback is not null))
+            pump.TopLevelAdded = fallback is null ? null : AttachDefault;
+        applicationMenu = fallback;
+    }
+
+    private void ReplaceWindows(IEnumerable<MenuAttachmentSnapshot> attachments, bool append)
     {
         var prepared = new Dictionary<nint, NativeMenu>();
         var added = new Dictionary<nint, Attachment>();
@@ -53,7 +82,7 @@ internal sealed class LinuxMenuDriver(IUiDispatcher dispatcher, Action<MenuSnaps
             if (attachment.Content != 0) LinuxNative.gtk_box_pack_start(attachment.Box, attachment.Content, 1, 1, 0);
             live.Add(attachment.Window, attachment);
         }
-        foreach (var window in live.Keys.ToArray())
+        foreach (var window in (append ? added.Keys.ToArray() : live.Keys.ToArray()))
         {
             var attachment = live[window];
             if (attachment.Menu is { } old)
@@ -99,22 +128,28 @@ internal sealed class LinuxMenuDriver(IUiDispatcher dispatcher, Action<MenuSnaps
             {
                 foreach (var entry in entries)
                 {
-                    if (entry.Options.Action != MenuAction.None && (!SupportedActions.Contains(entry.Options.Action) || window == 0 || entry.Submenu || entry.Separator))
+                    var action = entry.Options.Action;
+                    if (action != MenuAction.None && (!SupportedActions.Contains(action) || entry.Submenu || entry.Separator ||
+                        window == 0 && action is not (MenuAction.Quit or MenuAction.BringAllToFront)))
                         throw new NotSupportedException("The GTK menu action requires a supported action on a window menu or popup item.");
                     var enabled = parentEnabled && entry.Options.Enabled;
                     var path = new CommandPath(parentPath, entry.Id);
-                    var widget = entry.Separator ? LinuxNative.gtk_separator_menu_item_new() : entry.Submenu
+                    var widget = entry.Separator ? LinuxNative.gtk_separator_menu_item_new() : entry.Submenu || !(entry.Options.Checked || entry.Options.CheckOnActivate)
                         ? LinuxNative.gtk_menu_item_new_with_label(entry.Options.Text) : LinuxNative.gtk_check_menu_item_new_with_label(entry.Options.Text);
                     LinuxNative.gtk_menu_shell_append(menu, widget);
-                    if (!entry.Separator && entry.Options.Icon is { } icon)
+                    if (!entry.Separator && (entry.Options.Icon is not null || entry.Options.ThemeIcon is not null))
                     {
                         var oldLabel = LinuxNative.gtk_bin_get_child(widget);
                         if (oldLabel != 0) LinuxNative.gtk_container_remove(widget, oldLabel);
                         var content = LinuxNative.gtk_box_new(0, 6);
-                        var pixbuf = LinuxDesktopServices.CreatePixbuf(icon);
                         nint image;
-                        try { image = LinuxMenuNative.gtk_image_new_from_pixbuf(pixbuf); }
-                        finally { LinuxNative.g_object_unref(pixbuf); }
+                        if (entry.Options.Icon is { } icon)
+                        {
+                            var pixbuf = LinuxDesktopServices.CreatePixbuf(icon);
+                            try { image = LinuxMenuNative.gtk_image_new_from_pixbuf(pixbuf); }
+                            finally { LinuxNative.g_object_unref(pixbuf); }
+                        }
+                        else image = LinuxMenuNative.gtk_image_new_from_icon_name(entry.Options.ThemeIcon!, 1);
                         LinuxNative.gtk_box_pack_start(content, image, 0, 0, 0);
                         LinuxNative.gtk_box_pack_start(content, LinuxDialogNative.gtk_label_new(entry.Options.Text), 1, 1, 0);
                         LinuxNative.gtk_container_add(widget, content);
@@ -128,8 +163,8 @@ internal sealed class LinuxMenuDriver(IUiDispatcher dispatcher, Action<MenuSnaps
                     }
                     else if (!entry.Separator)
                     {
-                        LinuxNative.gtk_check_menu_item_set_active(widget, entry.Options.Checked ? 1 : 0);
-                        ConnectActivation(widget, entry.Id, entry.Options.Action, snapshot, window, enabled, path, projection);
+                        if (entry.Options.Checked) LinuxNative.gtk_check_menu_item_set_active(widget, 1);
+                        ConnectActivation(widget, entry.Id, entry.Options.Action, entry.Options.Checked || entry.Options.CheckOnActivate ? entry.Options.Checked : null, snapshot, window, enabled, path, projection);
                         if (entry.Options.Shortcut is { } shortcut && enabled)
                         {
                             var key = Resolve(shortcut);
@@ -146,10 +181,10 @@ internal sealed class LinuxMenuDriver(IUiDispatcher dispatcher, Action<MenuSnaps
         try { return new NativeMenu(Build(snapshot.Items, popup), group, projection); }
         catch { projection.Disposed = true; LinuxNative.g_object_unref(group); throw; }
     }
-    private unsafe void ConnectActivation(nint widget, long id, MenuAction action, MenuSnapshot snapshot, nint window,
+    private unsafe void ConnectActivation(nint widget, long id, MenuAction action, bool? checkState, MenuSnapshot snapshot, nint window,
         bool enabled, CommandPath path, Projection projection)
     {
-        var activation = new Activation(this, id, action, snapshot, window == 0 ? 0 : LinuxNative.g_object_ref(window), enabled, path, projection);
+        var activation = new Activation(this, id, action, checkState, snapshot, window == 0 ? 0 : LinuxNative.g_object_ref(window), enabled, path, projection);
         var root = GCHandle.ToIntPtr(GCHandle.Alloc(activation));
         if (LinuxNative.g_signal_connect_data(widget, "activate", (nint)(delegate* unmanaged[Cdecl]<nint, nint, void>)&Activated,
             root, (nint)(delegate* unmanaged[Cdecl]<nint, nint, void>)&ReleaseSignal, 0) == 0)
@@ -225,21 +260,24 @@ internal sealed class LinuxMenuDriver(IUiDispatcher dispatcher, Action<MenuSnaps
         }
         catch { popup.Dispose(); throw; }
     }
-    public void Dispose() { foreach (var popup in popups.ToArray()) popup.Dispose(); foreach (var window in live.Keys.ToArray()) Detach(window, false); }
-    private sealed record CommandPath(CommandPath? Parent, long Node);
+    public void Dispose()
+    {
+        if (applicationMenu is not null && ui is QueuedUiDispatcher pump) pump.TopLevelAdded = null;
+        applicationMenu = null;
+        foreach (var popup in popups.ToArray()) popup.Dispose();
+        foreach (var window in live.Keys.ToArray()) Detach(window, false);
+    }
     internal sealed class Projection { internal bool Disposed; }
-    private sealed record Activation(LinuxMenuDriver Driver, long Id, MenuAction Action, MenuSnapshot Snapshot, nint Window,
-        bool Enabled, CommandPath Path, Projection Projection);
+    private sealed record Activation(LinuxMenuDriver Driver, long Id, MenuAction Action, bool? CheckState, MenuSnapshot Snapshot, nint Window,
+        bool Enabled, CommandPath Path, Projection Projection)
+    {
+        public bool Restoring { get; set; }
+    }
 
     private static bool IsCurrent(Activation state, bool requireProjection = true)
     {
         if ((requireProjection && state.Projection.Disposed) || !state.Enabled || state.Snapshot.Root is not { Released: false } root) return false;
-        MenuContainer? Resolve(CommandPath path)
-        {
-            var parent = path.Parent is null ? root : Resolve(path.Parent);
-            return parent?.Children.FirstOrDefault(node => node.Id == path.Node && !node.Released && node.Options.Enabled);
-        }
-        return Resolve(state.Path) is MenuNode { IsSubmenu: false, IsSeparator: false } node && node.Options.Action == state.Action;
+        return state.Path.Matches(root, state.Action);
     }
     private sealed class Popup(LinuxMenuDriver owner, NativeMenu menu, nint parent, Action closed) : IDisposable
     {
@@ -269,12 +307,33 @@ internal sealed class LinuxMenuDriver(IUiDispatcher dispatcher, Action<MenuSnaps
             }
         }
     }
+    private void BringAllToFront(nint source)
+    {
+        var windows = ((QueuedUiDispatcher)ui).TopLevels!;
+        foreach (var target in windows.OrderBy(item => item.Handle == source).ToArray())
+        {
+            if (!windows.Contains(target) || target.Platform != "gtk3") continue;
+            var handle = target.Handle;
+            if (LinuxMenuNative.gtk_widget_get_mapped(handle) == 0) continue;
+            var native = LinuxMenuNative.gtk_widget_get_window(handle);
+            if (native != 0 && (LinuxMenuNative.gdk_window_get_state(native) & 2) == 0)
+                LinuxMenuNative.gdk_window_raise(native);
+        }
+    }
     private static void PerformAction(Activation state)
     {
         switch (state.Action)
         {
             case MenuAction.None: return;
+            case MenuAction.BringAllToFront: state.Driver.BringAllToFront(state.Window); return;
+            case MenuAction.Quit: state.Driver.requestStop!(); return;
             case MenuAction.About: state.Driver.ShowAbout(state.Snapshot, state.Id, state.Window); return;
+            case MenuAction.Fullscreen:
+                var window = LinuxMenuNative.gtk_widget_get_window(state.Window);
+                if (window == 0) throw new InvalidOperationException("Fullscreen requires a realized GTK window.");
+                if ((LinuxMenuNative.gdk_window_get_state(window) & 16) == 0) LinuxMenuNative.gtk_window_fullscreen(state.Window);
+                else LinuxMenuNative.gtk_window_unfullscreen(state.Window);
+                return;
             case MenuAction.Hide: LinuxMenuNative.gtk_widget_hide(state.Window); return;
             case MenuAction.Minimize: LinuxMenuNative.gtk_window_iconify(state.Window); return;
             case MenuAction.Maximize: LinuxMenuNative.gtk_window_maximize(state.Window); return;
@@ -325,6 +384,14 @@ internal sealed class LinuxMenuDriver(IUiDispatcher dispatcher, Action<MenuSnaps
         var state = (Activation)GCHandle.FromIntPtr(data).Target!;
         try
         {
+            // GTK toggles first. Keep the old projection until the shared transaction commits.
+            if (state.Restoring) return;
+            if (state.CheckState is bool previous)
+            {
+                state.Restoring = true;
+                try { LinuxNative.gtk_check_menu_item_set_active(widget, previous ? 1 : 0); }
+                finally { state.Restoring = false; }
+            }
             if (!IsCurrent(state) || LinuxAboutNative.gtk_widget_is_sensitive(widget) == 0) return;
             PerformAction(state);
             // Normal popup selection may retire its native projection before
@@ -352,7 +419,13 @@ internal static partial class LinuxMenuNative
 {
     [StructLayout(LayoutKind.Sequential)] internal struct Rectangle { internal int X, Y, Width, Height; }
     [LibraryImport(LinuxNative.Gtk)] internal static partial void gtk_box_reorder_child(nint box, nint child, int position);
+    [LibraryImport(LinuxNative.Gtk, StringMarshalling = StringMarshalling.Utf8)] internal static partial nint gtk_image_new_from_icon_name(string name, int size);
     [LibraryImport(LinuxNative.Gtk)] internal static partial nint gtk_image_new_from_pixbuf(nint pixbuf);
+    [LibraryImport(LinuxNative.Gtk)] internal static partial void gtk_window_fullscreen(nint window);
+    [LibraryImport(LinuxNative.Gtk)] internal static partial void gtk_window_unfullscreen(nint window);
+    [LibraryImport("libgdk-3.so.0")] internal static partial void gdk_window_raise(nint window);
+    [LibraryImport(LinuxNative.Gtk)] internal static partial int gtk_widget_get_mapped(nint widget);
+    [LibraryImport("libgdk-3.so.0")] internal static partial uint gdk_window_get_state(nint window);
     [LibraryImport(LinuxNative.Gtk)] internal static partial nint gtk_widget_get_window(nint widget);
     [LibraryImport(LinuxNative.Gtk)] internal static partial int gtk_widget_get_scale_factor(nint widget);
     [LibraryImport(LinuxNative.Gtk)] internal static partial void gtk_menu_popup_at_rect(nint menu, nint window, ref Rectangle rectangle, int rectangleAnchor, int menuAnchor, nint ev);

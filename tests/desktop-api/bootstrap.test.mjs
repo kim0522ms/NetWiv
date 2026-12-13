@@ -206,12 +206,15 @@ test('native reactivation replaces the bridge and closes old SDK calls', async (
 test('final native envelope size is checked after hidden capability injection', async () => {
   const h = document();
   const client = createDesktopClient(h.bridge);
-  // SDK preflight admits this JSON; the native capability makes it exceed 1 MiB.
+  // Include the hidden capability in admission without closing the bridge.
   const args = 'a'.repeat(1024 * 1024 - 180);
   const promise = client.invoke(defineEndpoint('echo'), args);
-  await assert.rejects(promise, { code: 'transport_error' });
+  await assert.rejects(promise, { code: 'message_too_large' });
   assert.equal(h.sent.length, 0);
-  await assert.rejects(client.invoke(defineEndpoint('echo'), null), { code: 'transport_error' });
+  const pending = client.invoke(defineEndpoint('large'), 'a'.repeat(1048576));
+  assert.equal(h.sent.length, 1);
+  h.bridge.receive({ type: 'result', version: 1, epoch: h.bridge.epoch, id: h.sent[0].id, ok: true, value: 42 });
+  assert.equal(await pending, 42);
 });
 
 test('production pagehide closes pending SDK calls and deactivates transport', async () => {

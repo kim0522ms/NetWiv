@@ -31,7 +31,7 @@ public sealed partial class MacDesktopServices : IDesktopServices
             throw new PlatformNotSupportedException("AppKit desktop services require macOS arm64.");
         this.dispatcher = dispatcher;
         VerifyAccess();
-        if (MacServiceNative.AbiVersion() != 8 || MacServiceNative.IsMainThread() == 0)
+        if (MacServiceNative.AbiVersion() != 9 || MacServiceNative.IsMainThread() == 0)
             throw new InvalidOperationException("AppKit services require the matching Apple shim ABI on the process main thread.");
         if (sizeof(MacServiceNative.StatusPointerData) != 64)
             throw new InvalidOperationException("The AppKit status pointer callback layout does not match.");
@@ -219,6 +219,16 @@ public sealed partial class MacDesktopServices : IDesktopServices
         static int Round(double value) => checked((int)Math.Round(value, MidpointRounding.AwayFromZero));
     }
 
+    /// <summary>Shows application-wide progress on the Dock icon. None restores the icon.</summary>
+    public void SetDockProgress(TaskbarProgress progress)
+    {
+        VerifyAccess();
+        ArgumentNullException.ThrowIfNull(progress);
+        if (!Enum.IsDefined(progress.State) || !double.IsFinite(progress.Value) || progress.Value is < 0 or > 1)
+            throw new ArgumentOutOfRangeException(nameof(progress));
+        MacMenuDriver.Check(MacServiceNative.DockProgress(sink, (int)progress.State, progress.Value), "Dock progress");
+    }
+
     private void VerifyThread()
     {
         if (!dispatcher.CheckAccess()) throw new InvalidOperationException("AppKit services require the owning UI dispatcher.");
@@ -401,7 +411,7 @@ public sealed class MacTrayIcon : IInteractiveDesktopTrayIcon
     internal MenuRoot? Menu { get; set; }
     internal IDisposable? MenuReference;
     internal TrayMenuPolicy MenuPolicy { get; set; }
-    public TrayInteractionCapabilities InteractionCapabilities { get; } = new(true, true, false, true, true);
+    public TrayInteractionCapabilities InteractionCapabilities { get; } = new(true, true, true, true, true);
     public event Action<TrayActivation>? Activated;
     public event Action<TrayPointerEvent>? PointerEvent;
     internal void Raise(TrayActivation activation) => Activated?.Invoke(activation);

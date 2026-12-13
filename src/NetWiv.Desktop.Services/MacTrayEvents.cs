@@ -39,7 +39,7 @@ internal static class MacTrayEvents
     {
         TrayMenuPolicy.None => false,
         TrayMenuPolicy.ContextOnly => pointer.Kind == TrayPointerEventKind.ContextMenu,
-        TrayMenuPolicy.PrimaryAndContext => pointer.Kind == TrayPointerEventKind.ContextMenu ||
+        TrayMenuPolicy.PrimaryAndContext => pointer.Kind is TrayPointerEventKind.ContextMenu or TrayPointerEventKind.KeyboardActivate ||
             pointer.Kind is TrayPointerEventKind.Click or TrayPointerEventKind.DoubleClick &&
             pointer.Button == TrayPointerButton.Left && pointer.State == TrayPointerButtonState.Released,
         _ => throw new ArgumentOutOfRangeException(nameof(policy))

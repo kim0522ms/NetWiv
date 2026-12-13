@@ -22,12 +22,10 @@ internal sealed partial class DocumentSession
         {
             request.Token.ThrowIfCancellationRequested();
             var context = CreateContext(request, origin);
-            args = await permissions.ApplyRequestPolicyAsync(request.EndpointId, args, context, request.Token).ConfigureAwait(false);
+            args = await permissions.ApplyRequestPolicyAsync(request.EndpointId, args, context, request.Token, endpoint.Limits.RequestBytes).ConfigureAwait(false);
             ValidateRequest(request);
-            if (!request.Upload!.Activate()) throw new OperationCanceledException();
-            await SendAsync(request.Epoch, UploadControl("upload-ready", request, null)).ConfigureAwait(false);
-            request.Token.ThrowIfCancellationRequested();
-            value = await endpoint.Upload!(args, request.Upload, context, request.Token).ConfigureAwait(false);
+            await StartUploadAsync(request).ConfigureAwait(false);
+            value = await endpoint.Upload!(args, request.Upload!, context, request.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (request.CancellationRequested) { error = "cancelled"; }
         catch (JsonException) { error = "invalid_arguments"; }
@@ -44,6 +42,13 @@ internal sealed partial class DocumentSession
         request.Dispose();
         if (deliver) await SendResultAsync(request, value, error).ConfigureAwait(false);
         else value?.Dispose();
+    }
+
+    private async ValueTask StartUploadAsync(Request request)
+    {
+        if (!request.Upload!.Activate()) throw new OperationCanceledException();
+        await SendAsync(request.Epoch, UploadControl("upload-ready", request, null)).ConfigureAwait(false);
+        ValidateRequest(request);
     }
 
     private async ValueTask UploadConsumedAsync(Request request, long sequence)

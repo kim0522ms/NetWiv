@@ -2,9 +2,13 @@
 
 This arm64 macOS 12+ Objective-C shim forwards AppKit/WebKit delegate methods,
 copies WebKit response bytes into `NSData`, contains exceptions from task progress
-methods, and exposes C ABI version 8. Endpoint decoding, authorization policy,
+methods, and exposes C ABI version 9. Endpoint decoding, authorization policy,
 document authority and scheme-task ownership live in .NET. The native binary
 reply adapter holds only its exact view's transport lease and two frame copies.
+ABI 9 adds retained request streams for WKURLSchemeTask, with bounded reads
+off the AppKit thread. It also configures page scripts, zoom keys and Safari
+inspection for each WKWebView. Rebuild both shim variants when upgrading.
+
 ABI 8 adds terminal navigation-failure forwarding for the exact active
 `WKNavigation`. Superseded navigation and explicit Stop callbacks do not revoke
 the surviving document. A failed provisional load preserves the authority of
@@ -46,8 +50,12 @@ clang nor Cargo. Cross-platform managed source builds can run without the shim.
 The backend supports shared ephemeral website data stores and named persistent
 OS-managed stores on macOS 14 or later. Persistent stores require an application
 identity; the profile identifier is scoped to that identity. Custom profile
-directories, language/proxy/extra-browser-argument overrides, and opening or
-closing developer inspection through private WebKit APIs are unsupported.
+directories, language overrides and additional browser arguments are unsupported.
+On macOS 14 or later, a context can use an HTTP CONNECT, HTTPS CONNECT or
+SOCKS5 proxy. Run `--proxy-routing` to check HTTP CONNECT and SOCKS5 page
+loads and the start of a TLS handshake to an HTTPS proxy. On macOS 13.3 or
+later, enable `DevTools` to permit inspection from Safari's Develop menu.
+There is no direct inspector control through private WebKit APIs.
 The managed adapters expose window state and geometry, child webviews with
 reparenting, monitors and activation, browsing-data removal, public cursor and
 window interaction APIs, webview appearance and the AppKit print dialog.
@@ -123,9 +131,10 @@ Automatic status-item recovery following a system menu-bar service restart has
 no implemented public notification path and remains unverified/partial; visibility
 is not used as a speculative loss signal.
 
-Request-body streams, responses over the bounded 16 MiB buffer, more than 256
-simultaneous resource requests, and repeated response-header names fail rather
-than silently losing data. A task stopped by WebKit is invalidated immediately;
+Request streams and request bodies larger than 16 MiB use a handler-scoped
+stream. Responses can transfer a known-length stream or a buffer. Scheme task
+delivery is serialized in chunks of at most 64 KiB. More than 256 simultaneous
+resource requests and repeated response-header names fail explicitly. A task stopped by WebKit is invalidated immediately;
 asynchronous responses compare a managed generation before invoking any task
 progress method. WebKit owns task-to-document association: a navigation commit
 does not infer which pending task belongs to a replacement document, since its

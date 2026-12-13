@@ -10,6 +10,7 @@
     <PackageReference Include="Microsoft.Build.Framework" Version="17.11.48" PrivateAssets="all" ExcludeAssets="runtime" />
     <PackageReference Include="Microsoft.Build.Utilities.Core" Version="17.11.48" PrivateAssets="all" ExcludeAssets="runtime" />
     <Compile Include="../NetWiv.Toolchain/AssetPipeline.cs" Link="AssetPipeline.cs" />
+    <Compile Include="../NetWiv.Toolchain/WhiteLabel.cs" Link="WhiteLabel.cs" />
     <Compile Include="../NetWiv.Toolchain/DesktopConfiguration.cs" Link="DesktopConfiguration.cs" />
     <Compile Include="../NetWiv.Toolchain/DeploymentConfiguration.cs" Link="DeploymentConfiguration.cs" />
     <Compile Include="../NetWiv.Toolchain/DeploymentResources.cs" Link="DeploymentResources.cs" />

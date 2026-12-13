@@ -92,9 +92,12 @@ internal static class MacFileAssetChecks
                     // Navigation must cancel the handler and revoke its document grants.
                     await window.WebView.EvaluateAsync("void fetch(" + Quote(replacement.Uri) + ",{headers:{'X-Synthetic-Hold':'1'}}).catch(()=>{});");
                     await main.HeldStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    await window.WebView.EvaluateAsync("void fetch('/stalled').then(r=>r.arrayBuffer()).catch(()=>{});");
+                    await main.Stalled.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
                     await window.NavigateAsync(new Uri(session.LocalAssetBase, "after.html"));
                     await Report(window.WebView, "ready");
                     await main.HeldCancelled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    await Task.WhenAll(main.Stalled.Cancelled.Task, main.Stalled.Closed.Task).WaitAsync(TimeSpan.FromSeconds(10));
                     main.ReleaseHeld.TrySetResult();
                     await main.HeldReturned.Task.WaitAsync(TimeSpan.FromSeconds(10));
                     using var fresh = main.Files.Grant(dataPath, window.WebView.DocumentLifetime);
@@ -135,12 +138,28 @@ internal static class MacFileAssetChecks
 
     private sealed class FilePage(Uri origin, int maximumOpenFiles) : IDisposable
     {
+        internal readonly LargeResourceStream Stalled = new(hold: true);
         internal readonly FileAssetRegistry Files = new(origin, maximumOpenFiles, maximumRangeBytes: 4, maximumWholeFileBytes: 256);
         internal readonly TaskCompletionSource HeldStarted = Signal(), HeldCancelled = Signal(), HeldReturned = Signal(), ReleaseHeld = Signal();
         internal readonly TaskCompletionSource<int> ForeignStatus = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal WebViewOptions Options => new() { Context = new BrowserContextOptions { Ephemeral = true }, LocalPath = "file-fixture.html", ResourceHandler = Resource };
         private async ValueTask<ResourceResponse> Resource(ResourceRequest request, CancellationToken cancellation)
         {
+            if (request.Uri.AbsolutePath == "/stream-echo")
+            {
+                var body = request.BodyStream ?? throw new InvalidOperationException("The large request was not streamed.");
+                var file = new FileStream(Path.GetTempFileName(), FileMode.Open, FileAccess.ReadWrite, FileShare.None,
+                    64 * 1024, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
+                try
+                {
+                    await body.CopyToAsync(file, 64 * 1024, cancellation);
+                    file.Position = 0;
+                    return ResourceResponse.FromStream(200, "application/octet-stream", file, file.Length);
+                }
+                catch { await file.DisposeAsync(); throw; }
+            }
+            if (request.Uri.AbsolutePath == "/stalled")
+                return ResourceResponse.FromStream(200, "application/octet-stream", Stalled, LargeResourceStream.Size);
             if (Files.Handles(request.Uri))
             {
                 if (request.Headers.Any(header => header.Key.Equals("X-Synthetic-Hold", StringComparison.OrdinalIgnoreCase)))
@@ -150,7 +169,7 @@ internal static class MacFileAssetChecks
                     try { await ReleaseHeld.Task; return await Files.HandleAsync(request, cancellation); }
                     finally { HeldReturned.TrySetResult(); }
                 }
-                var response = await Files.HandleAsync(request, cancellation);
+                var response = await Files.HandleStreamAsync(request, cancellation);
                 if (request.Uri.Host != origin.Host) ForeignStatus.TrySetResult(response.Status);
                 return response;
             }
@@ -222,6 +241,11 @@ internal static class MacFileAssetChecks
         globalThis.assetFixture={report,async run(operation,urls){
           const [own,other,large,html,svg,empty]=urls;
           if(operation==='ranges'){
+            const upload=new Uint8Array(17*1024*1024+17);
+            for(let i=0;i<upload.length;i++)upload[i]=i%251;
+            const echo=await fetch('/stream-echo',{method:'POST',body:upload});
+            const received=new Uint8Array(await echo.arrayBuffer());
+            if(echo.status!==200||received.length!==upload.length||received.some((v,i)=>v!==upload[i]))throw Error('large request/response mismatch');
             await byteChecks(own,other);
             await read(large,413,[]);await range(large,'bytes=508-',bytes(252,4),'bytes 508-511/512');
             const largeHead=await fetch(large,{method:'HEAD'});

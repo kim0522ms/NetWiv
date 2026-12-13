@@ -59,7 +59,7 @@ public sealed partial class ApplicationIdentity
 
 public sealed class DeploymentConfiguration
 {
-    /// <summary>Use neutral deployment paths and bundle managed assemblies into the app host.</summary>
+    /// <summary>Publish neutral runtime identities, bridge assets and paths, and verify the executable.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool WhiteLabel { get; set; }
     public string[] Formats { get; set; } = [];

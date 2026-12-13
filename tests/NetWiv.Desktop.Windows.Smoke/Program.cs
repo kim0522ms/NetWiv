@@ -13,6 +13,7 @@ internal static partial class Program
     {
         try
         {
+            if (args is ["--development-assets"]) return DevelopmentAssetChecks.Run(new WindowsDesktopBackend());
             if (args is ["--script-evaluation"]) return ScriptEvaluationSmoke.Run(new WindowsDesktopBackend());
             if (args is ["--browser-file"]) { RunBrowserFileScenario(); return 0; }
             if (args is ["--ipc"]) { RunScenario(); Console.WriteLine("PASS Windows desktop IPC and binary bodies"); return 0; }
@@ -22,6 +23,7 @@ internal static partial class Program
             if (args.Length == 1 && args[0] == "--restart-check") { RunRestartCheck(); Console.WriteLine("PASS: published native application restart"); return 0; }
             if (args.Length == 1 && args[0] == "--history-zoom") { RunHistoryZoomScenario(); Console.WriteLine("PASS: native WebView history and zoom"); return 0; }
             if (args.Length == 1 && args[0] == "--engine-options") { RunEngineOptionsScenario(); Console.WriteLine("PASS: native proxy, language, browser arguments and user agent"); return 0; }
+            if (args is ["--edit-menu"]) { EditMenuSmoke.Run(); return 0; }
             if (args.Length == 1 && args[0] == "--browser-policy") { RunBrowserPolicyScenario(); Console.WriteLine("PASS: native autofill/profile and per-view zoom settings, reservation races, rollback and revoked creation; visible autofill and keyboard interaction remain unverified"); return 0; }
             if (args.Length == 1 && args[0] == "--shared-profile") { RunSharedProfileScenario(); RunStopDuringCreation(); RunStopDuringCreation(ExternalDropMode.NativeFiles); Console.WriteLine("PASS: native shared-profile close, external-peer lifetime and stopped creation cleanup"); return 0; }
             if (args.Length == 1 && args[0] == "--devtools-policy") { RunDevToolsPolicyScenario(); Console.WriteLine("PASS: native Windows per-view developer-tools permission and unsupported state/close boundaries"); return 0; }
@@ -64,6 +66,8 @@ internal static partial class Program
     {
         var backend = new WindowsDesktopBackend();
         var builder = DesktopApplication.CreateBuilder(backend);
+        DuplexChecks.Register(builder, SmokeJson.Default.String);
+        var stalled = new LargeResourceStream(hold: true);
         var firstReady = Signal();
         var secondReady = Signal();
         var secondDone = Signal();
@@ -86,6 +90,10 @@ internal static partial class Program
             Interlocked.Increment(ref echoCount);
             return ValueTask.FromResult("echo:" + value);
         });
+        builder.Endpoints.Add("large.echo", SmokeJson.Default.String, SmokeJson.Default.String,
+            (value, _, _) => ValueTask.FromResult(value));
+        builder.Endpoints.SetJsonLimits("large.echo", 1048578, 1048578);
+        builder.Permissions.AllowLocal("large.echo");
         builder.Endpoints.Add("denied", SmokeJson.Default.String, SmokeJson.Default.String, (value, _, _) =>
         { Interlocked.Increment(ref deniedCount); return ValueTask.FromResult(value); });
         builder.Endpoints.Add("policy-denied", SmokeJson.Default.String, SmokeJson.Default.String, (value, _, _) =>
@@ -175,6 +183,10 @@ internal static partial class Program
                     {
                         await Task.Delay(5, cancellation).ConfigureAwait(false);
                         if (FrontendAssets.TryGetValue(request.Uri.AbsolutePath, out byte[]? script)) return new ResourceResponse(200, "text/javascript", script);
+                        if (request.Uri.AbsolutePath == "/stalled")
+                            return ResourceResponse.FromStream(200, "application/octet-stream", stalled, LargeResourceStream.Size);
+                        if (request.Uri.AbsolutePath == "/large")
+                            return ResourceResponse.FromStream(200, "application/octet-stream", new LargeResourceStream(), LargeResourceStream.Size);
                         if (request.Uri.AbsolutePath == "/head.txt") return new ResourceResponse(200, "text/plain", request.Method == "HEAD" ? ReadOnlyMemory<byte>.Empty : Encoding.UTF8.GetBytes("head representation")) { HeadRepresentationLength = 19 };
                         if (request.Uri.AbsolutePath == "/missing") return new ResourceResponse(404, "text/plain", ReadOnlyMemory<byte>.Empty);
                         string html = request.Uri.AbsolutePath == "/second.html" ? SecondPage : FirstPage;
@@ -189,7 +201,10 @@ internal static partial class Program
                 await VerifyWindowFeaturesAsync(window);
                 // This continuation and Task.Run exercise dispatch from worker threads.
                 await Task.Run(async () => { await window.SetTitleAsync("NetWiv worker dispatch"); await window.SetBoundsAsync(680, 500); });
+                await window.WebView.EvaluateAsync("void fetch('/stalled').then(r=>r.arrayBuffer()).catch(()=>{});");
+                await stalled.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 await window.NavigateAsync(new Uri(session.LocalAssetBase, "second.html"));
+                await Task.WhenAll(stalled.Cancelled.Task, stalled.Closed.Task).WaitAsync(TimeSpan.FromSeconds(10));
                 await secondReady.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 releaseSlow.TrySetResult();
                 await slowFinished.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -271,12 +286,16 @@ internal static partial class Program
         });
         """;
 
-    private static readonly string FirstPage = "<!doctype html><title>First</title><h1>Windows IPC smoke</h1><script type=module>import {connectDesktopClient,defineEndpoint,defineUploadEndpoint,defineStreamEndpoint,defineBinaryEndpoint} from '/netwiv-desktop.js';" + Helpers + """
+    private static readonly string FirstPage = "<!doctype html><title>First</title><h1>Windows IPC smoke</h1><script type=module>import {connectDesktopClient,defineEndpoint,defineUploadEndpoint,defineStreamEndpoint,defineBinaryEndpoint} from '/netwiv-desktop.js';" + DuplexChecks.Script + Helpers + """
         (async () => {
           const b = await wait();
           try {
             const client = await connectDesktopClient();
             if (await client.invoke(defineEndpoint('echo'),'value') !== 'echo:sanitized') throw 'host argument sanitization';
+            const large = 'x'.repeat(1048576);
+            if (await client.invoke(defineEndpoint('large.echo'), large) !== large) throw 'large round trip';
+            try { await client.invoke(defineEndpoint('large.echo'), large + 'x'); throw 'missing input limit'; }
+            catch(e) { if(e.code !== 'message_too_large') throw e; }
             try { await client.invoke(defineEndpoint('denied'),'value'); throw 'denial'; } catch(e) { if(e.code !== 'permission_denied') throw e; }
             try { await client.invoke(defineEndpoint('policy-denied'),'value'); throw 'host policy denial'; } catch(e) { if(e.code !== 'permission_denied') throw e; }
             const bytes=Uint8Array.from({length:200003},(_,index)=>index%251);
@@ -289,6 +308,7 @@ internal static partial class Program
             const abort=new AbortController();
             async function* cancelledSource(){yield new Uint8Array([1]); await new Promise(resolve=>setTimeout(resolve,50)); abort.abort(); yield new Uint8Array([2]);}
             try { await client.upload(upload,'cancel',cancelledSource(),{signal:abort.signal}); throw 'upload cancellation'; } catch(error) { if(error.code!=='cancelled') throw error; }
+            await duplexChecks(client);
             const items=defineStreamEndpoint('outbound-items');
             let itemCount=0;
             for await(const item of client.stream(items,'full',{bufferSize:2})){if(item!==String(itemCount++))throw 'stream order';}
@@ -310,6 +330,9 @@ internal static partial class Program
             for await(const chunk of client.binary(binary,'empty'))throw 'empty binary';
             const cancelledBinary=client.binary(binary,'cancel',{bufferSize:2});
             await cancelledBinary.next();await cancelledBinary.return();
+            const big=await fetch('/large');
+            const payload=new Uint8Array(await big.arrayBuffer());
+            if(big.status!==200||payload.length!==17*1024*1024+17||payload.some((v,i)=>v!==i%251))throw Error('large resource mismatch');
             if((await fetch('/missing')).status !== 404) throw 'missing resource';
             const get = await fetch('/head.txt'), head = await fetch('/head.txt',{method:'HEAD'});
             if(get.headers.get('content-length') !== head.headers.get('content-length') || (await head.text()) !== '') throw 'HEAD representation length';

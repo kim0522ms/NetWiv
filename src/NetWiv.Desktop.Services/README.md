@@ -60,9 +60,17 @@ at 65,535. Native command IDs distinguish logical ancestor paths, so a disabled
 alias cannot admit a stale command just because another alias is enabled.
 Admission checks effective enabled state before native roles run; accelerators
 select an enabled path. Menu accelerators cannot use the Windows modifier. Supported native
-roles are About, Quit and window hide/minimize/maximize/restore/close; focused editor roles
-are unsupported. Window menus and explicit popups are supported; application
-menus are a macOS facility.
+roles include About, Quit, Hide, Minimize, Maximize, Restore, CloseWindow and
+Fullscreen. Edit actions target the focused WebView2 controller in the owning
+window. With the Windows or GTK desktop backend dispatcher, `AttachApplication`
+installs a default menu for existing and future top-level windows. An explicit
+window attachment overrides the default. Detaching the override restores the
+current application menu. Popup menus are separate. GTK and Win32 Fullscreen
+act on the menu's own top-level window.
+Windows and X11 expose `BringAllToFront` for application, window, popup and tray
+menus with a backend dispatcher. Only mapped, non-minimized top-level windows
+of this application are raised, with the invoking window last. Wayland
+omits this action. See [platform contracts](../../docs/desktop-platform-contracts.ko.md).
 
 GTK `Hide` hides exactly the attached native window and preserves sibling
 visibility. This is a NetWiv extension beyond the pinned GTK menu baseline;
@@ -83,9 +91,14 @@ enter/move/leave, keyboard activation and context requests with captured screen
 anchors. Leave tracking polls only while this icon is hovered, with at most one
 pending dispatcher action. Hide, removal and recovery invalidate queued old
 events and tracking. `SetMenuPolicy` selects context-only, primary-and-context
-or event-only behavior; the coarse `Activated` event remains available. The macOS
-adapter now projects button, tracking and coordinate events plus all three policies;
-its Apple native execution remains unverified. Linux rejects nondefault policies.
+or event-only behavior. The coarse `Activated` event remains available. macOS
+supports button, tracking and coordinate events plus all three policies.
+Keyboard activation of the AppKit status button emits `KeyboardActivate` at
+the icon center. The primary-and-context policy opens the current menu.
+Linux AppIndicator uses the desktop's default policy. The opt-in X11 backend
+offers button events and click policy on XEmbed panels. It also reports pointer
+entry, motion and exit on the icon and distinguishes key activation when the
+panel gives the icon focus. Check the [interaction flags](../../docs/desktop-linux-integration.md).
 Tray title text is unsupported. Window-bound menu roles cannot be
 attached to a tray. Global shortcut reservation is atomic per batch. A bounded
 `WH_KEYBOARD_LL` handler reports press and matching key release, ignores repeats,
@@ -140,6 +153,24 @@ PNG row lengths, filter values and Adam7 pass extents before OS decoding;
 this is not a CRC/chunk-order validator or full PNG conformance check. Exact
 synthetic tests cover untagged samples, not every embedded color profile.
 
+The .NET host can present **Open With** on Windows and Linux. Given an
+`IDesktopServices services`, a desktop window and a trusted absolute file path:
+
+```csharp
+if (services is IOpenWithDialog chooser)
+    await chooser.ShowOpenWithDialogAsync(filePath, (INativeWindowHandle)window.Host);
+```
+
+Pass one existing file. Relative paths, directories and URLs are rejected.
+The parent is optional. `beforeAdmission` cancels a queued request. Once the OS
+takes over, use the dialog's Cancel button. A normal return includes dismissal
+and does not prove that another app opened the file. Windows uses
+[SHOpenWithDialog](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shopenwithdialog)
+with `OAIF_EXEC`. GTK uses [GtkAppChooserDialog](https://docs.gtk.org/gtk3/ctor.AppChooserDialog.new.html)
+and [GAppInfo.launch](https://docs.gtk.org/gio/method.AppInfo.launch.html) on confirmation.
+The SDK does not register a default handler or expose a guest endpoint.
+Windows and Linux reject `MenuAction.Services`, `HideOthers` and `ShowAll`.
+
 Windows file dialogs support single/multiple files and folders, and save paths;
 message dialogs return typed button roles and accept optional role-specific
 labels. Labels must be nonblank, NUL-free and correspond to a configured button.
@@ -179,7 +210,7 @@ the prior delegate only while it still owns the slot. Per-request foreground
 policy survives the submitting service's disposal while that broker remains
 installed. After the last service releases it, the host's restored delegate
 controls any requests still queued in the OS. Notification activation is
-not provided by these options. All macOS consumers need the matching Apple ABI 8.
+not provided by these options. All macOS consumers need the matching Apple ABI 9.
 Linux tray, notifications and Wayland global shortcuts depend on the relevant
 session services; Wayland shortcut registration is asynchronous and may require
 user consent. macOS services require the main thread and matching Apple shim.
@@ -189,10 +220,19 @@ AppIndicator, including replacements and graph changes. The private X11
 exercise actual owned-panel selection and watcher recovery. The adapter uses
 its own AppIndicator subclass to disable legacy GtkStatusIcon/XEmbed fallback,
 which reproduced a passive-to-active recovery critical in the unmodified native
-class. A StatusNotifier host is required; legacy XEmbed-only panels are
-unsupported. The Ayatana 0.5.90 public class ABI is verified before overriding
-the subclass's fallback slot; unknown class layouts are unsupported. Existing
-raw pointer, rectangle and nondefault menu-policy limitations remain explicit.
+class. The Ayatana backend requires a StatusNotifier host and checks the
+0.5.90 public class ABI before overriding the subclass fallback slot.
+For explicit XEmbed interaction, GTK shutdown and Unity launcher indicators,
+see [Linux integration](../../docs/desktop-linux-integration.md).
+
+On AppKit, call `MacDesktopServices.SetDockProgress(new(TaskbarProgressState.Normal, .5))`
+on the UI dispatcher to display progress on the application icon. Indeterminate
+shows a striped track, Paused uses orange and Error uses red. The service
+respects existing Dock tile ownership. Sending None or disposing the owning
+service restores the default icon. Window-scoped progress, selected-edge drag
+and cursor confinement remain unsupported. Use the native window border for
+resizing. Relative pointer locking has separate semantics and must be selected
+explicitly.
 Each platform's test project records its own validation boundary; a Windows
 pass does not establish Linux or macOS GUI acceptance.
 

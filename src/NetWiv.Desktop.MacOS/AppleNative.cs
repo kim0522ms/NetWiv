@@ -40,6 +40,10 @@ internal static unsafe partial class AppleNative
     internal static partial int WindowActivateApplication(nint window);
     [LibraryImport(Library, EntryPoint = "nw_apple_webview_focus")]
     internal static partial int WebViewFocus(nint window);
+    [LibraryImport(Library, EntryPoint = "nw_apple_webview_policies")]
+    internal static partial int WebViewPolicies(nint window, int javascript, int zoomKeys, int inspectable);
+    [LibraryImport(Library, EntryPoint = "nw_apple_webview_drop_mode")]
+    internal static partial int WebViewDropMode(nint window, int mode);
     [LibraryImport(Library, EntryPoint = "nw_apple_window_focusable")]
     internal static partial int WindowFocusable(nint window, int focusable);
     [LibraryImport(Library, EntryPoint = "nw_apple_window_navigate", StringMarshalling = StringMarshalling.Utf8)]
@@ -73,6 +77,12 @@ internal static unsafe partial class AppleNative
     internal static partial void StringFree(nint value);
     [LibraryImport(Library, EntryPoint = "nw_apple_task_body")]
     internal static partial nint TaskBody(nint task, out nuint length, out int hasStream);
+    [LibraryImport(Library, EntryPoint = "nw_apple_task_body_stream")]
+    internal static partial nint TaskBodyStream(nint task);
+    [LibraryImport(Library, EntryPoint = "nw_apple_body_read")]
+    internal static partial nint BodyRead(nint body, byte* buffer, nuint count);
+    [LibraryImport(Library, EntryPoint = "nw_apple_body_close")]
+    internal static partial void BodyClose(nint body);
     [LibraryImport(Library, EntryPoint = "nw_apple_task_response", StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int TaskResponse(nint task, int status, string contentType, string headers);
     [LibraryImport(Library, EntryPoint = "nw_apple_task_data")]
@@ -123,6 +133,8 @@ internal static unsafe partial class AppleNative
     internal static partial uint WindowMonitor(nint window);
     [LibraryImport(Library, EntryPoint = "nw_apple_context_create", StringMarshalling = StringMarshalling.Utf8)]
     internal static partial nint ContextCreate(int ephemeral, string identifier);
+    [LibraryImport(Library, EntryPoint = "nw_apple_context_proxy", StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int ContextProxy(nint context, string host, string port, int kind);
     [LibraryImport(Library, EntryPoint = "nw_apple_bundle_identifier")]
     internal static partial nint BundleIdentifier();
     [LibraryImport(Library, EntryPoint = "nw_apple_child_create", StringMarshalling = StringMarshalling.Utf8)]

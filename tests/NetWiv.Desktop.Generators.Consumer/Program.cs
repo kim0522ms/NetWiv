@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.DependencyInjection;
 using NetWiv.Desktop;
 using NetWiv.Desktop.Extensions;
 using NetWiv.Desktop.Generated;
@@ -9,7 +10,14 @@ using NetWiv.Desktop.Generated;
 
 var backend = new TestBackend();
 var builder = DesktopApplication.CreateBuilder(backend);
-DesktopEndpoints.Register(builder.Endpoints);
+using var services = new ServiceCollection().AddScoped<ScopedCommands>().AddScoped<LargeCommands>().BuildServiceProvider(validateScopes: true);
+await LargeCommands.Verify(services.GetRequiredService<IServiceScopeFactory>());
+DesktopEndpoints.Register(builder.Endpoints, services.GetRequiredService<IServiceScopeFactory>());
+LargeCommands.Configure(builder.Endpoints);
+foreach (var id in new[] { "large.echo", "large.binary", "large.items" })
+    builder.Permissions.AllowLocal(id);
+foreach (var name in new[] { "scoped.sum", "scoped.clear", "scoped.fail", "scoped.wait", "notify", "no-result", "scoped.echo", "scoped.pieces" })
+    builder.Permissions.AllowBackend("relay", name);
 var progress = JsonSerializer.Serialize(new ProgressPayload(1, 2), DesktopEndpoints.EventMetadata<ProgressPayload>("progress"));
 Check(progress == """{"completed":1,"total":2}""", "Typed event metadata must match the frontend wire contract.");
 try { DesktopEndpoints.EventMetadata<int>("progress"); throw new Exception("Wrong event type admitted."); }
@@ -34,6 +42,7 @@ using var application = builder.Build();
 application.Run(async session =>
 {
     var relay = session.CreateInvokeAuthorization("relay");
+    await ScopedCommands.Verify(session, relay);
     using var input = JsonDocument.Parse("[41,true]");
     var result = await session.InvokeAsync(relay, "task", input.RootElement[0]);
     Check(result.GetInt32() == 42, "Generated backend JSON dispatch.");
@@ -67,6 +76,10 @@ application.Run(async session =>
     backend.Send("echo", "echo", """
         {"id":"9223372036854775807","unsigned":"18446744073709551615","optional":null,"state":"Ready","values":[1,2],"label":"hello","amount":"1234567890123456789.12"}
         """);
+    backend.Send("large-ok", "large.echo", "{\"text\":\"" + new string('a', 1048576) + "\"}");
+    backend.Send("large-fail", "large.echo", "{\"text\":\"" + new string('a', 1048577) + "\"}");
+    backend.Send("large-bin", "large.binary", """{"size":8}""", "stream");
+    backend.Send("large-items", "large.items", "{}", "stream");
     backend.Send("task", "task", "41");
     backend.Send("value-task", "value-task", "true");
     backend.Send("nullable", "nullable", "null");
@@ -117,7 +130,10 @@ application.Run(async session =>
     ReadOnlyScenarios.Enqueue((id, endpoint, arguments) => backend.Send(id, endpoint, arguments));
     PresetScenarios.Enqueue((id, endpoint, arguments) => backend.Send(id, endpoint, arguments));
 });
-Check(backend.Results.Count == 33 + PolicyScenarios.Results + StandardWireScenarios.Results + ModernWireScenarios.Results + ReadOnlyScenarios.Results + PresetScenarios.Results, "All generated invocations must complete: " + backend.Results.Count);
+Check(backend.Results.Count == 35 + PolicyScenarios.Results + StandardWireScenarios.Results + ModernWireScenarios.Results + ReadOnlyScenarios.Results + PresetScenarios.Results, "All generated invocations must complete: " + backend.Results.Count);
+LargeCommands.VerifyClosed();
+Check(ResultValue("large-ok").GetString()?.Length == 1048576, "Document large JSON boundary.");
+Check(backend.Results.Any(s => s.Contains("\"id\":\"large-fail\"") && s.Contains("message_too_large")), "Document input limit.");
 var echo = backend.Results.Single(s => s.Contains("\"id\":\"echo\"", StringComparison.Ordinal));
 Check(echo.Contains("\"id\":\"9223372036854775807\"", StringComparison.Ordinal) &&
     echo.Contains("\"unsigned\":\"18446744073709551615\"", StringComparison.Ordinal) &&
@@ -129,7 +145,7 @@ foreach (var id in new[] { "bad-number", "bad-missing", "bad-enum", "bad-null", 
         "Invalid arguments and cancellation must fail.");
 Check(backend.Results.Single(s => s.Contains("\"id\":\"task\"", StringComparison.Ordinal)).Contains("\"value\":42", StringComparison.Ordinal), "Task result.");
 Check(backend.Results.Single(s => s.Contains("\"id\":\"nullable\"", StringComparison.Ordinal)).Contains("\"value\":null", StringComparison.Ordinal), "Nullable result.");
-Check(backend.StreamMessages.Count == 4 && backend.StreamMessages.Count(s => s.Contains("\"ok\":true", StringComparison.Ordinal)) == 2,
+Check(backend.StreamMessages.Count == 10 && backend.StreamMessages.Count(s => s.Contains("\"ok\":true", StringComparison.Ordinal)) == 4,
     "Generated stream and binary endpoints must reach EOF.");
 Check(backend.StreamMessages.Any(s => s.Contains("\"value\":\"9223372036854775807\"", StringComparison.Ordinal)), "Stream item codec.");
 Check(backend.StreamMessages.Any(s => s.Contains("\"data\":\"AQID\"", StringComparison.Ordinal)) && SampleEndpoints.BinaryDisposed, "Binary transfer and ownership.");
@@ -315,7 +331,7 @@ internal sealed class TestBackend : IDesktopBackend, IWindowHost, IWebViewHost
                 callbacks.MessageReceived(new("{\"version\":1,\"type\":\"cancel\",\"id\":\"wait\",\"epoch\":\"" +
                     activation.Epoch + "\",\"capability\":\"" + activation.Capability + "\"}", Origin, NativeFrameKind.MainFrame));
             }
-            if (Results.Count == 33 + PolicyScenarios.Results + StandardWireScenarios.Results + ModernWireScenarios.Results + ReadOnlyScenarios.Results + PresetScenarios.Results && StreamMessages.Count == 4) break;
+            if (Results.Count == 35 + PolicyScenarios.Results + StandardWireScenarios.Results + ModernWireScenarios.Results + ReadOnlyScenarios.Results + PresetScenarios.Results && StreamMessages.Count == 10) break;
             Thread.Sleep(1);
         }
         context.Stopping();

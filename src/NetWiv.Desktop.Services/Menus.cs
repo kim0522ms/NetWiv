@@ -37,6 +37,10 @@ public sealed record MenuItemOptions
     public required string Text { get; init; }
     public bool Enabled { get; init; } = true;
     public bool Checked { get; init; }
+    /// <summary>Toggle Checked transactionally before raising Activated.</summary>
+    public bool CheckOnActivate { get; init; }
+    /// <summary>GTK icon-theme name for the small menu icon.</summary>
+    public string? ThemeIcon { get; init; }
     public Shortcut? Shortcut { get; init; }
     public PixelBuffer? Icon { get; init; }
     public MenuAction Action { get; init; }
@@ -80,7 +84,7 @@ public sealed class DesktopMenus : IDisposable
     }
     private static readonly IReadOnlySet<MenuAction> EmptyActions = new HashSet<MenuAction> { MenuAction.None };
     public bool SupportsPopup => driver is IMenuPopupDriver;
-    public bool SupportsApplicationMenu => driver is IApplicationMenuDriver;
+    public bool SupportsApplicationMenu => driver is IApplicationMenuDriver { SupportsApplicationMenu: true };
     // Platform tray projections prepare all fallible work before window mutation.
     // Commit callbacks may only swap prepared native representations and release old ones.
     internal event Action<Func<MenuRoot, MenuSnapshot>>? PreparingChange;
@@ -229,7 +233,7 @@ public sealed class DesktopMenus : IDisposable
         ArgumentNullException.ThrowIfNull(window);
         if (window.Handle == 0) throw new ObjectDisposedException(nameof(window));
         if (attachments.Any(a => a.Window == window.Handle)) throw new InvalidOperationException("A menu is already attached to this window.");
-        var attachment = new MenuAttachment(this, menu, window.Handle, window.Platform);
+        var attachment = new MenuAttachment(this, menu, window.Handle, window.Platform) { MenuTarget = window as IWindowMenuTarget };
         var desired = attachments.Append(attachment).ToArray();
         driver.Replace(desired.Select(a => BuildAttachment(a, null, null)).ToArray());
         attachments.Add(attachment);
@@ -264,7 +268,7 @@ public sealed class DesktopMenus : IDisposable
         Owns(node);
         Validate(options);
         if (node.IsSeparator) throw new InvalidOperationException("A separator has no mutable state.");
-        if (node.IsSubmenu && (options.Shortcut is not null || options.Checked || options.Action != MenuAction.None))
+        if (node.IsSubmenu && (options.Shortcut is not null || options.Checked || options.CheckOnActivate || options.Action != MenuAction.None))
             throw new ArgumentException("Submenus cannot be checked or have a shortcut.", nameof(options));
         Apply(null, new KeyValuePair<MenuNode, MenuItemOptions>(node, options), () => node.Options = options);
     }
@@ -332,7 +336,7 @@ public sealed class DesktopMenus : IDisposable
     }
 
     private MenuAttachmentSnapshot BuildAttachment(MenuAttachment a, KeyValuePair<MenuContainer, MenuNode[]>? children,
-        KeyValuePair<MenuNode, MenuItemOptions>? state) => new(a.Window, a.Platform, Build(a.Menu, children, state), a.Placement);
+        KeyValuePair<MenuNode, MenuItemOptions>? state) => new(a.Window, a.Platform, Build(a.Menu, children, state), a.Placement, a.MenuTarget);
 
     private void Activate(long id) => Activate(id, null);
 
@@ -348,7 +352,14 @@ public sealed class DesktopMenus : IDisposable
         using var execution = UiExecutionContext.Suppress();
         dispatcher.Post(() =>
         {
-            if (!disposed && nodes.TryGetValue(id, out var current) && ReferenceEquals(current, item) && admission?.Invoke() != false) Activated?.Invoke(item);
+            if (disposed || !nodes.TryGetValue(id, out var current) || !ReferenceEquals(current, item)
+                || !item.Options.Enabled || admission?.Invoke() == false) return;
+            if (item.Options.CheckOnActivate)
+            {
+                try { Update(item, item.Options with { Checked = !item.Options.Checked }); }
+                catch (Exception error) { ReportActionFailure(error); return; }
+            }
+            Activated?.Invoke(item);
         });
     }
 
@@ -392,6 +403,12 @@ public sealed class DesktopMenus : IDisposable
         ArgumentNullException.ThrowIfNull(options.Text);
         if (options.Text.Contains('\0') || options.Text.Contains('\t'))
             throw new ArgumentException("Menu text cannot contain NUL or tab characters.", nameof(options));
+        if (options.ThemeIcon is { } name)
+        {
+            if (driver is not LinuxMenuDriver) throw new NotSupportedException("Theme icons require GTK.");
+            if (options.Icon is not null || string.IsNullOrWhiteSpace(name) || name.IndexOfAny(['/', '\\', '\0']) >= 0)
+                throw new ArgumentException("Choose one GTK icon name or a pixel icon.", nameof(options));
+        }
         if (options.Shortcut is { Key: ShortcutKey.None }) throw new ArgumentException("A shortcut must contain a key.", nameof(options));
         if (!Enum.IsDefined(options.Action)) throw new ArgumentOutOfRangeException(nameof(options));
         if (options.About is not null && options.Action != MenuAction.About)
@@ -459,17 +476,31 @@ public sealed class MenuAttachment : IDisposable
     internal nint Window { get; }
     internal string Platform { get; }
     internal MenuPlacement Placement { get; }
+    internal IWindowMenuTarget? MenuTarget { get; init; }
     internal bool Detached { get; set; }
     public void Dispose() { if (!Detached) owner.Detach(this); }
 }
 
 internal sealed record MenuEntry(long Id, MenuItemOptions Options, bool Submenu, bool Separator, MenuEntry[] Children);
+internal sealed record CommandPath(CommandPath? Parent, long Node)
+{
+    internal bool Matches(MenuRoot root, MenuAction action)
+    {
+        if (root.Released) return false;
+        MenuContainer? Resolve(CommandPath path)
+        {
+            var parent = path.Parent is null ? root : Resolve(path.Parent);
+            return parent?.Children.FirstOrDefault(node => node.Id == path.Node && !node.Released && node.Options.Enabled);
+        }
+        return Resolve(this) is MenuNode { IsSubmenu: false, IsSeparator: false } node && node.Options.Action == action;
+    }
+}
 internal sealed record MenuSnapshot(MenuEntry[] Items, IReadOnlyDictionary<Shortcut, long> Shortcuts, MenuRoot? Root = null);
-internal sealed record MenuAttachmentSnapshot(nint Window, string Platform, MenuSnapshot Menu, MenuPlacement Placement = MenuPlacement.Window);
+internal sealed record MenuAttachmentSnapshot(nint Window, string Platform, MenuSnapshot Menu, MenuPlacement Placement = MenuPlacement.Window, IWindowMenuTarget? MenuTarget = null);
 
 internal interface IMenuActionDriver { IReadOnlySet<MenuAction> SupportedActions { get; } }
 internal interface IMenuPopupDriver { void ShowPopup(MenuSnapshot menu, INativeWindowHandle parent, PhysicalPoint? position, Action closed); }
-internal interface IApplicationMenuDriver { }
+internal interface IApplicationMenuDriver { bool SupportsApplicationMenu => true; }
 internal interface IMenuReclamationDriver { void Release(IReadOnlySet<long> nodes); }
 
 internal interface IMenuDriver : IDisposable

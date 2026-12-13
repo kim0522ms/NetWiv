@@ -18,7 +18,25 @@ if (args.Contains("--images"))
     Console.WriteLine($"PASS: {count} Windows image decoding checks");
     return;
 }
+Check.Throws<ArgumentException>(() => OpenWithFile.Validate("relative.txt"));
+Check.Throws<ArgumentException>(() => OpenWithFile.Validate("https://example.invalid/file"));
+Check.Throws<ArgumentException>(() => OpenWithFile.Validate(Path.GetTempPath() + "\0.txt"));
+Check.Throws<FileNotFoundException>(() => OpenWithFile.Validate(Path.GetTempPath()));
+Check.Throws<FileNotFoundException>(() => OpenWithFile.Validate(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())));
+var existing = Path.GetTempFileName();
+try { Check.That(OpenWithFile.Validate(existing) == Path.GetFullPath(existing), "Open With preserves an existing file."); }
+finally { File.Delete(existing); }
 GraphTests.Run(dispatcher);
+var standalone = new QueuedUiDispatcher(static () => { });
+foreach (var driver in new IMenuDriver[] { new WindowsMenuDriver(dispatcher: standalone), new LinuxMenuDriver(standalone, x11: true) })
+{
+    using var menus = new DesktopMenus(standalone, driver);
+    Check.That(!menus.SupportsApplicationMenu && !menus.SupportedActions.Contains(MenuAction.BringAllToFront),
+        "A standalone dispatcher must not advertise backend-owned windows.");
+    Check.Throws<NotSupportedException>(() => menus.AttachApplication(menus.CreateMenu()));
+    foreach (var action in new[] { MenuAction.BringAllToFront, MenuAction.HideOthers, MenuAction.ShowAll, MenuAction.Services })
+        Check.Throws<NotSupportedException>(() => menus.CreateItem(new() { Text = action.ToString(), Action = action }));
+}
 MenuOccurrenceTests.Run(dispatcher);
 MenuReclamationTests.Run(dispatcher);
 MenuOwnerTests.Run();
@@ -219,9 +237,9 @@ internal static partial class NativeTests
         WindowsMenuAdmissionTests.Run(dispatcher);
         var root = services.Menus.CreateMenu();
         var submenu = services.Menus.CreateSubmenu("Actions");
-        var item = services.Menus.CreateItem(new() { Text = "Literal & action", Shortcut = new Shortcut(ShortcutKey.F24, ShortcutModifiers.None), Icon = new PixelBuffer(1, 1, [255, 0, 0, 128]) });
+        var item = services.Menus.CreateItem(new() { Text = "Literal & action", CheckOnActivate = true, Shortcut = new Shortcut(ShortcutKey.F24, ShortcutModifiers.None), Icon = new PixelBuffer(1, 1, [255, 0, 0, 128]) });
         Check.That(services.SupportedCapabilities.MenuAccelerators, "Native-loop registry must be detected automatically.");
-        Check.Throws<NotSupportedException>(() => services.Menus.CreateItem(new() { Text = "Unsupported native edit role", Action = MenuAction.Copy }));
+        Check.That(services.Menus.SupportedActions.Contains(MenuAction.Copy), "Windows edit roles must be available.");
         submenu.SetItems(item);
         root.SetItems(submenu, submenu);
         var firstWindow = CreateWindowExW(0, "STATIC", "NetWiv service test", 0x00CF0000, 0, 0, 320, 200, 0, 0, 0, 0);
@@ -252,10 +270,11 @@ internal static partial class NativeTests
             var nativeId = GetMenuItemID(GetSubMenu(GetMenu(firstWindow), 0), 0);
             SendMessageW(firstWindow, 0x111, nativeId, 0);
             dispatcher.Drain();
-            Check.That(activations == 1, "WM_COMMAND must reach the logical item.");
+            Check.That(activations == 1 && !item.State.Checked, "WM_COMMAND must toggle the logical item.");
+            Check.That((GetMenuState(GetSubMenu(GetMenu(secondWindow), 0), 0, 0x400) & 8) == 0, "WM_COMMAND must update the second window.");
             Check.That(dispatcher.FilterMessage(firstWindow, 0x100, 0x87, 0), "The automatically registered native accelerator table must consume F24.");
             dispatcher.Drain();
-            Check.That(activations == 2, "TranslateAccelerator must route activation.");
+            Check.That(activations == 2 && item.State.Checked, "TranslateAccelerator must toggle the same item.");
             root.SetItems(submenu);
             first.Dispose();
             Check.That(GetMenu(firstWindow) == 0 && GetMenu(secondWindow) != 0, "Detaching one window must preserve the other menu.");

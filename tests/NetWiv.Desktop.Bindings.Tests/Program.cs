@@ -201,6 +201,49 @@ Console.WriteLine("PASS menu icon token ownership and retained immutable image l
 
 Run(true, false, async (backend, _) =>
 {
+    var main = backend.Hosts["main"];
+    const string endpoint = "desktop.window.cursorConfinement";
+    var denied = await backend.OpenEvents(main, "{}", waitReady: false, endpoint: endpoint);
+    Check(!(await denied.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(5))).GetProperty("ok").GetBoolean() && main.Confinement is null,
+        "A window without the capability acquired a pointer constraint.");
+    main.InteractionCapabilities |= WindowInteractionCapabilities.CursorConfinementRequest;
+    var other = backend.Hosts["other"];
+    other.InteractionCapabilities |= WindowInteractionCapabilities.CursorConfinementRequest;
+    var forged = await backend.OpenEvents(main, "{\"windowId\":\"other\"}", waitReady: false, endpoint: endpoint);
+    Check(!(await forged.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(5))).GetProperty("ok").GetBoolean() && other.Confinement is null,
+        "A confinement request escaped document scope.");
+    var request = await backend.OpenEvents(main, "{}", credits: 4, waitReady: false, endpoint: endpoint);
+    Check((await request.Read()).GetString() == "Pending", "Missing pending state.");
+    var constraint = main.Confinement!;
+    constraint.Activate();
+    Check((await request.Read()).GetString() == "Active", "Missing active state.");
+    constraint.Release();
+    Check((await request.Read()).GetString() == "Released", "Missing released state.");
+    Check((await request.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(5))).GetProperty("ok").GetBoolean() && constraint.Disposed,
+        "Completion retained the constraint.");
+    var pending = await backend.OpenEvents(main, "{}", credits: 1, waitReady: false, endpoint: endpoint);
+    await pending.Read();
+    await backend.CancelEvents(pending);
+    await Until(() => main.Confinement!.Disposed);
+    var revoked = await backend.OpenEvents(main, "{}", waitReady: false, endpoint: endpoint);
+    await revoked.Read();
+    main.Confinement!.Activate();
+    await revoked.Read();
+    await backend.Activate("main");
+    await Until(() => main.Confinement!.Disposed);
+});
+Run(false, false, async (backend, _) =>
+{
+    var main = backend.Hosts["main"];
+    main.InteractionCapabilities |= WindowInteractionCapabilities.CursorConfinementRequest;
+    var denied = await backend.OpenEvents(main, "{}", waitReady: false, endpoint: "desktop.window.cursorConfinement");
+    Check(!(await denied.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(5))).GetProperty("ok").GetBoolean() && main.Confinement is null,
+        "A document without permission acquired a pointer constraint.");
+});
+Console.WriteLine("PASS window confinement permissions, activation, release and revocation");
+
+Run(true, false, async (backend, _) =>
+{
     var capabilities = await backend.Invoke("main", "desktop.window.interactionCapabilities", "{}");
     Check((capabilities.GetProperty("value").GetInt32() & (int)WindowInteractionCapabilities.CursorIcon) != 0, "Interaction capabilities did not reflect the host.");
     await backend.Invoke("main", "desktop.window.cursor", "{\"icon\":\"Pointer\"}");
@@ -1469,7 +1512,7 @@ try
 catch (InvalidOperationException error) when (error.ToString().Contains("synthetic About native cleanup failure", StringComparison.Ordinal)) { failedPixelCleanupObserved = true; }
 Check(failedPixelCleanupObserved, "Removed payload cleanup errors disappeared before application shutdown.");
 Console.WriteLine("PASS native cleanup failure preserves pending pixel charge until terminal and remains observable at shutdown");
-Console.WriteLine("PASS 70 desktop guest binding checks (headless managed/native-AOT consumer)");
+Console.WriteLine("PASS 72 desktop guest binding checks (headless managed/native-AOT consumer)");
 
 static string Resource(string token) => "{\"token\":\"" + token + "\"}";
 static string ImageArgs(int bytes) => "{\"width\":1,\"height\":" + (bytes / 4) + ",\"rgba\":\"" + Convert.ToBase64String(new byte[bytes]) + "\"}";
@@ -1541,7 +1584,7 @@ static void Run(bool grant, bool crossWindow, Func<TestBackend, List<FakeService
             "app.capabilities", "app.monitors", "app.currentMonitor", "app.monitorFromPoint", "app.show", "app.hide", "app.restart", "webview.browsingData", "webview.clearBrowsingData" })
             builder.Permissions.AllowLocal("desktop." + name);
     if (grant)
-        foreach (var name in new[] { "window.interactionCapabilities", "window.cursor", "window.owner", "window.progress",
+        foreach (var name in new[] { "window.interactionCapabilities", "window.cursor", "window.cursorConfinement", "window.owner", "window.progress",
             "webview.presentationCapabilities", "webview.userAgent", "webview.background", "webview.print", "clipboard.clear", "path.knownDirectory",
             "dialog.message", "dialog.file", "events.listen", "events.emit", "window.create", "webview.create", "webview.list",
             "webview.bounds", "webview.visible", "webview.reparent", "webview.close", "clipboard.readText", "clipboard.readHtml",
@@ -1675,11 +1718,11 @@ sealed class TestBackend : IDesktopBackend, IDesktopEnvironmentHost, IDisposable
         var id = Interlocked.Increment(ref nextId).ToString();
         await OnUi(() => Send(window, id, endpoint, args, "stream")); return id;
     }
-    public async Task<TestEventStream> OpenEvents(TestWindow host, string args, int credits = 2, bool waitReady = true)
+    public async Task<TestEventStream> OpenEvents(TestWindow host, string args, int credits = 2, bool waitReady = true, string endpoint = "desktop.events.listen")
     {
         var id = Interlocked.Increment(ref nextId).ToString();
         var state = new TestEventStream(id, host); eventStreams[id] = state;
-        await OnUi(() => Send(host, id, "desktop.events.listen", args, "stream", credits));
+        await OnUi(() => Send(host, id, endpoint, args, "stream", credits));
         if (waitReady) await state.Ready.Task.WaitAsync(TimeSpan.FromSeconds(5));
         return state;
     }
@@ -1730,7 +1773,8 @@ sealed class TestBackend : IDesktopBackend, IDesktopEnvironmentHost, IDisposable
                 if (eventStreams.TryGetValue(id, out var stream))
                 {
                     var frame = root.GetProperty("value");
-                    if (frame.GetProperty("kind").GetString() == "Ready") stream.Ready.TrySetResult();
+                    if (frame.ValueKind == JsonValueKind.String) stream.Items.Enqueue(frame.Clone());
+                    else if (frame.GetProperty("kind").GetString() == "Ready") stream.Ready.TrySetResult();
                     else stream.Items.Enqueue(frame.GetProperty("event").Clone());
                 }
             }
@@ -1761,8 +1805,21 @@ sealed class TestEventStream(string id, TestWindow host)
     }
 }
 
+sealed class TestConfinement : ICursorConfinement
+{
+    private readonly TaskCompletionSource<bool> activation = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public CursorConfinementState State { get; private set; }
+    public Task<bool> Activation => activation.Task;
+    public Task Completion => completion.Task;
+    public volatile bool Disposed;
+    public void Activate() { State = CursorConfinementState.Active; activation.TrySetResult(true); }
+    public void Release() { State = CursorConfinementState.Released; activation.TrySetResult(false); completion.TrySetResult(); }
+    public ValueTask DisposeAsync() { Disposed = true; Release(); return ValueTask.CompletedTask; }
+}
+
 sealed class TestWindow(WebViewCallbacks callbacks, Action<string> receive) : IWindowHost, IChildWebViewHost, IChildWebViewFactory,
-    INativeWindowHandle, IWebViewBrowsingDataHost, IWindowInteractionHost, IWebViewAppearanceHost, IWebViewPrintHost, IWebViewFeaturesHost, IWindowFeaturesHost
+    INativeWindowHandle, IWebViewBrowsingDataHost, ICursorConfinementHost, IWindowInteractionHost, IWebViewAppearanceHost, IWebViewPrintHost, IWebViewFeaturesHost, IWindowFeaturesHost
 {
     public WebViewCallbacks Callbacks { get; } = callbacks;
     public DocumentActivation Activation { get; set; } = null!;
@@ -1774,6 +1831,8 @@ sealed class TestWindow(WebViewCallbacks callbacks, Action<string> receive) : IW
     public ValueTask ClearBrowsingDataAsync(BrowsingDataKinds kinds) { ClearedData = kinds; return ValueTask.CompletedTask; }
     public WindowInteractionCapabilities InteractionCapabilities { get; set; } = (WindowInteractionCapabilities)8191;
     WindowInteractionCapabilities IWindowInteractionHost.Capabilities => InteractionCapabilities;
+    public TestConfinement? Confinement { get; private set; }
+    public ICursorConfinement RequestCursorConfinement(CancellationToken lifetime) => Confinement = new();
     WebViewAppearanceCapabilities IWebViewAppearanceHost.Capabilities => WebViewAppearanceCapabilities.UserAgent | WebViewAppearanceCapabilities.BackgroundColor;
     WebViewPrintCapabilities IWebViewPrintHost.Capabilities => WebViewPrintCapabilities.SystemDialog;
     WebViewCapabilities IWebViewFeaturesHost.Capabilities => WebViewCapabilities.Reparent;

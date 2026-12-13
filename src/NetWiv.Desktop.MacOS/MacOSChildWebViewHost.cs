@@ -18,6 +18,9 @@ internal sealed partial class MacOSWindowHost
             _native = AppleNative.ChildCreate(parent._native, bounds.X, bounds.Y, bounds.Width, bounds.Height,
                 BuildInitialScript(), browserContext.Native, &NativeCallback, System.Runtime.InteropServices.GCHandle.ToIntPtr(_root));
             if (_native == 0) throw new InvalidOperationException("WK child view creation failed.");
+            ApplyBrowserPolicies(options);
+            if (options.ExternalDrop != ExternalDropMode.Browser && AppleNative.WebViewDropMode(_native, (int)options.ExternalDrop) == 0)
+                throw new InvalidOperationException("WKWebView rejected the external drop mode.");
             ApplyInitialAppearanceOnUi();
         }
         catch { AbortCreation(); throw; }
@@ -39,7 +42,6 @@ internal sealed partial class MacOSWindowHost
         _backend.Dispatcher.InvokeAsync<IChildWebViewHost>(() =>
         {
             EnsureOpen(); ValidateBounds(bounds);
-            if (options.DevTools) throw new NotSupportedException("WKWebView cannot open its inspector through a public API.");
             var view = new MacOSWindowHost(_backend, this, bounds, options, callbacks);
             var child = new MacOSChildWebViewHost(this, view);
             view.childOwner = child;
@@ -172,7 +174,7 @@ internal sealed class MacOSChildWebViewHost(MacOSWindowHost parent, MacOSWindowH
     public ValueTask SetUserAgentAsync(string? userAgent) => view.SetUserAgentAsync(userAgent);
     public ValueTask SetBackgroundColorAsync(RgbaColor color) => view.SetBackgroundColorAsync(color);
     public ValueTask ShowPrintDialogAsync(WebViewPrintDialog dialog) => view.ShowPrintDialogAsync(dialog);
-    public WebViewInputCapabilities InputCapabilities => WebViewInputCapabilities.Focus;
+    public WebViewInputCapabilities InputCapabilities => view.InputCapabilities;
     public ValueTask FocusAsync(WebViewFocusDirection direction) => ((IWebViewInputHost)view).FocusAsync(direction);
     public ValueTask SetExternalDropModeAsync(ExternalDropMode mode) => ((IWebViewInputHost)view).SetExternalDropModeAsync(mode);
 }

@@ -146,16 +146,17 @@ public sealed partial class GeneratorTests
     [Theory]
     [InlineData("public sealed class Dto<T> { public T Value {get;init;} }")]
     [InlineData("public static class Outer { public sealed partial class Dto<T> { public T Value {get;init;} } }")]
-    public void GenericInitWithoutSupportedSourceConstructionIsDiagnosed(string declaration)
+    public void GenericInitWithoutPartialUsesObjectInitializers(string declaration)
     {
         var type = declaration.Contains("Outer", StringComparison.Ordinal) ? "Outer.Dto<int>" : "Dto<int>";
         var result = Run("using NetWiv.Desktop; " + declaration + " static class C { [DesktopEndpoint(\"x\")] internal static " + type + " Echo(" + type + " value) => value; }");
-        Assert.Contains(result.Diagnostics, item => item.Id == "NWD003");
-        Assert.DoesNotContain(result.Sources, source => source.Contains("netwiv-desktop-contract-v1", StringComparison.Ordinal));
+        Assert.Empty(result.Diagnostics);
+        Assert.DoesNotContain(result.Compilation.GetDiagnostics(), item => item.Severity == DiagnosticSeverity.Error);
+        Assert.Contains(result.Sources, source => source.Contains("@Value = p_Value", StringComparison.Ordinal));
     }
 
     [Fact]
-    public void InheritedInitUsesItsActualDeclaringTypeAndGenericBaseIsDiagnosed()
+    public void InheritedInitUsesItsActualDeclaringTypeAndGenericBaseInitializer()
     {
         var result = Run("""
             using NetWiv.Desktop;
@@ -172,8 +173,8 @@ public sealed partial class GeneratorTests
             public sealed class Dto : Base<int> { }
             static class C { [DesktopEndpoint("x")] internal static Dto Echo(Dto request) => request; }
             """);
-        Assert.Contains(generic.Diagnostics, item => item.Id == "NWD003");
-        Assert.DoesNotContain(generic.Sources, source => source.Contains("netwiv-desktop-contract-v1", StringComparison.Ordinal));
+        Assert.Empty(generic.Diagnostics);
+        Assert.DoesNotContain(generic.Compilation.GetDiagnostics(), item => item.Severity == DiagnosticSeverity.Error);
     }
 
 }

@@ -338,6 +338,7 @@ internal sealed class MacIpcTransfers
     private CancellationToken navigationToken, uploadToken;
     internal MacIpcTransfers(DesktopApplicationBuilder builder)
     {
+        DuplexChecks.Register(builder, MacIpcJson.Default.String);
         builder.Endpoints.AddStream("transfer-items", MacIpcJson.Default.String, MacIpcJson.Default.String, Items);
         builder.Endpoints.AddBinary("transfer-bytes", MacIpcJson.Default.String, (value, _, _) =>
             ValueTask.FromResult<Stream>(new PatternStream(value == "empty" ? 0 : value == "cancel" ? 4 * 1024 * 1024 : 196625,
@@ -443,10 +444,11 @@ internal sealed class MacIpcTransfers
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
-    internal const string Script = """
+    internal const string Script = DuplexChecks.Script + """
         import {defineEndpoint,defineStreamEndpoint,defineBinaryEndpoint,defineUploadEndpoint} from '/netwiv-desktop.js';
         export async function runMacIpcTransfers(client) {
           const check = value => client.invoke(defineEndpoint('transfer-check'),value);
+          await duplexChecks(client);
           const items = defineStreamEndpoint('transfer-items'), binary = defineBinaryEndpoint('transfer-bytes'), upload = defineUploadEndpoint('transfer-upload');
           const values=[];for await(const value of client.stream(items,'finite',{bufferSize:2}))values.push(value);
           if(values.join('|')!==Array.from({length:5},(_,i)=>`item${i} 한국어`).join('|'))throw Error('native JSON stream order');

@@ -5,13 +5,13 @@ namespace NetWiv.Desktop;
 /// <summary>Selected allows and all applicable denies. Handlers interpret the scope values.</summary>
 public sealed record BackendScope(IReadOnlyList<JsonElement> Allow, IReadOnlyList<JsonElement> Deny);
 
-/// <summary>A session-bound snapshot issued by the host for one managed relay.</summary>
+/// <summary>A dispatcher-bound snapshot issued by the host for one managed relay.</summary>
 public sealed class InvokeAuthorization
 {
-    internal DesktopSession Session { get; }
+    internal EndpointDispatcher Dispatcher { get; }
     internal IReadOnlyDictionary<string, BackendScope> Grants { get; }
-    internal InvokeAuthorization(DesktopSession session, IReadOnlyDictionary<string, BackendScope> grants)
-        => (Session, Grants) = (session, grants);
+    internal InvokeAuthorization(EndpointDispatcher dispatcher, IReadOnlyDictionary<string, BackendScope> grants)
+        => (Dispatcher, Grants) = (dispatcher, grants);
 }
 
 public sealed partial class EndpointPermissions
@@ -38,7 +38,7 @@ public sealed partial class EndpointPermissions
         backendRules.Add(new(capability, endpoint, allow, scopes.Select(scope => scope.Clone()).ToArray()));
     }
 
-    internal InvokeAuthorization Authorize(DesktopSession session, string[] capabilities)
+    internal InvokeAuthorization Authorize(EndpointDispatcher dispatcher, string[] capabilities)
     {
         ArgumentNullException.ThrowIfNull(capabilities);
         var selected = new HashSet<string>(capabilities, StringComparer.Ordinal);
@@ -56,12 +56,79 @@ public sealed partial class EndpointPermissions
                 allowed.SelectMany(rule => rule.Scopes).ToList().AsReadOnly(),
                 group.Where(rule => !rule.Allow).SelectMany(rule => rule.Scopes).ToList().AsReadOnly()));
         }
-        return new(session, grants);
+        return new(dispatcher, grants);
     }
 }
 
 public sealed partial class DesktopSession
 {
+    private readonly EndpointDispatcher endpointDispatcher;
+
+    public InvokeAuthorization CreateInvokeAuthorization(params string[] capabilities)
+        => endpointDispatcher.CreateInvokeAuthorization(capabilities);
+
+    public ValueTask<JsonElement> InvokeAsync(InvokeAuthorization authorization, string endpoint,
+        JsonElement arguments, CancellationToken cancellation = default)
+        => endpointDispatcher.InvokeAsync(authorization, endpoint, arguments, cancellation);
+
+    public ValueTask InvokeBinaryAsync(InvokeAuthorization authorization, string endpoint,
+        JsonElement arguments, Stream destination, CancellationToken cancellation = default)
+        => endpointDispatcher.InvokeBinaryAsync(authorization, endpoint, arguments, destination, cancellation);
+
+    public ValueTask<JsonElement> InvokeUploadAsync(InvokeAuthorization authorization, string endpoint,
+        JsonElement arguments, Stream source, CancellationToken cancellation = default)
+        => endpointDispatcher.InvokeUploadAsync(authorization, endpoint, arguments, source, cancellation);
+
+    public ValueTask InvokeUploadBinaryAsync(InvokeAuthorization authorization, string endpoint,
+        JsonElement arguments, Stream source, Stream destination, CancellationToken cancellation = default)
+        => endpointDispatcher.InvokeUploadBinaryAsync(authorization, endpoint, arguments, source, destination, cancellation);
+
+    public ValueTask InvokeUploadItemsAsync(InvokeAuthorization authorization, string endpoint,
+        JsonElement arguments, Stream source, Func<JsonElement, CancellationToken, ValueTask> consume, CancellationToken cancellation = default)
+        => endpointDispatcher.InvokeUploadItemsAsync(authorization, endpoint, arguments, source, consume, cancellation);
+
+    public ValueTask InvokeItemsAsync(InvokeAuthorization authorization, string endpoint,
+        JsonElement arguments, Func<JsonElement, CancellationToken, ValueTask> consume, CancellationToken cancellation = default)
+        => endpointDispatcher.InvokeItemsAsync(authorization, endpoint, arguments, consume, cancellation);
+}
+
+/// <summary>Authorized transport-independent execution. Construction closes both registration tables.</summary>
+public sealed partial class EndpointDispatcher : IDisposable
+{
+    private readonly EndpointRegistry endpoints;
+    private readonly EndpointPermissions permissions;
+    private readonly CancellationTokenSource? lifetime;
+    internal CancellationToken StoppingToken { get; }
+
+    public EndpointDispatcher(EndpointRegistry endpoints, EndpointPermissions permissions)
+        : this(endpoints, permissions, default)
+    {
+        UiExecutionContext.RequireHostContext();
+        endpoints.Freeze();
+        permissions.Freeze();
+        lifetime = new CancellationTokenSource();
+        StoppingToken = lifetime.Token;
+    }
+
+    internal EndpointDispatcher(EndpointRegistry endpoints, EndpointPermissions permissions, CancellationToken stopping)
+    {
+        this.endpoints = endpoints ?? throw new ArgumentNullException(nameof(endpoints));
+        this.permissions = permissions ?? throw new ArgumentNullException(nameof(permissions));
+        StoppingToken = stopping;
+    }
+
+    private int disposed;
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+        try { lifetime?.Cancel(); }
+        finally
+        {
+            try { CloseBackendResources(); }
+            finally { lifetime?.Dispose(); }
+        }
+    }
+
     private static readonly Uri BackendOrigin = new("netwiv://backend");
 
     /// <summary>Select capabilities in trusted host configuration, never from request data.</summary>
@@ -74,32 +141,69 @@ public sealed partial class DesktopSession
 
     public ValueTask<JsonElement> InvokeAsync(InvokeAuthorization authorization, string endpoint,
         JsonElement arguments, CancellationToken cancellation = default)
-        => InvokeBackendAsync(authorization, endpoint, arguments, null, cancellation);
+        => InvokeBackendAsync(authorization, endpoint, arguments, null, null, null, cancellation);
 
     /// <summary>Copy a binary result without buffering it. The caller owns the destination.</summary>
     public async ValueTask InvokeBinaryAsync(InvokeAuthorization authorization, string endpoint,
         JsonElement arguments, Stream destination, CancellationToken cancellation = default)
     {
         ArgumentNullException.ThrowIfNull(destination);
-        await InvokeBackendAsync(authorization, endpoint, arguments, destination, cancellation).ConfigureAwait(false);
+        await InvokeBackendAsync(authorization, endpoint, arguments, null, destination, null, cancellation).ConfigureAwait(false);
+    }
+
+    /// <summary>Consume a caller-owned body after authorization and policy approval.</summary>
+    public ValueTask<JsonElement> InvokeUploadAsync(InvokeAuthorization authorization, string endpoint,
+        JsonElement arguments, Stream source, CancellationToken cancellation = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        return InvokeBackendAsync(authorization, endpoint, arguments, source, null, null, cancellation);
+    }
+
+    /// <summary>Await each consumer before requesting another bounded JSON item.</summary>
+    public async ValueTask InvokeItemsAsync(InvokeAuthorization authorization, string endpoint,
+        JsonElement arguments, Func<JsonElement, CancellationToken, ValueTask> consume, CancellationToken cancellation = default)
+    {
+        ArgumentNullException.ThrowIfNull(consume);
+        await InvokeBackendAsync(authorization, endpoint, arguments, null, null, consume, cancellation).ConfigureAwait(false);
+    }
+
+    /// <summary>Exchange binary streams. Both supplied streams remain caller-owned.</summary>
+    public async ValueTask InvokeUploadBinaryAsync(InvokeAuthorization authorization, string endpoint,
+        JsonElement arguments, Stream source, Stream destination, CancellationToken cancellation = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(destination);
+        if (ReferenceEquals(source, destination)) throw new ArgumentException("The destination must differ from the source.", nameof(destination));
+        await InvokeBackendAsync(authorization, endpoint, arguments, source, destination, null, cancellation).ConfigureAwait(false);
+    }
+
+    public async ValueTask InvokeUploadItemsAsync(InvokeAuthorization authorization, string endpoint,
+        JsonElement arguments, Stream source, Func<JsonElement, CancellationToken, ValueTask> consume, CancellationToken cancellation = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(consume);
+        await InvokeBackendAsync(authorization, endpoint, arguments, source, null, consume, cancellation).ConfigureAwait(false);
     }
 
     private async ValueTask<JsonElement> InvokeBackendAsync(InvokeAuthorization authorization, string endpoint,
-        JsonElement arguments, Stream? destination, CancellationToken cancellation)
+        JsonElement arguments, Stream? source, Stream? destination,
+        Func<JsonElement, CancellationToken, ValueTask>? consume, CancellationToken cancellation)
     {
         UiExecutionContext.RequireHostContext();
         ArgumentNullException.ThrowIfNull(authorization);
         ArgumentException.ThrowIfNullOrWhiteSpace(endpoint);
-        if (authorization.Session != this || !authorization.Grants.TryGetValue(endpoint, out var scope)
+        if (authorization.Dispatcher != this || !authorization.Grants.TryGetValue(endpoint, out var scope)
             || !endpoints.TryGet(endpoint, out var handler) || handler.DocumentOnly)
             throw new UnauthorizedAccessException("Backend invocation denied.");
-        if (destination is null ? handler.Invoke is null : handler.Binary is null)
+        if (destination is not null ? handler.Binary is null || handler.StreamUpload != (source is not null) :
+            consume is not null ? handler.Items is null || handler.StreamUpload != (source is not null) :
+            source is not null ? handler.Upload is null : handler.Invoke is null)
             throw new NotSupportedException("The endpoint does not support this response kind.");
 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, StoppingToken);
         var token = linked.Token;
         token.ThrowIfCancellationRequested();
-        var snapshot = BoundedJson.Serialize(arguments, EndpointPolicyJsonContext.Default.JsonElement, 1024 * 1024);
+        var snapshot = BoundedJson.Serialize(arguments, EndpointPolicyJsonContext.Default.JsonElement, handler.Limits.RequestBytes);
         var resources = new BackendResources(authorization);
         var context = new EndpointContext("", BackendOrigin, "")
             { WebViewId = "", BackendScope = scope, BackendResources = resources };
@@ -108,15 +212,34 @@ public sealed partial class DesktopSession
         try
         {
             JsonElement approved;
-            try { approved = await permissions.ApplyRequestPolicyAsync(endpoint, snapshot, context, token).ConfigureAwait(false); }
+            try { approved = await permissions.ApplyRequestPolicyAsync(endpoint, snapshot, context, token, handler.Limits.RequestBytes).ConfigureAwait(false); }
             catch (EndpointRequestDeniedException) { throw new UnauthorizedAccessException("Backend invocation denied."); }
-            if (destination is not null)
+            token.ThrowIfCancellationRequested();
+            await using var lifetime = destination is not null || consume is not null ? new ResponseLifetime() : null;
+            if (lifetime is not null) context = context with { ResponseLifetime = lifetime };
+            if (consume is not null)
             {
-                await using var source = await handler.Binary!(approved, context, token).ConfigureAwait(false);
-                await source.CopyToAsync(destination, token).ConfigureAwait(false);
+                await using var items = handler.Items!(approved, source, context, token).GetAsyncEnumerator(token);
+                while (true)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!await items.MoveNextAsync().ConfigureAwait(false)) break;
+                    using var item = items.Current;
+                    using var json = JsonDocument.Parse(item.Utf8);
+                    await consume(json.RootElement.Clone(), token).ConfigureAwait(false);
+                }
                 return default;
             }
-            using var payload = await handler.Invoke!(approved, context, token).ConfigureAwait(false);
+            if (destination is not null)
+            {
+                var result = await handler.Binary!(approved, source, context, token).ConfigureAwait(false);
+                await using var owned = ReferenceEquals(result, source) ? null : result;
+                await result.CopyToAsync(destination, token).ConfigureAwait(false);
+                return default;
+            }
+            using var payload = source is null
+                ? await handler.Invoke!(approved, context, token).ConfigureAwait(false)
+                : await handler.Upload!(approved, source, context, token).ConfigureAwait(false);
             using var document = JsonDocument.Parse(payload.Utf8);
             return document.RootElement.Clone();
         }

@@ -35,14 +35,21 @@ public sealed partial class DesktopWindow : IAsyncDisposable, IDocumentOwner
         };
     }
 
+    /// <summary>Identifies this window within its session. Use WebViewId to target the primary view.</summary>
     public string Id { get; }
+    /// <summary>The primary view. Child views have their own navigation and document lifetime.</summary>
     public DesktopWebView WebView { get; }
     internal DesktopSession Session => session;
     internal Task<IWindowHost> HostReady => hostReady.Task;
+    /// <summary>Identifies the primary view for routing document messages.</summary>
     public string WebViewId => GetPrimaryWebViewId(Id);
+    /// <summary>Computes the primary view ID without opening a window.</summary>
     public static string GetPrimaryWebViewId(string windowId) => windowId + ":main";
+    /// <summary>Cancelled when the window closes. Navigation alone does not cancel this token.</summary>
     public CancellationToken Lifetime { get; }
+    /// <summary>Capture this token for work tied to the current primary document. Read it again after navigation.</summary>
     public CancellationToken DocumentLifetime => document.Lifetime;
+    /// <summary>Checks that the window is open and the primary document still matches the supplied epoch.</summary>
     public bool IsDocumentCurrent(string epoch) => !IsClosed && document.IsCurrent(epoch);
     string IDocumentOwner.WindowId => Id;
     string IDocumentOwner.WebViewId => WebViewId;
@@ -55,10 +62,16 @@ public sealed partial class DesktopWindow : IAsyncDisposable, IDocumentOwner
         WebView.InvalidateInputEvents();
         session.NotifyDocumentInvalidated(WebViewId, epoch);
     }
+    /// <summary>Acquire a deferral inside this handler before starting asynchronous work.</summary>
     public event EventHandler<WindowClosingEventArgs>? Closing;
+    /// <summary>Reports an exception during a close request. A veto is not a failure.</summary>
     public event EventHandler<WindowCloseFailedEventArgs>? CloseRequestFailed;
+    /// <summary>The last recorded close request exception, or null if none has been recorded.</summary>
     public Exception? LastCloseRequestFailure => Volatile.Read(ref lastCloseRequestFailure);
+    /// <summary>The UI dispatcher shared by windows in the same session.</summary>
     public IUiDispatcher Dispatcher => session.Dispatcher;
+    /// <summary>Exposes the native window host after creation.</summary>
+    /// <exception cref="InvalidOperationException">The native window is not ready.</exception>
     public IWindowHost Host => hostReady.Task.IsCompletedSuccessfully ? hostReady.Task.Result
         : throw new InvalidOperationException("The native window is not ready.");
     internal Uri LocalBase => session.LocalAssetBase;
@@ -71,20 +84,33 @@ public sealed partial class DesktopWindow : IAsyncDisposable, IDocumentOwner
         if (session.State == DesktopSessionState.Running) session.Fail(error);
     }
 
+    /// <summary>Updates the native title on the UI dispatcher.</summary>
+    /// <param name="title">New window title.</param>
+    /// <param name="beforeAdmission">Cancels before the dispatcher admits the operation.</param>
+    /// <exception cref="ArgumentNullException">The title is null.</exception>
+    /// <exception cref="InvalidOperationException">The window is closed or the session is stopping.</exception>
     public ValueTask SetTitleAsync(string title, CancellationToken beforeAdmission = default)
     {
         ArgumentNullException.ThrowIfNull(title);
         return Mutate(host => host.SetTitleAsync(title), beforeAdmission);
     }
 
+    /// <summary>Requests new window dimensions. Both dimensions must be positive.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">Width or height is zero or negative.</exception>
     public ValueTask SetBoundsAsync(int width, int height, CancellationToken beforeAdmission = default)
     {
         if (width <= 0 || height <= 0) throw new ArgumentOutOfRangeException(nameof(width));
         return Mutate(host => host.SetBoundsAsync(width, height), beforeAdmission);
     }
 
+    /// <summary>Asks the native host to show the window. Use FocusAsync to request focus.</summary>
     public ValueTask ShowAsync(CancellationToken beforeAdmission = default) => Mutate(host => host.ShowAsync(), beforeAdmission);
+    /// <summary>Requests focus from the native host. The operating system controls activation.</summary>
     public ValueTask FocusAsync(CancellationToken beforeAdmission = default) => Mutate(host => host.FocusAsync(), beforeAdmission);
+    /// <summary>Navigates the primary view. Recheck document identity before delivering results from earlier work.</summary>
+    /// <param name="destination">Absolute URI without embedded credentials.</param>
+    /// <param name="beforeAdmission">Cancels before admission to the UI dispatcher.</param>
+    /// <exception cref="ArgumentException">The URI is relative or includes user information.</exception>
     public ValueTask NavigateAsync(Uri destination, CancellationToken beforeAdmission = default)
     {
         ArgumentNullException.ThrowIfNull(destination);
@@ -139,6 +165,7 @@ public sealed partial class DesktopWindow : IAsyncDisposable, IDocumentOwner
         catch { /* Best effort during navigation/teardown; the script also validates its old nonce. */ }
     }
 
+    /// <summary>Closes directly without raising Closing. Use RequestCloseAsync to allow a veto or deferred save.</summary>
     public ValueTask CloseAsync()
     {
         lock (closeGate)
@@ -254,6 +281,7 @@ public sealed partial class DesktopWindow : IAsyncDisposable, IDocumentOwner
         if (Interlocked.Exchange(ref closedNotification, 1) == 0) session.WindowClosed(this);
     }
 
+    /// <summary>Delegates to CloseAsync and bypasses the close request policy.</summary>
     public ValueTask DisposeAsync() => CloseAsync();
 
     private int lifetimeCancelled;
@@ -280,6 +308,7 @@ public sealed class WindowClosingEventArgs : EventArgs
     private int outstanding = 1;
     private bool sealedEvent;
     private int cancelled;
+    /// <summary>Set to true before the last deferral completes to keep the window open.</summary>
     public bool Cancel { get => Volatile.Read(ref cancelled) != 0; set => Volatile.Write(ref cancelled, value ? 1 : 0); }
     internal Task Completed => completion.Task;
 
@@ -313,6 +342,7 @@ public sealed class WindowCloseDeferral : IDisposable
 {
     private Action? complete;
     internal WindowCloseDeferral(Action complete) => this.complete = complete;
+    /// <summary>Releases this deferral. Repeated calls have no effect.</summary>
     public void Complete() => Interlocked.Exchange(ref complete, null)?.Invoke();
     public void Dispose() => Complete();
 }

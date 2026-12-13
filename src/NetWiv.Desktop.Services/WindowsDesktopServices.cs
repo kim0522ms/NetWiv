@@ -41,7 +41,7 @@ public sealed unsafe partial class WindowsDesktopServices : IDesktopServices
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Windows desktop services require Windows.");
         this.dispatcher = dispatcher;
         VerifyAccess();
-        menus = new WindowsMenuDriver(ShowMenuAbout);
+        menus = new WindowsMenuDriver(ShowMenuAbout, dispatcher);
         Menus = new DesktopMenus(dispatcher, menus);
         Menus.PreparingChange += preview =>
         {
@@ -60,7 +60,8 @@ public sealed unsafe partial class WindowsDesktopServices : IDesktopServices
             window = 0;
             throw WindowsMenuDriver.LastError("SetWindowSubclass");
         }
-        try { messageFilter = (dispatcher as INativeMessageFilterSource)?.NativeMessageFilters?.Register(PreTranslateMessage); }
+        try { messageFilter = (dispatcher as INativeMessageFilterSource)?.NativeMessageFilters?.Register((target, message, wParam, lParam) =>
+            !disposed && Volatile.Read(ref serviceStopping) == 0 && menus.PreTranslateMessage(target, message, wParam, lParam)); }
         catch
         {
             RemoveWindowSubclass(window, &WindowProc, SubclassId); Owners.TryRemove(window, out _);
@@ -317,7 +318,7 @@ public sealed unsafe partial class WindowsDesktopServices : IDesktopServices
     {
         static void Validate(MenuEntry item)
         {
-            if (item.Options.Action is not (MenuAction.None or MenuAction.Quit))
+            if (item.Options.Action is not (MenuAction.None or MenuAction.Quit or MenuAction.BringAllToFront))
                 throw new NotSupportedException("A tray menu has no owning window for this native action.");
             foreach (var child in item.Children) Validate(child);
         }

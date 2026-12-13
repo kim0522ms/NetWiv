@@ -117,7 +117,7 @@ public sealed record GuestAboutMetadata
 }
 public sealed record MenuItemSpec([property: JsonRequired] string Id, string Text = "", bool Enabled = true,
     bool Checked = false, bool Separator = false, MenuShortcutSpec? Shortcut = null, string? ImageToken = null,
-    MenuItemSpec[]? Children = null, MenuAction Action = MenuAction.None, GuestAboutMetadata? About = null);
+    MenuItemSpec[]? Children = null, MenuAction Action = MenuAction.None, GuestAboutMetadata? About = null, bool CheckOnActivate = false);
 public sealed record MenuCreateRequest(MenuItemSpec[] Items);
 public sealed record MenuSetItemsRequest(string Token, MenuItemSpec[] Items, string? ParentId = null);
 public sealed record MenuInsertRequest(string Token, int Index, MenuItemSpec[] Items, string? ParentId = null);
@@ -126,7 +126,7 @@ public sealed record MenuReorderRequest(string Token, string[] ItemIds, string? 
 public sealed record TraySetMenuRequest(string Token, MenuItemSpec[]? Items);
 public sealed record MenuAttachRequest(string Token, string? WindowId = null);
 public sealed record MenuUpdateRequest(string Token, string ItemId, string Text, bool Enabled = true,
-    bool Checked = false, MenuShortcutSpec? Shortcut = null, string? ImageToken = null, MenuAction Action = MenuAction.None, GuestAboutMetadata? About = null);
+    bool Checked = false, MenuShortcutSpec? Shortcut = null, string? ImageToken = null, MenuAction Action = MenuAction.None, GuestAboutMetadata? About = null, bool CheckOnActivate = false);
 public sealed record MenuActivation(string ItemId);
 public sealed record TrayCreateRequest(string Tooltip, string? ImageToken = null, MenuItemSpec[]? Menu = null,
     TrayMenuPolicy MenuPolicy = TrayMenuPolicy.ContextOnly);

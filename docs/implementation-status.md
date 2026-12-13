@@ -35,7 +35,7 @@ framework-maintainer task. See [native architecture](native-architecture.md).
 | Blazor Hybrid | Optional `NetWiv.BlazorHybrid` has matching .NET 8/9/10 assets and defaults to managed Razor hosting through Microsoft's WebView services on Windows x64, Linux x64 and macOS arm64. Selected managed/experimental NativeAOT native checks passed on physical Windows/macOS and Linux under WSLg on X11 and native Wayland. | Physical Linux, minimum-macOS, Rider/Visual Studio UI acceptance and arbitrary Razor-library compatibility remain unverified. The separately opted-in NativeAOT host is experimental, requires static registrations and retains upstream AOT warnings. See [Hybrid support and limitations](blazor-hybrid.md). |
 | Development | Frontend updates and C# binding regeneration with backend restart. Managed Hybrid watches shared C#/Razor sources and uses full process restart; generated Blazor solutions include the real frontend build graph. | Component Hot Reload is not promised. Rider and Visual Studio solution loading/debugging require further interactive validation. |
 | NativeAOT | Release publication for Windows/Linux x64 and macOS arm64. | Successful compilation alone does not verify a working desktop session. |
-| Plugins | Managed packages for 24 desktop plugin areas. | Individual commands, permissions and platform behavior remain partial; the updater runtime is excluded from project scope. |
+| Plugins | Managed packages for 24 desktop plugin areas. | Individual commands, permissions and platform behavior remain partial. NetWiv Classic has no updater plugin. |
 
 Use the [C# contract](csharp-api.md), [binding contract](frontend-generator.md),
 [API status table](api-status.md) and [plugin guide](official-plugins.md)
@@ -203,9 +203,11 @@ The following release boundaries remain open:
 - Performance measurements for startup, memory and application size under matched
   conditions. No performance parity or size guarantee is made.
 
-Mobile targets, the updater runtime and expansion of distribution notarization
-are excluded work, not outstanding release tasks. Notarization automation is not
-implemented; existing signing support does not establish notarized distribution.
+NetWiv Desktop provides [signed application updates](desktop-toolchain.md#p0-자동수동-업데이트)
+through `DesktopUpdater`. See [installation and recovery](desktop-update-lifecycle.md)
+for platform limits. Mobile targets and expanded distribution notarization remain
+outside the project scope. Notarization automation is not implemented. Existing
+signing support does not establish notarized distribution.
 
 ## Compatibility and security validation
 

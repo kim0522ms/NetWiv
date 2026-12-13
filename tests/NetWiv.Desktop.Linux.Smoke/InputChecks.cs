@@ -16,14 +16,14 @@ internal static partial class InputChecks
         try
         {
             await parent.FocusAsync();
-            if (Environment.GetEnvironmentVariable("NETWIV_TEST_OWNED_X11") == "1")
+            // X11 activation is asynchronous even when the window manager is not the test fixture.
+            if (((await parent.GetCapabilitiesAsync()) & WindowCapabilities.Focusable) != 0)
             {
                 for (var attempt = 0; attempt < 200 && !(await parent.GetSnapshotAsync()).Focused; attempt++) await Task.Delay(10);
-                if (!(await parent.GetSnapshotAsync()).Focused) throw new TimeoutException("The owned X11 window manager did not activate the parent.");
+                if (!(await parent.GetSnapshotAsync()).Focused) throw new TimeoutException("The X11 window manager did not activate the parent.");
             }
             await view.FocusAsync();
-            try { await view.FocusAsync(WebViewFocusDirection.Next); throw new InvalidOperationException("Unimplemented browser-entry traversal was accepted."); }
-            catch (NotSupportedException) { }
+            await view.FocusAsync(WebViewFocusDirection.Next);
             var widget = await session.Dispatcher.InvokeAsync(() => gtk_window_get_focus(((INativeWindowHandle)parent.Host).Handle));
             if (widget == 0 || await session.Dispatcher.InvokeAsync(() => g_type_check_instance_is_a(widget, webkit_web_view_get_type())) == 0)
                 throw new InvalidOperationException("The native GTK keyboard target is not the requested WebView.");

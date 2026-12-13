@@ -47,7 +47,8 @@ public static class AssetPipeline
 
     public static void Stage(string source, string destination) => Stage(source, destination, false);
 
-    internal static void Stage(string source, string destination, bool whiteLabel)
+    internal static void Stage(string source, string destination, bool whiteLabel,
+        string? scopedCssBundle = null, string? scopedCssName = null)
     {
         var manifest = Inspect(source);
         Dictionary<string, string>? sourceKeys = null;
@@ -62,7 +63,9 @@ public static class AssetPipeline
                     key = "_desktop-bridge" + key["netwiv-desktop".Length..];
                 else if (key.Equals("_desktop-bridge.js", StringComparison.OrdinalIgnoreCase) ||
                          key.StartsWith("_desktop-bridge/", StringComparison.OrdinalIgnoreCase) ||
-                         key.Equals("_desktop-bridge", StringComparison.OrdinalIgnoreCase))
+                         key.Equals("_desktop-bridge", StringComparison.OrdinalIgnoreCase) ||
+                         key.Equals("appweb-desktop.js", StringComparison.OrdinalIgnoreCase) ||
+                         key.StartsWith("appweb-desktop/", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException($"Reserved white-label frontend path '{key}'.");
                 if (key.Contains("netwiv", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException($"Rename frontend asset '{key}' before white-label publishing.");
@@ -70,6 +73,23 @@ public static class AssetPipeline
                 mapped.Add(asset with { Key = key });
             }
             manifest = new(1, mapped.OrderBy(asset => asset.Key, StringComparer.Ordinal).ToArray());
+        }
+        if (!string.IsNullOrEmpty(scopedCssBundle))
+        {
+            if (string.IsNullOrEmpty(scopedCssName) || scopedCssName.Contains('/') ||
+                !scopedCssName.EndsWith(".styles.css", StringComparison.Ordinal) ||
+                manifest.Assets.Any(a => a.Key.Equals(scopedCssName, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("The scoped CSS bundle needs a unique .styles.css filename.");
+            ResolveAsset(Path.GetFullPath(source), scopedCssName);
+            if (whiteLabel && scopedCssName.Contains("netwiv", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Rename the application assembly before white-label publishing.");
+            scopedCssBundle = Path.GetFullPath(scopedCssBundle);
+            ValidateAncestors(Path.GetDirectoryName(scopedCssBundle)!);
+            if ((File.GetAttributes(scopedCssBundle) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("The scoped CSS bundle cannot be a symbolic link.");
+            using var css = File.OpenRead(scopedCssBundle);
+            var entry = new AssetEntry(scopedCssName, Convert.ToHexString(SHA256.HashData(css)).ToLowerInvariant(), css.Length, Mime(scopedCssName));
+            manifest = new(1, manifest.Assets.Append(entry).OrderBy(a => a.Key, StringComparer.Ordinal).ToArray());
         }
         var sourceRoot = Path.GetFullPath(source).TrimEnd(Path.DirectorySeparatorChar);
         var targetRoot = Path.GetFullPath(destination).TrimEnd(Path.DirectorySeparatorChar);
@@ -104,17 +124,26 @@ public static class AssetPipeline
         {
             var target = ResolveAsset(targetRoot, entry.Key);
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(ResolveAsset(sourceRoot, sourceKeys?[entry.Key] ?? entry.Key), target, overwrite: true);
-            using var copied = File.OpenRead(target);
-            if (!Convert.ToHexString(SHA256.HashData(copied)).Equals(entry.Sha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("An asset changed while staging. Run the build again.");
+            var input = !string.IsNullOrEmpty(scopedCssBundle) && entry.Key == scopedCssName
+                ? scopedCssBundle : ResolveAsset(sourceRoot, sourceKeys?[entry.Key] ?? entry.Key);
+            File.Copy(input, target, overwrite: true);
+            using (var copied = File.OpenRead(target))
+                if (!Convert.ToHexString(SHA256.HashData(copied)).Equals(entry.Sha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("An asset changed while staging. Run the build again.");
+            if (whiteLabel && Path.GetExtension(target).ToLowerInvariant() is ".js" or ".mjs" or ".html" or ".cjs")
+            {
+                var text = File.ReadAllText(target, new System.Text.UTF8Encoding(false, true));
+                var rewritten = WhiteLabel.Frontend(text);
+                if (text != rewritten) File.WriteAllText(target, rewritten);
+            }
         }
         // An existing nonempty parent may prevent a case-only directory rename. Keep
         // its contents and reject the mismatched physical spelling instead of publishing it.
-        if (!Inspect(targetRoot).Assets.Select(entry => entry.Key).SequenceEqual(manifest.Assets.Select(entry => entry.Key), StringComparer.Ordinal))
+        var staged = Inspect(targetRoot);
+        if (!staged.Assets.Select(entry => entry.Key).SequenceEqual(manifest.Assets.Select(entry => entry.Key), StringComparer.Ordinal))
             throw new InvalidDataException("Asset output path casing does not match the source. Choose an empty dedicated asset output directory.");
         File.WriteAllText(manifestPath,
-            JsonSerializer.Serialize(manifest, ConfigurationJsonContext.Default.AssetManifest) + "\n");
+            JsonSerializer.Serialize(staged, ConfigurationJsonContext.Default.AssetManifest) + "\n");
     }
 
     private static string ResolveAsset(string root, string key)

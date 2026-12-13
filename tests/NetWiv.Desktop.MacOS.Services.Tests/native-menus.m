@@ -7,9 +7,11 @@
 @property(nonatomic, strong) NSWindow *testKey;
 @property(nonatomic, assign) NSUInteger arrangeCount;
 @property(nonatomic, assign) BOOL rejectMainMenu;
+@property(nonatomic, strong) NSEvent *testEvent;
 @end
 @implementation NWMenuTestApplication
 - (NSWindow *)keyWindow { return self.testKey; }
+- (NSEvent *)currentEvent { return self.testEvent ?: super.currentEvent; }
 - (void)arrangeInFront:(id)sender { (void)sender; self.arrangeCount++; }
 - (void)setMainMenu:(NSMenu *)menu {
     if (self.rejectMainMenu) @throw [NSException exceptionWithName:NSInternalInconsistencyException reason:@"Synthetic menu failure" userInfo:nil];
@@ -121,12 +123,43 @@ static void services_menu_test(void *sink, NWMenuTestApplication *app, BOOL fore
     assert(app.servicesMenu == stable && !stable.supermenu && !nwBorrowedServicesItem && !nwActiveMenuAttachment);
     puts("PASS: one process-owned Services menu, exact borrowed placement, inactive placeholders, rollback and owner recreation");
 }
+static void keyboard_action(void *context, int64_t identifier, const nw_apple_status_pointer *event) {
+    assert(identifier == 937);
+    if (event->kind != 5) return;
+    assert(!event->button && !event->state && event->has_rectangle);
+    assert(event->x == event->rectangle_x + event->rectangle_width / 2);
+    assert(event->y == event->rectangle_y + event->rectangle_height / 2);
+    (*(int *)context)++;
+}
+
+static void status_keyboard_test(void *sink, NWMenuTestApplication *app) {
+    int count = 0;
+    void *item = nw_apple_status_create(sink, 937, "Synthetic", "", NULL, 0, 0);
+    assert(item && nw_apple_status_pointer_set(item, keyboard_action, &count));
+    NWStatus *status = (__bridge NWStatus *)item;
+    app.testEvent = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+        modifierFlags:0 timestamp:0 windowNumber:0 context:nil characters:@" "
+        charactersIgnoringModifiers:@" " isARepeat:NO keyCode:49];
+    NSStatusBarButton *first = status.item.button;
+    [first sendAction:first.action to:first.target];
+    assert(count == 1);
+    [status restoreAfterRestart];
+    NSStatusBarButton *restored = status.item.button;
+    assert(restored && restored != first && !first.target);
+    [restored sendAction:restored.action to:restored.target];
+    assert(count == 2);
+    app.testEvent = nil;
+    assert(nw_apple_status_release(item));
+    assert(!restored.target);
+    puts("PASS: AppKit status keyboard actions before and after replacement and disposal");
+}
+
 int main(int argc, const char *argv[]) {
     setbuf(stdout, NULL);
     @autoreleasepool {
         NWMenuTestApplication *app = [NWMenuTestApplication sharedApplication];
         [app setActivationPolicy:NSApplicationActivationPolicyRegular]; [app finishLaunching];
-        assert(nw_apple_abi_version() == 8);
+        assert(nw_apple_abi_version() == 9);
         NWMenuTestState state = {0};
         void *sink = nw_apple_services_create(action, NULL, NULL, &state);
         state.sink = (__bridge NWServices *)sink;
@@ -134,6 +167,7 @@ int main(int argc, const char *argv[]) {
         BOOL foreignOnly = argc > 1 && strcmp(argv[1], "--foreign-services") == 0;
         services_menu_test(sink, app, foreignOnly);
         if (foreignOnly) { nw_apple_services_release(sink); return 0; }
+        status_keyboard_test(sink, app);
         NWMenuTestWindow *window = [[NWMenuTestWindow alloc] initWithContentRect:NSMakeRect(0,0,240,160)
             styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
         window.releasedWhenClosed = NO;

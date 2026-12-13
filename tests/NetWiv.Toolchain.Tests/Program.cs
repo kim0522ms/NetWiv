@@ -35,6 +35,16 @@ if (args.Length > 0 && args[0] == "--child")
         return 0;
     }
     if (args[1] == "exit") return 17;
+    if (args[1] == "hot-frontend")
+    {
+        using var contract = JsonDocument.Parse(File.ReadAllText(Path.Combine("generated", "endpoints.schema.json")));
+        File.WriteAllText(Path.Combine(".netwiv", "frontend-id"), contract.RootElement.GetProperty("endpoints")[0].GetProperty("id").GetString());
+        var text = File.Exists("theme.txt") ? File.ReadAllText("theme.txt") : "initial";
+        File.WriteAllText(Path.Combine("wwwroot", "test.txt"), text);
+        if (text != "incomplete") return 0;
+        File.WriteAllText(Path.Combine(".netwiv", "build-failed"), Guid.NewGuid().ToString("N"));
+        return 17;
+    }
     if (args[1] == "frontend")
     {
         using var contract = JsonDocument.Parse(File.ReadAllText(args[2]));
@@ -139,7 +149,7 @@ try
     {
         count += DeploymentResourceTests.Run(directory);
         count += DeploymentPayloadTests.Run(directory);
-        await TestAsync("white-label publishing remaps SDK paths without changing source files or hashes", () =>
+        await TestAsync("white-label publishing specializes the staged bridge and hashes the deployed bytes", () =>
         {
             var app = Path.Combine(directory, "white label starter");
             Starter.Create(app, packageVersion);
@@ -151,15 +161,20 @@ try
             Throws<InvalidDataException>(() => DesktopConfiguration.Load(app));
             var source = Path.Combine(app, "wwwroot");
             var target = Path.Combine(app, "out", "wwwroot");
-            AssetPipeline.Stage(source, target, true);
-            AssetPipeline.Stage(source, target, true);
             var sdk = File.ReadAllBytes(Path.Combine(source, "netwiv-desktop.js"));
-            Assert(sdk.SequenceEqual(File.ReadAllBytes(Path.Combine(target, "_desktop-bridge.js"))));
+            AssetPipeline.Stage(source, target, true);
+            AssetPipeline.Stage(source, target, true);
+            Assert(sdk.SequenceEqual(File.ReadAllBytes(Path.Combine(source, "netwiv-desktop.js"))));
+            var staged = File.ReadAllText(Path.Combine(target, "_desktop-bridge.js"));
+            Assert(staged.Contains("appweb-desktop/index.js", StringComparison.Ordinal));
+            var client = File.ReadAllText(Path.Combine(target, "_desktop-bridge", "index.js"));
+            Assert(client.Contains("__APPWEB_DESKTOP__", StringComparison.Ordinal) && client.Contains("appweb:desktop-ready", StringComparison.Ordinal));
+            Assert(!client.Contains("netwiv", StringComparison.OrdinalIgnoreCase));
             var manifest = JsonSerializer.Deserialize<AssetManifest>(File.ReadAllText(Path.Combine(app, "out", "app.assets.json")), ConfigurationJsonContext.Default.AssetManifest)!;
             Assert(manifest.Assets.SequenceEqual(AssetPipeline.Inspect(target).Assets));
             File.WriteAllText(Path.Combine(source, "_desktop-bridge.js"), "user file");
             Throws<InvalidDataException>(() => AssetPipeline.Stage(source, target, true));
-            Assert(sdk.SequenceEqual(File.ReadAllBytes(Path.Combine(target, "_desktop-bridge.js"))));
+            Assert(staged == File.ReadAllText(Path.Combine(target, "_desktop-bridge.js")));
             File.Delete(Path.Combine(source, "_desktop-bridge.js"));
             File.WriteAllText(Path.Combine(source, "my-NetWiv-data.txt"), "user data");
             Throws<InvalidDataException>(() => AssetPipeline.Stage(source, target, true));
@@ -283,6 +298,18 @@ try
             var manifestBytes = File.ReadAllBytes(manifestPath);
             AssetPipeline.Stage(source, output);
             Assert(manifestBytes.SequenceEqual(File.ReadAllBytes(manifestPath)));
+            var scoped = Path.Combine(directory, "bundle.css");
+            File.WriteAllText(scoped, ".scope { color: red }");
+            AssetPipeline.Stage(source, output, false, scoped, "App.styles.css");
+            Assert(File.ReadAllText(Path.Combine(output, "App.styles.css")) == File.ReadAllText(scoped));
+            Assert(File.ReadAllText(manifestPath).Contains("App.styles.css", StringComparison.Ordinal));
+            Throws<InvalidDataException>(() => AssetPipeline.Stage(source, output, false, scoped, @"..\App.styles.css"));
+            Throws<InvalidDataException>(() => AssetPipeline.Stage(source, output, true, scoped, "NetWiv.styles.css"));
+            File.WriteAllText(Path.Combine(source, "app.styles.css"), "collision");
+            Throws<InvalidDataException>(() => AssetPipeline.Stage(source, output, false, scoped, "App.styles.css"));
+            File.Delete(Path.Combine(source, "app.styles.css"));
+            AssetPipeline.Stage(source, output);
+            Assert(!File.Exists(Path.Combine(output, "App.styles.css")) && manifestBytes.SequenceEqual(File.ReadAllBytes(manifestPath)));
             var timestamp = File.GetLastWriteTimeUtc(Path.Combine(source, "z.js"));
             File.WriteAllText(Path.Combine(source, "z.js"), "other");
             File.SetLastWriteTimeUtc(Path.Combine(source, "z.js"), timestamp);
@@ -507,6 +534,17 @@ try
     }
     if (!selected)
     {
+        await TestAsync("init defaults to .NET 10 and honors explicit compatibility targets", async () =>
+        {
+            foreach (var target in new[] { "net8.0", "net9.0", "net10.0" })
+            {
+                var path = Path.Combine(directory, "target-" + target);
+                string[] options = target == "net10.0" ? [] : ["--framework", target];
+                Assert(await ToolchainCli.RunAsync(["init", path, "--yes", ..options]) == 0);
+                var xml = System.Xml.Linq.XDocument.Load(Path.Combine(path, "App.csproj"));
+                Assert(xml.Descendants("TargetFramework").Single().Value == target);
+            }
+        });
         await TestAsync("init source writes scoped local feed configuration", async () =>
         {
             var feed = Path.Combine(directory, "local & feed"); Directory.CreateDirectory(feed);
@@ -582,7 +620,7 @@ try
                 Console.WriteLine("PASS: inherited NUGET_PACKAGES override cannot replace the isolated package cache");
             }
             AssertIsolatedPackages(app);
-            var root = Path.Combine(app, "bin", "Release", "net8.0", ToolchainCli.HostRid());
+            var root = Path.Combine(app, "bin", "Release", "net10.0", ToolchainCli.HostRid());
             Assert(File.Exists(Path.Combine(root, "wwwroot", "index.html")));
             Assert(File.Exists(Path.Combine(root, "netwiv.assets.json")));
             Assert(!Directory.EnumerateFiles(root, "NetWiv.Toolchain*", SearchOption.AllDirectories).Any());
@@ -621,7 +659,7 @@ try
                 File.Delete(probe);
                 File.WriteAllText(project, original.Replace("<PropertyGroup>", "<PropertyGroup><AssemblyName>ConfiguredApp</AssemblyName>", StringComparison.Ordinal));
                 await ConsumerProcess.RunAsync(new() { FileName = "dotnet", Arguments = ["build", "App.csproj", "--disable-build-servers", "--no-restore", "-c", "Release", "-r", ToolchainCli.HostRid(), "-p:NetWivApplicationAssemblyName=ConfiguredApp"] }, app, default);
-                Assert(File.Exists(Path.Combine(app, "bin", "Release", "net8.0", ToolchainCli.HostRid(), "ConfiguredApp.dll")));
+                Assert(File.Exists(Path.Combine(app, "bin", "Release", "net10.0", ToolchainCli.HostRid(), "ConfiguredApp.dll")));
             }
             finally { File.Delete(probe); File.WriteAllText(project, original); }
         });
@@ -705,6 +743,8 @@ try
                     Assert(File.ReadAllText(Path.Combine(publish, "resources", "NOTICE.txt")) == "NetWiv attribution");
                     Assert(File.Exists(Path.Combine(publish, "app.assets.json")));
                     Assert(File.Exists(Path.Combine(publish, "wwwroot", "_desktop-bridge", "index.js")));
+                    WhiteLabel.VerifyExecutable(Path.Combine(publish, OperatingSystem.IsWindows() ? "App.exe" : "App"));
+                    Assert(!Directory.EnumerateFileSystemEntries(publish).Any(path => Path.GetExtension(path).ToLowerInvariant() is ".pdb" or ".dbg" or ".dsym"));
                     Assert(DeploymentPayload.Validate(publish, ToolchainCli.HostRid(), whiteLabel: true).Backend != "none");
                 }
                 using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60)))
@@ -852,7 +892,7 @@ try
             var sdk = Path.Combine(RepositoryRoot(), "src", "NetWiv.Desktop.Sdk");
             if (desktop)
             {
-                PrepareDesktopPackageFixture(app);
+                PrepareDesktopPackageFixture(app, verifyBundleIdentity: OperatingSystem.IsMacOS());
                 if (args.Contains("--linux-upgrade-recovery")) LinuxPackageLifecycleTests.Prepare(app);
             }
             else
@@ -945,12 +985,13 @@ string? Option(string name)
 }
 static void AssertAotRestore(JsonElement assets)
 {
-    const string version = "8.0.34";
     var rid = ToolchainCli.HostRid();
-    var downloads = assets.GetProperty("project").GetProperty("frameworks").GetProperty("net8.0").GetProperty("downloadDependencies");
+    var downloads = assets.GetProperty("project").GetProperty("frameworks").GetProperty("net10.0").GetProperty("downloadDependencies");
     var runtime = downloads.EnumerateArray().Single(item => item.GetProperty("name").GetString() == "Microsoft.NETCore.App.Runtime." + rid);
+    var version = assets.GetProperty("libraries").EnumerateObject()
+        .Single(package => package.Name.StartsWith("Microsoft.DotNet.ILCompiler/", StringComparison.Ordinal)).Name.Split('/')[1];
+    Assert(version.StartsWith("10.0.", StringComparison.Ordinal));
     Assert(runtime.GetProperty("version").GetString() == $"[{version}, {version}]");
-    Assert(assets.GetProperty("libraries").TryGetProperty("Microsoft.DotNet.ILCompiler/" + version, out _));
 }
 void AssertIsolatedPackages(string app)
 {
@@ -1010,7 +1051,7 @@ static void WriteSyntheticIcon(string path)
     for (var pixel = 0; pixel < 256; pixel++) writer.Write(0xff884422u);
     writer.Write(new byte[64]);
 }
-static void PrepareDesktopPackageFixture(string application, string? host = null, string? assets = null)
+static void PrepareDesktopPackageFixture(string application, string? host = null, string? assets = null, bool verifyBundleIdentity = false)
 {
     var path = Path.Combine(host ?? application, "Program.cs");
     var profile = JsonSerializer.Serialize(Path.Combine(application, "webview-profile"));
@@ -1023,7 +1064,8 @@ static void PrepareDesktopPackageFixture(string application, string? host = null
     if (!source.Contains(creation, StringComparison.Ordinal)) throw new InvalidOperationException("The generated starter changed; update its real desktop package fixture.");
     source = source.Replace(creation, creation + "\n            try\n            {\n                var receipt = await Completion.Task.WaitAsync(TimeSpan.FromSeconds(30));\n                if (receipt != \"Hello World\") throw new InvalidOperationException(\"Packaged frontend IPC failed.\");\n            }\n            finally { await session.StopAsync(); }", StringComparison.Ordinal);
     source += "\ninternal static class PackageProbe\n{\n    [DesktopEndpoint(\"package.ack\")]\n    public static string Acknowledge(string value) { Program.Completion.TrySetResult(value); return value; }\n}\n";
-    if (OperatingSystem.IsMacOS())
+    // Only the .app launcher test needs the branded native library and probe argument.
+    if (verifyBundleIdentity)
     {
         source = source.Replace("var builder = DesktopApplication.CreateBuilder(backend);", "PackageBundleProbe.Verify();\n        var builder = DesktopApplication.CreateBuilder(backend);", StringComparison.Ordinal)
             .Replace("finally { installedPlugins?.DisposeAsync().AsTask().GetAwaiter().GetResult(); }", "finally { installedPlugins?.DisposeAsync().AsTask().GetAwaiter().GetResult(); }\n        PackageBundleProbe.Complete();", StringComparison.Ordinal);

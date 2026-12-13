@@ -1,0 +1,44 @@
+version: 2
+updates:
+  # Keep security PRs enabled without adding routine version PRs.
+  - package-ecosystem: nuget
+    directories:
+      - /src/NetWiv.Desktop*
+      - /src/NetWiv.Toolchain
+      - /src/NetWiv.Security.Vault
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      desktop-security:
+        applies-to: security-updates
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /packages/desktop-api
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      frontend-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  # Security updates follow the default branch. Track servicing patches
+  # for the affected Classic dependencies on their own maintenance branch.
+  - package-ecosystem: nuget
+    target-branch: maintenance/rust
+    directories:
+      - /src/NetWiv.Core
+      - /src/NetWiv.BlazorHybrid
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1
+    allow:
+      - dependency-name: System.Text.Json
+      - dependency-name: Microsoft.Extensions.Validation
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      classic-servicing:
+        patterns: ["*"]

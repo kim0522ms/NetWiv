@@ -5,7 +5,7 @@ public sealed partial class LinuxDesktopServices : IDesktopServices
 {
     private readonly IUiDispatcher dispatcher;
     private readonly LinuxMenuDriver menuDriver;
-    private readonly List<LinuxTrayIcon> trays = [];
+    private readonly List<IDesktopTrayIcon> trays = [];
     private volatile bool disposed;
     private readonly object disposalGate = new();
     private Task? disposalCompletion;
@@ -18,7 +18,7 @@ public sealed partial class LinuxDesktopServices : IDesktopServices
         this.dispatcher = dispatcher;
         VerifyAccess();
         if (LinuxNative.gdk_display_get_default() == 0) throw new InvalidOperationException("Initialize the GTK desktop backend first.");
-        menuDriver = new LinuxMenuDriver(dispatcher, ShowMenuAbout);
+        menuDriver = new LinuxMenuDriver(dispatcher, ShowMenuAbout, DisplayBackend == "GdkX11Display");
         Menus = new DesktopMenus(dispatcher, menuDriver);
         menuDriver.ActionFailed = Menus.ReportActionFailure;
     }
@@ -44,6 +44,7 @@ public sealed partial class LinuxDesktopServices : IDesktopServices
         VerifyAccess();
         foreach (var dialog in dialogs.ToArray()) dialog.Cancel();
         foreach (var tray in trays.ToArray()) tray.Dispose();
+        ReleaseLauncher();
         shortcuts?.Dispose();
         foreach (var portal in portalShortcuts.ToArray()) portal.Dispose();
         CancelClipboardReads();

@@ -41,6 +41,13 @@ WebView appearance and print-dialog capabilities are queried separately. A
 successful print call means the native dialog request was submitted; it does
 not assert that the user printed anything.
 
+The `desktop.window.cursorConfinement` stream requires its own grant, an
+opted-in host window and the `CursorConfinementRequest` capability. Only the
+.NET host can select `WindowOptions.EnableCursorConfinement` at creation.
+The stream exposes Pending, Active and Released transitions. Cancellation,
+navigation and document revocation dispose the native request. The existing
+immediate `desktop.window.cursorGrab` grant is independent.
+
 An omitted window ID means the authenticated caller's window. Cross-window
 access requires an exact directional entry in `WindowAccess`, in addition to
 the endpoint permission. Guest IDs never establish the caller's identity.

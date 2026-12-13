@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { createDesktopClient, createDesktopApi, desktopEndpoints, WindowCapability, WebViewCapability, DesktopCapability, BrowsingDataKind,
+import { createDesktopClient, createDesktopApi, desktopEndpoints, WindowCapability, WindowInteractionCapability, WebViewCapability, DesktopCapability, BrowsingDataKind,
   toPhysical, toLogical, DesktopError } from '../../packages/desktop-api/lib/index.js';
 
 function host(answer = () => true) {
@@ -22,6 +22,20 @@ function host(answer = () => true) {
   const client = createDesktopClient(bridge);
   return { client, api: createDesktopApi(client), sent, emit };
 }
+
+test('native file handles belong to the selecting client and cannot be forged by name', async () => {
+  const paths = ['/tmp/a/one.txt', '/tmp/b/one.txt'];
+  const current = host(() => ({ outcome: 'Accepted', paths }));
+  const files = await current.api.dialog.selectFiles({ kind: 'OpenFiles' });
+  assert.equal(current.sent[0].endpoint, 'desktop.dialog.file');
+  assert.deepEqual(files.map(file => file.name), ['one.txt', 'one.txt']);
+  assert.equal(await current.api.getFilePath(files[0]), paths[0]);
+  assert.equal(await createDesktopApi(current.client).getFilePath(files[1]), paths[1]);
+  await assert.rejects(host().api.getFilePath(files[0]), { code: 'file_path_unavailable' });
+  await assert.rejects(current.api.getFilePath({ ...files[0] }), { code: 'file_path_unavailable' });
+  await assert.rejects(current.api.dialog.selectFiles({ kind: 'SaveFile' }), { code: 'invalid_args' });
+  assert.deepEqual(await host(() => ({ outcome: 'CancelledByUser', paths })).api.dialog.selectFiles({ kind: 'OpenFile' }), []);
+});
 
 test('browser file paths use a separate attachment and rejected files do not close IPC', async () => {
   const file = new File(['data'], 'fixture.txt');
@@ -184,6 +198,24 @@ test('advanced interactions and appearance use typed IDs and carry window scopes
   await current.api.webview().print();
   assert.deepEqual(current.sent.at(-1).args, { dialog: 'System' });
   assert.ok(current.sent.every(request => !Object.hasOwn(request.args, 'handle')));
+  current.client.dispose();
+});
+
+test('cursor confinement is a separately authorized stream with explicit cancellation', async () => {
+  const current = host(() => 8192);
+  assert.equal(await current.api.window().interactionCapabilities(), WindowInteractionCapability.CursorConfinementRequest);
+  const control = new AbortController();
+  const stream = current.api.window('viewer').requestCursorConfinement({ signal: control.signal });
+  const request = current.sent.at(-1);
+  assert.equal(request.endpoint, 'desktop.window.cursorConfinement');
+  assert.equal(request.type, 'stream');
+  assert.deepEqual(request.args, { windowId: 'viewer' });
+  for (const [sequence, value] of ['Pending', 'Active'].entries()) {
+    current.emit({ type: 'stream-item', id: request.id, sequence: String(sequence), value });
+    assert.equal((await stream.next()).value, value);
+  }
+  control.abort();
+  assert.ok(current.sent.some(frame => frame.type === 'cancel' && frame.id === request.id));
   current.client.dispose();
 });
 

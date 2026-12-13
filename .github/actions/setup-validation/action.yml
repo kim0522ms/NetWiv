@@ -3,10 +3,14 @@ description: Select an isolated SDK, Node and the matching NuGet dependency cach
 inputs:
   dotnet-version:
     description: SDK version to install and pin
-    default: '8.0.x'
+    default: '10.0.x'
 runs:
   using: composite
   steps:
+    # The test apphosts and CLI still run on .NET 8. Generated apps target .NET 10.
+    - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+      with:
+        dotnet-version: '8.0.x'
     - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
       id: sdk
       with:

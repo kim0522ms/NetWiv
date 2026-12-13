@@ -33,7 +33,10 @@ public static partial class DesktopBundler
             shortcuts.AppendLine(notification.Install);
         }
         // Only remove package-owned files; a selected directory can contain unrelated user data.
-        var longestSuffix = Math.Max(binary.Length, "uninstall.exe".Length);
+        const string recovery = ".app-recovery.exe";
+        if (File.Exists(Path.Combine(payload, recovery)) || Directory.Exists(Path.Combine(payload, recovery)))
+            throw new InvalidDataException("A payload entry collides with the reserved recovery installer.");
+        var longestSuffix = Math.Max(binary.Length, recovery.Length);
         if (config.Application.Integration.WindowsNotificationShortcut) longestSuffix = Math.Max(longestSuffix, NotificationShortcutReceipt(config).Length);
         longestSuffix = Math.Max(longestSuffix, options.WorkingDirectory == "." ? 0 : options.WorkingDirectory.Length);
         var removal = new StringBuilder();
@@ -113,6 +116,20 @@ Section
 path_length_ok:
   SetShellVarContext {context}
   SetRegView 64
+  ; Hash the signed installer before changing an existing installation.
+  System::Call 'kernel32::SetEnvironmentVariableW(w "UPDATE_INSTALL_SOURCE", w "$EXEPATH") i.r0'
+  StrCmp $0 0 digest_failed
+  ; Avoid loading PowerShell modules from the caller's environment.
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$stream=[IO.File]::OpenRead($$env:UPDATE_INSTALL_SOURCE); $$hash=[Security.Cryptography.SHA256]::Create().ComputeHash($$stream); $$stream.Dispose(); [Console]::Write(([BitConverter]::ToString($$hash) -replace [char]45))"'
+  Pop $0
+  Pop $R9
+  StrCmp $0 0 0 digest_failed
+  StrLen $0 $R9
+  IntCmp $0 64 digest_ready
+digest_failed:
+  SetErrorLevel 3
+  Abort "Could not hash the recovery installer."
+digest_ready:
   ; A file-scoped uninstaller knows the previous payload, including files removed in this release.
   ReadRegStr $0 {hive} "{key}" "InstallLocation"
   StrCmp $0 "" links_clean
@@ -135,11 +152,20 @@ upgrade_failed:
 links_clean:
 {integration.Preflight}
 {notification.Preflight}
+  IfFileExists "$INSTDIR\{recovery}" upgrade_failed
+  ClearErrors
   SetOutPath "$INSTDIR"
   File /r "{EscapeNsisFilePath(payload)}\*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
+  IfErrors upgrade_failed
+  System::Call 'kernel32::CopyFileW(w "$EXEPATH", w "$INSTDIR\{recovery}", i 1) i.r0'
+  StrCmp $0 1 recovery_ready
+  SetErrorLevel 4
+  Abort "Could not save the recovery installer."
+recovery_ready:
 {shortcuts}
   WriteRegDWORD {hive} "{key}" "FileScopedUninstall" 1
+  WriteRegStr {hive} "{key}" "RecoverySha256" "$R9"
   WriteRegStr {hive} "{key}" "ShortcutName" "{name}"
   WriteRegStr {hive} "{key}" "DisplayName" "{product}"
   WriteRegStr {hive} "{key}" "DisplayVersion" "{EscapeNsis(Version(config))}"
@@ -156,6 +182,9 @@ Section "Uninstall"
   SetRegView 64
   ; Keep registration, links and the ownership list if a payload file is locked.
 {removal}
+  ClearErrors
+  Delete "$INSTDIR\{recovery}"
+  IfErrors uninstall_failed
 {integration.Uninstall}
   {(options.Desktop ?? true ? $"Delete \"$DESKTOP\\{name}.lnk\"" : "")}
   {(config.Application.Integration.WindowsNotificationShortcut ? notification.Uninstall : options.StartMenu ? $"Delete \"$SMPROGRAMS\\{destination}\\{name}.lnk\"" : "")}
@@ -183,7 +212,10 @@ SectionEnd
         var product = Product(config);
         var configuredUpgradeCode = Guid.Parse(UpgradeCode(config)).ToString("D").ToUpperInvariant();
         var upgradeCode = options.PerMachine ? Uuid5(configuredUpgradeCode + ":perMachine") : configuredUpgradeCode;
-        var registryKey = @"Software\NetWiv\" + upgradeCode;
+        var registryKey = (config.Deployment.WhiteLabel ? @"Software\AppWeb\" : @"Software\NetWiv\") + upgradeCode;
+        var targetProperty = config.Deployment.WhiteLabel ? "APPWEBTARGET" : "NETWIVTARGET";
+        var workProperty = config.Deployment.WhiteLabel ? "APPWEBWORKDIR" : "NETWIVWORKDIR";
+        var argumentsProperty = config.Deployment.WhiteLabel ? "AppWebShortcutArguments" : "NetWivShortcutArguments";
         var destination = InstallerDestinationName(product, upgradeCode, 115);
         var shortcutName = options.ShortcutName ?? destination;
         var refs = new StringBuilder();
@@ -206,7 +238,7 @@ SectionEnd
         }
         if (options.WorkingDirectory != ".") tree.AddDirectory(options.WorkingDirectory.Replace('\\', Path.DirectorySeparatorChar));
         var components = tree.Render(refs, registryKey, "INSTALLDIR", options.RegistryHive, options.PerMachine);
-        components += RenderMsiIntegration(config, upgradeCode, refs);
+        components += RenderMsiIntegration(config, upgradeCode, refs, targetProperty);
         var shortcuts = new StringBuilder();
         if (options.StartMenu)
             shortcuts.Append($"<Directory Id=\"ProgramMenuFolder\"><Directory Id=\"ApplicationProgramsFolder\" Name=\"{WixXml(destination)}\">{(options.PerMachine ? "" : Shortcut("StartMenuShortcut", "AppShortcut", true))}</Directory></Directory>");
@@ -218,19 +250,21 @@ SectionEnd
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*" Name="{WixXml(product)}" Language="1033" Codepage="65001" Version="{Version(config)}" Manufacturer="{WixXml(Publisher(config))}" UpgradeCode="{upgradeCode}">
     <Package InstallerVersion="500" Compressed="yes" SummaryCodepage="1252" InstallScope="{(options.PerMachine ? "perMachine" : "perUser")}" />
-    <MajorUpgrade DowngradeErrorMessage="A newer version is already installed." />
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version is already installed." />
     <MediaTemplate EmbedCab="yes" />
     <Condition Message="This package has a fixed {(options.PerMachine ? "per-machine" : "current-user")} installation scope.">Installed OR {(options.PerMachine ? "ALLUSERS = 1" : "NOT ALLUSERS")}</Condition>
     {(options.PerMachine ? "" : $"<Property Id=\"WEBVIEW2_USER\"><RegistrySearch Id=\"WebView2User\" Root=\"HKCU\" Key=\"Software\\Microsoft\\EdgeUpdate\\Clients\\{WebView2Client}\" Name=\"pv\" Type=\"raw\" Win64=\"no\" /></Property>")}
     <Property Id="WEBVIEW2_MACHINE"><RegistrySearch Id="WebView2Machine" Root="HKLM" Key="Software\Microsoft\EdgeUpdate\Clients\{WebView2Client}" Name="pv" Type="raw" Win64="no" /></Property>
     <Condition Message="Microsoft Edge WebView2 Runtime{(options.PerMachine ? " installed for all users" : "")} is required. Install it from https://developer.microsoft.com/microsoft-edge/webview2/ and run this installer again.">Installed OR {(options.PerMachine ? "" : "(WEBVIEW2_USER AND WEBVIEW2_USER &lt;&gt; &quot;0.0.0.0&quot;) OR ")}(WEBVIEW2_MACHINE AND WEBVIEW2_MACHINE &lt;&gt; "0.0.0.0")</Condition>
-    {(options.Arguments.Length == 0 ? "" : $"<Property Id=\"NetWivShortcutArguments\" Value=\"{WixXml(options.CommandLine)}\" />")}
+    {(options.Arguments.Length == 0 ? "" : $"<Property Id=\"{argumentsProperty}\" Value=\"{WixXml(options.CommandLine)}\" />")}
     <Property Id="INSTALLDIR" Secure="yes" />
     <Property Id="EXISTINGINSTALLDIR" Secure="yes"><RegistrySearch Id="PreviousInstallPath" Root="{options.RegistryHive}" Key="{WixXml(registryKey)}" Name="InstallLocation" Type="raw" Win64="{(options.PerMachine ? "yes" : "no")}" /></Property>
-    <SetProperty Id="INSTALLDIR" Value="[EXISTINGINSTALLDIR]" Before="CostInitialize" Sequence="both">NOT INSTALLDIR AND EXISTINGINSTALLDIR</SetProperty>
+    <Property Id="ALTERNATEINSTALLDIR" Secure="yes"><RegistrySearch Id="AlternateInstallPath" Root="{options.RegistryHive}" Key="{WixXml((config.Deployment.WhiteLabel ? @"Software\NetWiv\" : @"Software\AppWeb\") + upgradeCode)}" Name="InstallLocation" Type="raw" Win64="{(options.PerMachine ? "yes" : "no")}" /></Property>
+    <SetProperty Id="INSTALLDIR" Value="[EXISTINGINSTALLDIR][ALTERNATEINSTALLDIR]" Before="CostInitialize" Sequence="both">NOT INSTALLDIR AND ((EXISTINGINSTALLDIR AND NOT ALTERNATEINSTALLDIR) OR (ALTERNATEINSTALLDIR AND NOT EXISTINGINSTALLDIR))</SetProperty>
+    <Condition Message="Conflicting installation locations.">Installed OR NOT EXISTINGINSTALLDIR OR NOT ALTERNATEINSTALLDIR</Condition>
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLDIR]" After="CostFinalize" Sequence="execute" />
-    <SetProperty Id="NETWIVTARGET" Value="[INSTALLDIR]{WixXml(MsiLiteral(binary))}" After="CostFinalize" Sequence="both" />
-    <SetProperty Id="NETWIVWORKDIR" Value="[INSTALLDIR]{WixXml(workDir)}" After="CostFinalize" Sequence="both" />
+    <SetProperty Id="{targetProperty}" Value="[INSTALLDIR]{WixXml(MsiLiteral(binary))}" After="CostFinalize" Sequence="both" />
+    <SetProperty Id="{workProperty}" Value="[INSTALLDIR]{WixXml(workDir)}" After="CostFinalize" Sequence="both" />
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="{(options.PerMachine ? "ProgramFiles64Folder" : "LocalAppDataFolder")}"><Directory Id="INSTALLDIR" Name="{WixXml(destination)}">
         {components}{machineExecutable}
@@ -254,7 +288,7 @@ SectionEnd
         // Advertised machine shortcuts use the executable as their key path, avoiding
         // per-user repair keys and ICE38/43/57 violations in an all-users installation.
         string AdvertisedShortcut(string id, string directory) => $"""
-<Shortcut Id="{id}" Directory="{directory}" Name="{WixXml(shortcutName)}" Advertise="yes" WorkingDirectory="NETWIVWORKDIR" {(options.Arguments.Length == 0 ? "" : "Arguments=\"[NetWivShortcutArguments]\"")}>{MsiNotificationShortcut(config, directory == "ApplicationProgramsFolder")}</Shortcut>
+<Shortcut Id="{id}" Directory="{directory}" Name="{WixXml(shortcutName)}" Advertise="yes" WorkingDirectory="{workProperty}" {(options.Arguments.Length == 0 ? "" : $"Arguments=\"[{argumentsProperty}]\"")}>{MsiNotificationShortcut(config, directory == "ApplicationProgramsFolder")}</Shortcut>
 """;
 
         string Shortcut(string component, string id, bool startMenu)
@@ -262,7 +296,7 @@ SectionEnd
             refs.AppendLine($"<ComponentRef Id=\"{component}\" />");
             return $"""
 <Component Id="{component}" Guid="{Uuid5(upgradeCode + (startMenu ? ":shortcut" : ":desktop-shortcut"))}" Win64="{(options.PerMachine ? "yes" : "no")}">
-  <Shortcut Id="{id}" Name="{WixXml(shortcutName)}" Target="[NETWIVTARGET]" WorkingDirectory="NETWIVWORKDIR" {(options.Arguments.Length == 0 ? "" : "Arguments=\"[NetWivShortcutArguments]\"")}>{MsiNotificationShortcut(config, startMenu)}</Shortcut>
+  <Shortcut Id="{id}" Name="{WixXml(shortcutName)}" Target="[{targetProperty}]" WorkingDirectory="{workProperty}" {(options.Arguments.Length == 0 ? "" : $"Arguments=\"[{argumentsProperty}]\"")}>{MsiNotificationShortcut(config, startMenu)}</Shortcut>
   {(startMenu ? "<RemoveFolder Id=\"RemoveProgramsFolder\" Directory=\"ApplicationProgramsFolder\" On=\"uninstall\" />" : "")}
   <RegistryValue Root="{options.RegistryHive}" Key="{WixXml(registryKey)}" Name="{component}" Type="integer" Value="1" KeyPath="yes" />
 </Component>

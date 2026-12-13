@@ -10,7 +10,7 @@ static void completed(void *context, int event, const char *value, const char *s
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
-        assert(nw_apple_abi_version() == 8);
+        assert(nw_apple_abi_version() == 9);
         assert(binary_url_port([NSURL URLWithString:@"https://app/"]) == 443);
         assert(binary_url_port([NSURL URLWithString:@"https://app:0/"]) == 0);
         assert(binary_url_port([NSURL URLWithString:@"https://app:8443/"]) == 8443);

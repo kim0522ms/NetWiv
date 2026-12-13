@@ -143,6 +143,10 @@ public sealed record BrowserContextOptions
     /// a persistent profile across processes must coordinate the shared policy themselves.
     /// Explicit requests reject on unsupported backends.</summary>
     public bool? GeneralAutofillEnabled { get; init; }
+    /// <summary>Enable WebView2 browser extensions for this profile.</summary>
+    public bool BrowserExtensionsEnabled { get; init; }
+    /// <summary>Request Fluent overlay scrollbars from WebView2.</summary>
+    public bool FluentScrollbars { get; init; }
     public Uri? Proxy { get; init; }
     /// <summary>Individual engine argument tokens, never shell source. The context key includes every token in order.</summary>
     public IReadOnlyList<string> AdditionalBrowserArguments { get; init; } = Array.Empty<string>();

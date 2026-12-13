@@ -31,7 +31,12 @@ a custom bridge grants no native authority.
 
 Each client admits at most 256 requests; `maxInFlight` can lower that limit via
 `createDesktopClient(undefined, { maxInFlight: 16 })`. Request IDs are strings
-with a random client prefix. Outbound UTF-8 envelopes are limited to 1 MiB.
+with a random client prefix. The default UTF-8 envelope budget is 1 MiB.
+The native bridge advertises the effective budget for each allowed endpoint
+through `envelopeLimit(id)`, accounting for the capability it adds. Configure
+larger JSON calls with `EndpointRegistry.SetJsonLimits` in the host. The host
+also checks the argument and response sizes. Treat `message_too_large` as a
+failure of that call. Other operations on the bridge remain available.
 Arguments must contain JSON values within the wire's 64-level nesting limit,
 including envelope metadata. Encode
 64-bit integers as decimal strings; unsafe integer numbers, bigint, undefined,
@@ -85,6 +90,25 @@ base64 and premature EOF terminate the request. Cancellation and navigation
 revoke its input buffer and admission slot even when application code ignores
 cancellation. Early handler completion disposes the native body, closes the
 guest source iterator and discards late data/credit.
+
+A single call can upload bytes and stream the response at the same time.
+Use `defineUploadStreamEndpoint<TArgs, TItem>` with `desktop.uploadStream` for
+typed items, or `defineUploadBinaryEndpoint<TArgs>` with `desktop.uploadBinary`
+for bytes. Both return async iterators.
+
+```ts
+const transform = defineUploadBinaryEndpoint<{ format: string }>('transform')
+for await (const bytes of desktop.uploadBinary(transform, { format: 'raw' }, source, { signal })) {
+  await output.write(bytes)
+}
+```
+
+Register `AddUploadStream<TArgs, TItem>` or `AddUploadBinary<TArgs>` on the
+host. The first response can arrive before the last input chunk. Each direction
+waits for its own credit. Breaking out of the loop or aborting the signal
+cancels both directions. If the host ends the response early, the client
+closes the source iterator. A buffered `[Body]` handler receives the entire
+bounded input before it starts.
 
 Opening a stream sends its admission request immediately. Applications that
 must prove server-side setup before another action should make the producer's
@@ -140,8 +164,42 @@ exist only when a file scope was supplied; their receipts acknowledge submission
 not display. Watch events retain OS-specific shapes and duplicates; overflow is
 an error requiring a rescan. File-transfer `upload` reads an existing host-scoped
 file and streams progress; it is not a guest `DesktopClient.upload` registration.
-Guest byte upload remains available only for application-defined `AddUpload`
-endpoints. Persisted grants, window-state/positioner, local asset servers, vault
+Guest byte upload requires an application-defined upload endpoint.
+Persisted grants, window-state/positioner, local asset servers, vault
 and OS integration currently have no portable guest endpoints and are not
 invented by these factories. These wrappers do not extend native functionality
 or claim additional platform/GUI acceptance.
+
+### Wayland cursor confinement
+
+The .NET host must opt the window into `EnableCursorConfinement` and grant
+`desktop.window.cursorConfinement`. A grant for `desktop.window.cursorGrab`
+does not authorize this stream. Check the window's interaction capabilities
+using the separate `desktop.window.interactionCapabilities` grant.
+
+```ts
+import { createDesktopApi, WindowInteractionCapability } from '@netwiv/desktop';
+
+const windowApi = createDesktopApi(desktop).window();
+const control = new AbortController();
+if ((await windowApi.interactionCapabilities()) & WindowInteractionCapability.CursorConfinementRequest) {
+  for await (const state of windowApi.requestCursorConfinement({ signal: control.signal })) {
+    console.log(state);
+  }
+}
+```
+
+The stream reports `Pending`, optionally `Active`, then `Released` on native
+release. A compositor may leave the request pending. Abort from another event
+handler with `control.abort()`, or exit the loop to release early. Local
+cancellation ends the subscription without waiting for a final item.
+Only opted-in windows deny WebKit pointer lock.
+
+### Native file selections
+
+Call `const files = await api.dialog.selectFiles({ kind: 'OpenFiles' })` and
+`await api.getFilePath(files[0])` after checking the array is nonempty. This
+uses the existing `desktop.dialog.file` grant. Linux and macOS return native
+selection handles tied to the same client. Copies, objects from other clients
+and arbitrary browser files do not identify a native selection. Cancellation
+returns an empty array. File reads and writes require separate grants.

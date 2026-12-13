@@ -17,8 +17,8 @@ public static partial class PluginCommands
         ValidateName(name);
         ValidateEntry(entryType);
         if ((package is null) == (project is null)) throw new ArgumentException("Supply either --package or --project for a plugin.");
-        if (package is not null && (!PackageId().IsMatch(package) || version is null || !PackageVersion().IsMatch(version)))
-            throw new ArgumentException("Package plugins require a literal package ID and --version.");
+        if (package is not null && (!PackageId().IsMatch(package) || version is not null && !PackageVersion().IsMatch(version)))
+            throw new ArgumentException("Package plugins require a literal package ID and, when supplied, a literal version.");
         if (project is not null && version is not null) throw new ArgumentException("--version applies only to package plugins.");
         var pluginProject = project is null ? null : Path.GetFullPath(project);
         if (pluginProject is not null && (!pluginProject.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) || !File.Exists(pluginProject)))
@@ -28,13 +28,13 @@ public static partial class PluginCommands
             if (!HasSdk(root)) throw new InvalidDataException("Install NetWiv.Desktop.Sdk in the application before installing a plugin.");
             if (root.Descendants(ns + NameMetadata).Any(item => item.Value == name)) throw new InvalidDataException("The plugin name is already installed.");
             if (root.Descendants(ns + EntryMetadata).Any(item => item.Value == entryType)) throw new InvalidDataException("The plugin registration type is already installed.");
+            var central = false;
+            var addVersion = false;
             if (package is not null)
             {
                 if (root.Descendants(ns + "PackageReference").Any(item => string.Equals((string?)item.Attribute("Include") ?? (string?)item.Attribute("Update"), package, StringComparison.OrdinalIgnoreCase)))
                     throw new InvalidDataException("The package already has an application reference; existing references are not adopted or overwritten.");
-                if (root.Descendants(ns + "ManagePackageVersionsCentrally").Any(item => !string.Equals(item.Value.Trim(), "false", StringComparison.OrdinalIgnoreCase))
-                    || Ancestors(Path.GetDirectoryName(projectPath)!).Any(path => File.Exists(Path.Combine(path, "Directory.Packages.props"))))
-                    throw new NotSupportedException("CLI plugin package installation requires project-local versions; centrally managed versions must be integrated explicitly.");
+                (central, addVersion) = PackagePolicy(root, projectPath, package, version);
             }
             else
             {
@@ -43,6 +43,9 @@ public static partial class PluginCommands
                 {
                     var include = (string?)item.Attribute("Include");
                     if (include is null) continue;
+                    var projectDirectory = Path.GetDirectoryName(projectPath)!;
+                    include = include.Replace("$(MSBuildThisFileDirectory)", projectDirectory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                        .Replace("$(MSBuildProjectDirectory)", projectDirectory, StringComparison.OrdinalIgnoreCase);
                     if (include.Contains("$(", StringComparison.Ordinal) || include.Contains("@(", StringComparison.Ordinal) || include.IndexOfAny(['*', '?', ';']) >= 0)
                         throw new NotSupportedException("Project plugin installation requires literal project references.");
                     var referenced = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(projectPath)!, Uri.UnescapeDataString(include)));
@@ -57,7 +60,10 @@ public static partial class PluginCommands
             }
             var reference = new XElement(ns + (package is null ? "ProjectReference" : "PackageReference"),
                 new XAttribute("Include", package ?? ToolchainCli.EscapeMsBuild(Path.GetRelativePath(Path.GetDirectoryName(projectPath)!, pluginProject!).Replace('\\', '/'))));
-            if (package is not null) reference.Add(new XAttribute("Version", version!));
+            if (package is not null && !central) reference.Add(new XAttribute("Version", version!));
+            if (addVersion)
+                group.Add(new XText(newline + "    "), new XElement(ns + "PackageVersion",
+                    new XAttribute("Include", package!), new XAttribute("Version", version!), new XAttribute("Label", name)));
             reference.Add(new XText(newline + "      "), new XElement(ns + NameMetadata, name),
                 new XText(newline + "      "), new XElement(ns + EntryMetadata, entryType), new XText(newline + "    "));
             group.Add(new XText(newline + "    "), reference, new XText(newline + "  "));
@@ -71,6 +77,7 @@ public static partial class PluginCommands
         {
             var entry = Owned(group, ns).SingleOrDefault(item => item.Name == name)
                 ?? throw new InvalidDataException("The plugin name is not installed by this CLI.");
+            group!.Elements(ns + "PackageVersion").SingleOrDefault(item => (string?)item.Attribute("Label") == name)?.Remove();
             entry.Element.Remove();
             if (group is not null && !group.Elements().Any() && !group.Nodes().OfType<XComment>().Any()) group.Remove();
         });
@@ -82,7 +89,7 @@ public static partial class PluginCommands
         if (group is null) return [];
         if (group.Attributes().Any(attribute => attribute.Name != "Label")) throw new InvalidDataException("The CLI plugin group must be unconditional and unmodified.");
         var entries = new List<OwnedReference>();
-        foreach (var item in group.Elements())
+        foreach (var item in group.Elements().Where(item => item.Name != ns + "PackageVersion"))
         {
             if (item.Name != ns + "PackageReference" && item.Name != ns + "ProjectReference"
                 || item.Attributes().Any(attribute => attribute.Name != "Include" && (item.Name != ns + "PackageReference" || attribute.Name != "Version"))
@@ -91,14 +98,57 @@ public static partial class PluginCommands
                 || item.Elements(ns + NameMetadata).Count() != 1 || item.Elements(ns + EntryMetadata).Count() != 1)
                 throw new InvalidDataException("The CLI plugin group contains an unrecognized or modified reference; integrate it explicitly.");
             if (item.Name == ns + "PackageReference" && (!PackageId().IsMatch((string)item.Attribute("Include")!)
-                || item.Attribute("Version") is null || !PackageVersion().IsMatch((string)item.Attribute("Version")!)))
+                || item.Attribute("Version") is { } version && !PackageVersion().IsMatch(version.Value)))
                 throw new InvalidDataException("CLI plugin package references require literal IDs and versions.");
             var name = item.Element(ns + NameMetadata)!.Value; var entry = item.Element(ns + EntryMetadata)!.Value;
             ValidateName(name); ValidateEntry(entry);
             if (entries.Any(existing => existing.Name == name || existing.Entry == entry)) throw new InvalidDataException("The CLI plugin group has duplicate names or registration types.");
             entries.Add(new(item, name, entry));
         }
+        var versions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in group.Elements(ns + "PackageVersion"))
+        {
+            var id = (string?)item.Attribute("Include");
+            if (id is null || !versions.Add(id) || item.Attributes().Count() != 3 || !item.IsEmpty ||
+                !PackageVersion().IsMatch((string?)item.Attribute("Version") ?? "") ||
+                !entries.Any(entry => entry.Name == (string?)item.Attribute("Label") && entry.Element.Name == ns + "PackageReference"
+                    && (string?)entry.Element.Attribute("Include") == id && entry.Element.Attribute("Version") is null))
+                throw new InvalidDataException("A CLI-owned package version is invalid or has no matching plugin.");
+        }
         return entries.ToArray();
+    }
+
+    private static (bool Central, bool AddVersion) PackagePolicy(XElement project, string path, string package, string? version)
+    {
+        var props = Ancestors(Path.GetDirectoryName(path)!).Select(dir => Path.Combine(dir, "Directory.Packages.props")).FirstOrDefault(File.Exists);
+        var documents = new List<XElement> { project };
+        if (props is not null)
+        {
+            using var reader = XmlReader.Create(props, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+            documents.Add(XElement.Load(reader));
+        }
+        var settings = documents.Select(root => root.Descendants(root.Name.Namespace + "ManagePackageVersionsCentrally").ToArray())
+            .FirstOrDefault(items => items.Length != 0);
+        var central = false;
+        if (settings is not null)
+        {
+            if (settings.Length != 1 || settings[0].AncestorsAndSelf().Any(item => item.Attribute("Condition") is not null)
+                || !bool.TryParse(settings[0].Value.Trim(), out central))
+                throw new NotSupportedException("Conditional central package management requires an explicit application setting.");
+        }
+        if (central)
+        {
+            var existing = documents.SelectMany(root => root.Descendants(root.Name.Namespace + "PackageVersion"))
+                .Where(item => string.Equals((string?)item.Attribute("Include") ?? (string?)item.Attribute("Update"), package, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (existing.Length != 0)
+            {
+                if (version is not null && existing.Any(item => ((string?)item.Attribute("Version") ?? (string?)item.Element(item.Name.Namespace + "Version")) != version))
+                    throw new InvalidDataException("The requested version conflicts with central package settings. Omit --version to use the existing versions.");
+                return (true, false);
+            }
+        }
+        if (version is null) throw new ArgumentException("Supply --version for a package without an existing central version.");
+        return (central, central);
     }
 
     private static void Mutate(string directory, Action<XDocument, XElement, XElement?, XNamespace, string> change)
@@ -116,8 +166,9 @@ public static partial class PluginCommands
                 throw new UnauthorizedAccessException("The application project must be a writable regular file.");
             var original = File.ReadAllBytes(path);
             if (original.Length > 1024 * 1024) throw new InvalidDataException("The application project exceeds the plugin editor's 1 MiB limit.");
-            if (original.AsSpan().StartsWith(new byte[] { 0xff, 0xfe }) || original.AsSpan().StartsWith(new byte[] { 0xfe, 0xff }))
-                throw new NotSupportedException("The plugin editor supports UTF-8 project files.");
+            Encoding fileEncoding = original.AsSpan().StartsWith(Encoding.Unicode.Preamble) ? Encoding.Unicode :
+                original.AsSpan().StartsWith(Encoding.BigEndianUnicode.Preamble) ? Encoding.BigEndianUnicode :
+                new UTF8Encoding(original.AsSpan().StartsWith(Encoding.UTF8.Preamble));
             using var input = new MemoryStream(original);
             using var reader = XmlReader.Create(input, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
             XDocument document;
@@ -127,8 +178,9 @@ public static partial class PluginCommands
             var ns = root.Name.Namespace;
             if (root.Name.LocalName != "Project" || root.Attribute("Sdk") is null)
                 throw new InvalidDataException("Plugin installation requires an SDK-style application project.");
-            if (document.Declaration?.Encoding is { } encoding && !encoding.Equals("utf-8", StringComparison.OrdinalIgnoreCase))
-                throw new NotSupportedException("The plugin editor supports UTF-8 project files.");
+            if (document.Declaration?.Encoding is { } encoding && !encoding.Equals(fileEncoding.WebName, StringComparison.OrdinalIgnoreCase)
+                && !(fileEncoding is UnicodeEncoding && encoding.Equals("utf-16", StringComparison.OrdinalIgnoreCase)))
+                throw new NotSupportedException("The plugin editor supports UTF-8 or byte-order-marked UTF-16 project files.");
             var groups = root.Elements(ns + "ItemGroup").Where(item => (string?)item.Attribute("Label") == GroupLabel).ToArray();
             if (groups.Length > 1) throw new InvalidDataException("Only one CLI-owned plugin group is allowed.");
             var group = groups.SingleOrDefault();
@@ -137,7 +189,7 @@ public static partial class PluginCommands
             temporary = Path.Combine(Path.GetDirectoryName(path)!, ".netwiv-plugin-" + Guid.NewGuid().ToString("N") + ".tmp");
             using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                using (var writer = XmlWriter.Create(output, new XmlWriterSettings { Encoding = new UTF8Encoding(original.AsSpan().StartsWith(new byte[] { 0xef, 0xbb, 0xbf })), Indent = false, NewLineHandling = NewLineHandling.None, OmitXmlDeclaration = document.Declaration is null, CloseOutput = false }))
+                using (var writer = XmlWriter.Create(output, new XmlWriterSettings { Encoding = fileEncoding, Indent = false, NewLineHandling = NewLineHandling.None, OmitXmlDeclaration = document.Declaration is null, CloseOutput = false }))
                     document.Save(writer);
                 output.Flush(true);
             }

@@ -53,6 +53,12 @@ internal static partial class FocusChecks
             await WaitAsync(async () => (await a.GetSnapshotAsync()).Focused, "eligible initial activation");
             var primary = await session.Dispatcher.InvokeAsync(() => Primary(a));
             Require(await session.Dispatcher.InvokeAsync(() => gtk_window_get_focus(Handle(a)) == primary), "eligible initial primary browser entry");
+            await WaitAsync(async () => await EvalAsync(a, "document.title==='Synthetic focus'&&document.readyState==='complete'&&!!document.body") == "true", "entry page loaded");
+            await EvalAsync(a, "document.body.innerHTML='<input id=first><input id=last>';true");
+            await a.WebView.FocusAsync(WebViewFocusDirection.Previous);
+            await WaitAsync(async () => await EvalAsync(a, "document.activeElement.id==='last'") == "true", "backward entry reaches last input");
+            await a.WebView.FocusAsync(WebViewFocusDirection.Next);
+            await WaitAsync(async () => await EvalAsync(a, "document.activeElement.id==='first'") == "true", "forward entry reaches first input");
             observer = await session.Dispatcher.InvokeAsync(() => new FocusObserver(Handle(a)));
 
             foreach (var options in new[]

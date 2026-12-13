@@ -25,7 +25,7 @@ public sealed partial class EndpointPermissions
     }
 
     internal async ValueTask<JsonElement> ApplyRequestPolicyAsync(string endpoint, JsonElement arguments,
-        EndpointContext context, CancellationToken cancellation)
+        EndpointContext context, CancellationToken cancellation, int requestBytes = EndpointRegistry.DefaultRequestBytes)
     {
         cancellation.ThrowIfCancellationRequested();
         if (requestPolicy is null) return arguments;
@@ -39,7 +39,7 @@ public sealed partial class EndpointPermissions
                 throw new EndpointRequestDeniedException();
             // Re-serialize the approved value with a bounded writer and depth-limited parser.
             // This owns the output and prevents a policy from expanding a small guest request without bound.
-            return BoundedJson.Serialize(approved.Value, EndpointPolicyJsonContext.Default.JsonElement, 1024 * 1024);
+            return BoundedJson.Serialize(approved.Value, EndpointPolicyJsonContext.Default.JsonElement, requestBytes);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { throw; }
         catch (Exception) { throw new EndpointRequestDeniedException(); }

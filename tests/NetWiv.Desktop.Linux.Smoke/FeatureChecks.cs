@@ -1,7 +1,4 @@
-using System.Net;
-using System.Net.Sockets;
 using System.Runtime.InteropServices;
-using System.Text;
 using NetWiv.Desktop;
 using NetWiv.Desktop.Linux;
 
@@ -10,7 +7,7 @@ internal static partial class FeatureChecks
     internal static async Task RunAsync(DesktopSession session)
     {
         VerifyGrabBreak();
-        await using var server = new PageServer();
+        await using var server = new SyntheticPageServer();
         async Task<DesktopWindow> Create(string id, BrowserContextOptions? context = null) => await session.CreateWindowAsync(
             new WindowOptions { Id = id, Title = "Synthetic features", Width = 360, Height = 240 }, new WebViewOptions { Source = server.Url, Context = context });
         async Task<string> Eval(DesktopWebView view, string script)
@@ -156,7 +153,15 @@ internal static partial class FeatureChecks
             Require(await Eval(reopened.WebView, "document.cookie.includes('persisted=yes')&&localStorage.getItem('persisted')==='yes'") == "true", "persistent cookie/storage profile reopen");
             await reopened.CloseAsync();
         }
-        finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+        finally
+        {
+            // WebKit's storage process can still create the origin file after the last view closes.
+            for (var attempt = 0; Directory.Exists(directory); attempt++)
+            {
+                try { Directory.Delete(directory, recursive: true); break; }
+                catch (IOException) when (attempt < 40) { await Task.Delay(50); }
+            }
+        }
     }
     private static void Require(bool value, string name) { if (!value) throw new InvalidOperationException(name); Console.WriteLine("PASS: " + name); }
     private static async Task GrabAfterRemap(DesktopWindow window)
@@ -193,31 +198,6 @@ internal static partial class FeatureChecks
         var list = gtk_window_list_toplevels();
         try { for (var link = list; link != 0; link = Marshal.ReadIntPtr(link, IntPtr.Size)) { var window = Marshal.ReadIntPtr(link); if (g_type_check_instance_is_a(window, gtk_print_unix_dialog_get_type()) != 0) return window; } return 0; }
         finally { g_list_free(list); }
-    }
-    private sealed class PageServer : IAsyncDisposable
-    {
-        private readonly TcpListener listener = new(IPAddress.Loopback, 0);
-        private readonly CancellationTokenSource stop = new();
-        private readonly Task work;
-        internal Uri Url { get; }
-        internal PageServer() { listener.Start(); Url = new Uri("http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port + "/synthetic"); work = RunAsync(); }
-        private async Task RunAsync()
-        {
-            try
-            {
-                while (!stop.IsCancellationRequested)
-                {
-                    using var peer = await listener.AcceptTcpClientAsync(stop.Token);
-                    var stream = peer.GetStream(); var buffer = new byte[8192]; var length = 0;
-                    while (length < buffer.Length) { var read = await stream.ReadAsync(buffer.AsMemory(length), stop.Token); if (read == 0) break; length += read; if (Encoding.ASCII.GetString(buffer, 0, length).Contains("\r\n\r\n", StringComparison.Ordinal)) break; }
-                    var body = "<!doctype html><meta charset=utf-8><title>Synthetic</title><body>fixture"u8.ToArray();
-                    await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n"), stop.Token);
-                    await stream.WriteAsync(body, stop.Token);
-                }
-            }
-            catch (OperationCanceledException) { }
-        }
-        public async ValueTask DisposeAsync() { stop.Cancel(); listener.Stop(); try { await work; } catch (SocketException) when (stop.IsCancellationRequested) { } stop.Dispose(); }
     }
     [LibraryImport("libgtk-3.so.0")] private static partial nint gtk_bin_get_child(nint widget);
     [LibraryImport("libgtk-3.so.0")] private static partial nint gtk_container_get_children(nint widget);

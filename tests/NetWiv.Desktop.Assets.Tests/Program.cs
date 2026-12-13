@@ -91,7 +91,21 @@ try
     File.Move(Path.Combine(directory, "index.html"), Path.Combine(directory, "moved.html"));
     File.WriteAllText(Path.Combine(directory, "index.html"), "different");
     Equal("cha", Encoding.UTF8.GetString((await FileRequest("GET", "bytes=0-2")).Body.Span));
+    var direct = await files.HandleStreamAsync(new(capability.Uri, "GET", [new("Range", "bytes=0-6")], default));
+    Equal(206, direct.Status);
+    Equal(0, direct.Body.Length);
+    Equal(3L, direct.BodyLength);
+    await using var streamed = direct.BodyStream!;
+    Equal((int)'c', streamed.ReadByte());
+    var held = new List<Stream>();
+    for (int i = 0; i < 63; i++)
+        held.Add((await files.HandleStreamAsync(new(capability.Uri, "GET", [new("Range", "bytes=1-2")], default))).BodyStream!);
+    Equal(429, (await FileRequest()).Status);
+    foreach (var stream in held) await stream.DisposeAsync();
+    Equal(413, (await files.HandleStreamAsync(new(capability.Uri, "GET", [], default))).Status);
+    Equal(200, (await FileRequest("HEAD")).Status);
     document.Cancel();
+    Throws<ObjectDisposedException>(() => streamed.ReadByte());
     Equal(404, (await FileRequest()).Status);
     using var nextDocument = new CancellationTokenSource();
     using var next = files.Grant(Path.Combine(directory, "index.html"), nextDocument.Token);

@@ -65,6 +65,7 @@ cases.AddRange(PresetCases.Build());
 cases.AddRange(TaggedNumberCases.Build());
 cases.AddRange(InheritedInitCases.Build());
 cases.AddRange(ConstructorPropertyCases.Build());
+cases.AddRange(ExtendedWireCases.Build());
 var backend=new TestBackend(cases.Count);
 var builder=DesktopApplication.CreateBuilder(backend);
 DesktopEndpoints.Register(builder.Endpoints);

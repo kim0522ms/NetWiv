@@ -26,11 +26,15 @@ internal sealed partial class DocumentSession
         try
         {
             request.Token.ThrowIfCancellationRequested();
-            args = await permissions.ApplyRequestPolicyAsync(request.EndpointId, args, context, request.Token).ConfigureAwait(false);
+            args = await permissions.ApplyRequestPolicyAsync(request.EndpointId, args, context, request.Token, endpoint.Limits.RequestBytes).ConfigureAwait(false);
             ValidateRequest(request);
+            if (request.Upload is not null) await StartUploadAsync(request).ConfigureAwait(false);
+            await using var lifetime = new ResponseLifetime();
+            context = context with { ResponseLifetime = lifetime };
             if (endpoint.Binary is { } binary)
             {
-                await using var body = await binary(args, context, request.Token).ConfigureAwait(false);
+                var body = await binary(args, request.Upload, context, request.Token).ConfigureAwait(false);
+                await using var owned = ReferenceEquals(body, request.Upload) ? null : body;
                 var buffer = new byte[BinaryChunkBytes];
                 using var delivery = new BinaryDeliveryBuffer(request.BinaryPrefix, request.DocumentNonce, request.DocumentLifetime,
                     request.Epoch, request.Id, request.Token);
@@ -46,7 +50,7 @@ internal sealed partial class DocumentSession
             }
             else
             {
-                await using var iterator = endpoint.Items!(args, context, request.Token).GetAsyncEnumerator(request.Token);
+                await using var iterator = endpoint.Items!(args, request.Upload, context, request.Token).GetAsyncEnumerator(request.Token);
                 while (true)
                 {
                     await credit.TakeAsync(request.Token).ConfigureAwait(false);

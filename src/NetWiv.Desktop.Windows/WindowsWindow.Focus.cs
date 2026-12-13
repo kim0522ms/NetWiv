@@ -3,8 +3,38 @@ using NetWiv.Desktop.Windows.Interop;
 
 namespace NetWiv.Desktop.Windows;
 
-internal sealed partial class WindowsWindow
+internal sealed partial class WindowsWindow : IWindowMenuTarget
 {
+    void IWindowMenuTarget.ToggleFullscreen()
+    {
+        if (!_backend.Dispatcher.CheckAccess()) throw new InvalidOperationException("Window commands require the owning dispatcher.");
+        ThrowIfClosed();
+        SetFullscreenNative(!_fullscreen);
+        QueueWindowEvent(WindowEventKind.GeometryChanged);
+        QueueWindowEvent(WindowEventKind.StateChanged);
+    }
+
+    unsafe void IWindowMenuTarget.ExecuteEdit(EditCommand command)
+    {
+        if (!_backend.Dispatcher.CheckAccess()) throw new InvalidOperationException("Edit commands require the owning dispatcher.");
+        var target = FindFocusView(_backend, NativeMethods.GetFocus());
+        if (target is null || target.FocusOwner != this || !target.CanEnterBrowserFocus ||
+            NativeMethods.GetAncestor(target.Handle, 2) != Handle) return;
+        // Deliver the accelerator only to the focused controller, never the global input queue.
+        var key = command switch
+        {
+            EditCommand.Undo => 'Z', EditCommand.Redo => 'Y', EditCommand.Cut => 'X',
+            EditCommand.Copy => 'C', EditCommand.Paste => 'V', EditCommand.SelectAll => 'A',
+            _ => throw new ArgumentOutOfRangeException(nameof(command))
+        };
+        foreach (string type in new[] { "rawKeyDown", "keyUp" })
+        {
+            var data = $$"""{"type":"{{type}}","modifiers":2,"key":"{{char.ToLowerInvariant(key)}}","code":"Key{{key}}","windowsVirtualKeyCode":{{(int)key}}}""";
+            fixed (char* method = "Input.dispatchKeyEvent", parameters = data)
+                NativeMethods.Check(target.CoreWebView.CallDevToolsProtocolMethod((nint)method, (nint)parameters, 0));
+        }
+    }
+
     private const uint NoActivate = 0x08000000;
     private bool _initialChildFocus;
     private WindowsWindow FocusOwner => _parent ?? this;

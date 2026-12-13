@@ -48,12 +48,23 @@ internal static partial class InteractionInput
         }
         finally { XCloseDisplay(display); }
     }
-    internal static void Click(int x, int y)
+    internal static void Move(int x, int y)
     {
         var display = Open();
         try
         {
-            if (XTestFakeMotionEvent(display, -1, x, y, 0) == 0 || XTestFakeButtonEvent(display, 3, 1, 0) == 0 || XTestFakeButtonEvent(display, 3, 0, 0) == 0)
+            if (XTestFakeMotionEvent(display, -1, x, y, 0) == 0) throw new InvalidOperationException("XTest motion failed.");
+            XSync(display, 0);
+        }
+        finally { XCloseDisplay(display); }
+    }
+
+    internal static void Click(int x, int y, uint button = 3)
+    {
+        var display = Open();
+        try
+        {
+            if (XTestFakeMotionEvent(display, -1, x, y, 0) == 0 || XTestFakeButtonEvent(display, button, 1, 0) == 0 || XTestFakeButtonEvent(display, button, 0, 0) == 0)
                 throw new InvalidOperationException("XTest owned-panel click failed.");
             XSync(display, 0);
         }

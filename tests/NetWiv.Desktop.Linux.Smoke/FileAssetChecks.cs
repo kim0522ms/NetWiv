@@ -82,9 +82,12 @@ internal static class FileAssetChecks
                     // Navigation must cancel the handler and revoke its document grants.
                     await window.WebView.EvaluateAsync("void fetch(" + Quote(replacement.Uri) + ",{headers:{'X-Synthetic-Hold':'1'}}).catch(()=>{});");
                     await main.HeldStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    await window.WebView.EvaluateAsync("void fetch('/stalled').then(r=>r.arrayBuffer()).catch(()=>{});");
+                    await main.Stalled.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
                     await window.NavigateAsync(new Uri(session.LocalAssetBase, "after.html"));
                     await Report(window.WebView, "ready");
                     await main.HeldCancelled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    await Task.WhenAll(main.Stalled.Cancelled.Task, main.Stalled.Closed.Task).WaitAsync(TimeSpan.FromSeconds(10));
                     main.ReleaseHeld.TrySetResult();
                     await main.HeldReturned.Task.WaitAsync(TimeSpan.FromSeconds(10));
                     using var fresh = main.Files.Grant(dataPath, window.WebView.DocumentLifetime);
@@ -124,12 +127,17 @@ internal static class FileAssetChecks
 
     private sealed class FilePage(Uri origin, int maximumOpenFiles) : IDisposable
     {
+        internal readonly LargeResourceStream Stalled = new(hold: true);
         internal readonly FileAssetRegistry Files = new(origin, maximumOpenFiles, maximumRangeBytes: 4, maximumWholeFileBytes: 256);
         internal readonly TaskCompletionSource HeldStarted = Signal(), HeldCancelled = Signal(), HeldReturned = Signal(), ReleaseHeld = Signal();
         internal readonly TaskCompletionSource<int> ForeignStatus = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal WebViewOptions Options => new() { LocalPath = "file-fixture.html", ResourceHandler = Resource };
         private async ValueTask<ResourceResponse> Resource(ResourceRequest request, CancellationToken cancellation)
         {
+            if (request.Uri.AbsolutePath == "/large")
+                return ResourceResponse.FromStream(200, "application/octet-stream", new LargeResourceStream(), LargeResourceStream.Size);
+            if (request.Uri.AbsolutePath == "/stalled")
+                return ResourceResponse.FromStream(200, "application/octet-stream", Stalled, LargeResourceStream.Size);
             if (Files.Handles(request.Uri))
             {
                 if (request.Headers.Any(header => header.Key.Equals("X-Synthetic-Hold", StringComparison.OrdinalIgnoreCase)))
@@ -139,7 +147,7 @@ internal static class FileAssetChecks
                     try { await ReleaseHeld.Task; return await Files.HandleAsync(request, cancellation); }
                     finally { HeldReturned.TrySetResult(); }
                 }
-                var response = await Files.HandleAsync(request, cancellation);
+                var response = await Files.HandleStreamAsync(request, cancellation);
                 if (request.Uri.Host != origin.Host) ForeignStatus.TrySetResult(response.Status);
                 return response;
             }
@@ -176,6 +184,9 @@ internal static class FileAssetChecks
         globalThis.assetFixture={report,async run(operation,urls){
           const [own,other,large,html]=urls;
           if(operation==='ranges'){
+            const big=await fetch('/large');
+            const payload=new Uint8Array(await big.arrayBuffer());
+            if(big.status!==200||payload.length!==17*1024*1024+17||payload.some((v,i)=>v!==i%251))throw Error('large resource mismatch');
             const response=await read(own,200,bytes(0,16));
             if(response.headers.get('Content-Type')!=='application/octet-stream'||response.headers.get('Accept-Ranges')!=='bytes'
               ||response.headers.get('Cache-Control')!=='no-store'||response.headers.get('X-Content-Type-Options')!=='nosniff'

@@ -76,7 +76,7 @@ public sealed class AppRegistration(IUserRegistrationStore store)
         if (bytes is null) return null;
         var receipt = JsonSerializer.Deserialize(bytes, RegistrationJsonContext.Default.RegistrationReceipt)
             ?? throw new InvalidDataException("Invalid registration ownership state.");
-        if (receipt.Artifacts is null || receipt.Artifacts.Length > 512 || receipt.Artifacts.Select(x => x.Address).Distinct(StringComparer.Ordinal).Count() != receipt.Artifacts.Length)
+        if (address != "state:" + receipt.Identifier + ".json" || receipt.Artifacts is null || receipt.Artifacts.Length > 512 || receipt.Artifacts.Select(x => x.Address).Distinct(StringComparer.Ordinal).Count() != receipt.Artifacts.Length)
             throw new InvalidDataException("Invalid registration ownership state.");
         return receipt;
     }

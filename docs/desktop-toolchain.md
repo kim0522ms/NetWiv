@@ -8,17 +8,76 @@
 보존한다. 기존 Core/Platform/CLI, Rust 소스와 이전 frontend는 참조 자료이며 새
 제품의 fallback이 아니다. 전환은 개발 preview이며 전체 플랫폼 acceptance 선언이 아니다.
 
-남은 작업 순서는 [구현 우선순위](dotnet-toolchain-design/12-implementation-priorities.ko.md)를 따른다.
+[구현 우선순위와 결과](dotnet-toolchain-design/12-implementation-priorities.ko.md)에서
+항목별 동작과 남은 검증을 확인한다. [플랫폼 계약](desktop-platform-contracts.ko.md)은
+창·메뉴의 지원 범위, Windows와 Linux의 ‘연결 프로그램으로 열기’, X11의 트레이 입력과
+Wayland의 비동기 커서 가두기를 설명한다. [Sway 창 이동](desktop-wayland-placement.ko.md)은
+소유 창을 특정할 수 있는 .NET 호스트에서만 제공한다.
 
 이것은 [대체 설계](dotnet-toolchain-design/README.md)를 구현하는 독립 개발 경로다.
 기존 API·설정·프로필·Stronghold 파일 형식과 호환되지 않는다. 이전 데이터를
 자동으로 열거나 변환하지 않는다. 미구현 기능을 기존 Rust 코드로 우회하지 않는다.
 
+## P0 자동·수동 업데이트
+
+앱별로 서명된 피드를 발행합니다. 설치 파일을 최종 서명한 뒤 피드를 생성하고,
+설치 파일을 먼저 배포합니다. 개인 키는 배포 환경에만 보관하고 앱에는 공개 키만
+포함합니다. 다음 키 생성은 최초 한 번만 실행합니다.
+
+```sh
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out private.pem
+openssl pkey -in private.pem -pubout -out public.pem
+netwiv update-feed MyApp.msi --app org.example.myapp --rid win-x64 --version 1.2.0 --url https://downloads.example.org/1.2.0/MyApp.msi --key private.pem --output latest.json
+```
+
+출력은 새 파일이어야 합니다. 버전은 앱과 피드에 동일한 자리수의 숫자 버전
+(`System.Version`)을 사용합니다. 시험판은 피드와 앱 ID를 분리합니다.
+피드와 설치 파일은 HTTPS로 제공합니다. 피드 서명은 OS 코드 서명과 별개입니다.
+
+```csharp
+var updater = new DesktopUpdater("org.example.myapp", new Version(1, 1, 0),
+    new Uri("https://downloads.example.org/latest.json"), publicKeyPem)
+{
+    CheckInterval = TimeSpan.FromHours(4),
+    AutoDownload = true,
+    AutoInstallOnQuit = true
+};
+builder.Updater = updater; // Build 이전
+updater.StatusChanged += status => Console.WriteLine(status.State);
+```
+
+앱 실행 시 즉시 확인한 후 지정한 간격으로 반복합니다. 자동 확인에 실패하면
+다음 주기에 재시도합니다. 이벤트는 작업 스레드에서도 발생하므로 UI 변경은
+디스패처에 전달합니다. 상태 콜백 안에서 다른 업데이트 작업을 동기 대기하지 마세요.
+진행률은 `BytesReceived`와 `Release.Size`로 계산합니다.
+
+수동 모드는 위 설정에서 `CheckInterval = null`, `AutoDownload = false`,
+`AutoInstallOnQuit = false`로 지정합니다. 아래 호출은 각각 확인, 다운로드,
+종료 후 설치 버튼에서 실행합니다. 수동 호출의 실패와 취소는 호출자에게 전달됩니다.
+
+```csharp
+var release = await updater.CheckForUpdatesAsync(session.StoppingToken);
+if (release is null) return;
+await updater.DownloadUpdateAsync(session.StoppingToken);
+updater.QuitAndInstall(session);
+```
+
+종료 시 서명된 피드와 대조한 설치 파일을 다시 검사합니다. `QuitAndInstall`로
+지금 설치를 선택하면 설치 후 다시 실행하고, 일반 종료 시 자동 설치하면 종료 상태를
+유지합니다. 재시작 요청은 설치보다 우선합니다. `Installing`은 시도 단계입니다.
+다음 기동에서 `updater.LastInstallation`으로 설치 결과를 확인합니다.
+`Installed`는 설치 도구의 성공 또는 파일 교체를, `Started`는 대상 버전의
+앱 시작 콜백 완료를 뜻합니다.
+
+Windows EXE·MSI, Linux DEB·RPM·AppImage, macOS DMG의 설치·복구 방식과
+인증 취소·재부팅·수동 설치 시의 동작은 [업데이트 수명주기](desktop-update-lifecycle.md)를
+참고합니다. 업데이트 제어는 C# 호스트가 수행하며 게스트에 자동으로 권한을 부여하지 않습니다.
+
 ## 앱 생성과 개발
 
 `netwiv init Demo --framework net10.0`은 WinExe 앱을 만든다. `net8.0`,
 `net9.0`, `net10.0` 중 선택한다. 터미널에서 버전을 생략하면 입력을 받고
-`--yes` 또는 비대화형 실행은 기존 기본값인 `net8.0`을 사용한다.
+`--yes` 또는 비대화형 실행은 기본값인 `net10.0`을 사용한다. .NET 8과 9는 Microsoft 지원이 종료되어 기존 앱 호환용으로만 명시적으로 선택한다.
 `netwiv --version`은 CLI 버전을 표시하고 `init --version`은 참조할
 NetWiv 패키지 버전을 정한다.
 
@@ -36,10 +95,72 @@ NetWiv 패키지 버전을 정한다.
 관리형 앱을 만든다. 별도 템플릿 설치가 필요 없다. Blazor는 NativeAOT
 게시와 기존 프런트엔드 통합 모드(`--integrate`)를 지원하지 않는다.
 
-`netwiv dev --directory Demo --hot-reload`는 관리형 앱에서
-`dotnet watch`로 지원되는 C# 및 Razor 변경을 실행 중에 적용한다.
-지원되지 않는 편집이나 설정 변경은 앱을 다시 시작할 수 있다.
-`--no-watch` 및 `--aot`와 함께 사용할 수 없다.
+## 개발 중 핫 리로드
+
+`netwiv dev --directory Demo`는 관리형 Debug 앱에서 핫 리로드를 기본으로 켠다.
+기존 `--hot-reload`도 같은 동작을 선택한다. 루프를 끝낼 때는 Ctrl+C를 누른다.
+
+| 저장한 내용 | 적용 방식과 상태 유지 범위 |
+| --- | --- |
+| C# 메서드 본문, Blazor Hybrid의 Razor 마크업 | `dotnet watch`가 지원하는 편집은 실행 중에 반영한다. Razor 문법 오류를 고쳐 저장하면 기존 컴포넌트에서 계속 작업할 수 있다. |
+| React 컴포넌트, TSX, CSS 등 개발 서버의 소스 | 개발 서버가 HMR을 처리한다. NetWiv는 창과 서버를 유지한다. React 상태 보존 여부는 Fast Refresh가 해당 변경을 처리할 수 있는지에 달려 있다. |
+| 로컬 CSS, 기존 `.razor.css` | 로컬 문서의 스타일시트 링크를 갱신한다. 격리 CSS는 먼저 Razor SDK로 번들을 갱신한다. 입력값과 컴포넌트 인스턴스가 유지된다. |
+| 로컬 HTML, JS 등 다른 자산 | 바뀐 자산을 사용하는 로컬 번들의 문서를 다시 연다. 호스트는 유지되고 문서 상태는 초기화된다. |
+| IPC 엔드포인트 ID나 직렬화 형식 변경 | 호스트를 재시작해 엔드포인트를 다시 등록한다. SDK가 `endpoints.ts`와 `endpoints.schema.json`을 갱신한다. |
+| 프로젝트·앱 설정, 격리 CSS 파일 추가·삭제, CLR에서 적용할 수 없는 편집 | 재빌드하고 앱을 재시작한다. 격리 CSS 파일 구성이 바뀌면 Razor가 요소의 범위 속성도 다시 생성해야 한다. |
+
+로컬 문서는 기본 템플릿처럼 `AssetBundle.FromDirectory`에 실행 파일 옆
+`wwwroot`를 전달한다. 개발 중에는 소스의 `assetsDirectory`를 읽는다.
+`FromFiles`로 직접 만든 번들은 고정된 상태를 유지한다. Blazor 앱은
+[격리 CSS 번들 연결 방법](../src/NetWiv.Desktop.Blazor/README.md#development-and-hot-reload)을 참고한다.
+
+`[dev]` 로그는 호스트 시작, .NET 변경 적용, 스타일 갱신 또는 문서 새로고침
+요청까지 걸린 시간과 재시작 이유를 구분한다. 화면 그리기 완료 시간은 측정하지 않는다.
+개발 서버의 HMR 결과는 해당 서버 로그에서 확인한다.
+
+### React와 Vite
+
+기존 앱에 Vite와 React 플러그인이 설치돼 있으면 `netwiv.conf.json`에 다음
+설정을 병합한다. 기존 `project`와 `assetsDirectory`는 유지한다.
+
+```json
+{
+  "schemaVersion": 1,
+  "frontendContractDirectory": "src/generated",
+  "devServer": {
+    "command": {
+      "fileName": "node",
+      "arguments": ["node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--port", "5173", "--strictPort"]
+    },
+    "readyUrl": "http://127.0.0.1:5173/"
+  }
+}
+```
+
+템플릿의 Debug 전용 개발 URL 검사 안에서 필요한 엔드포인트에만
+`builder.Permissions.AllowOrigin("greet", new Uri("http://127.0.0.1:5173/"));`
+처럼 정확한 오리진 권한을 부여한다. 계약 생성만으로는 권한이 생기지 않는다.
+에디터나 생성기가 짧은 간격으로 파일을 교체해 마지막 저장을 놓칠 때는
+`vite.config.ts`에서 파일 쓰기가 끝날 때까지 기다리도록 설정할 수 있다.
+
+```ts
+import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+
+export default defineConfig({
+  plugins: [react()],
+  server: { watch: { awaitWriteFinish: { stabilityThreshold: 80, pollInterval: 15 } } }
+})
+```
+
+개발 서버 없이 `beforeBuild`를 쓰면 프런트엔드 소스 변경 시 빌드 명령을
+다시 실행하고 결과물의 변경에 따라 스타일을 갱신하거나 문서를 다시 연다.
+`frontendContractDirectory`가 있으면 초기 빌드와 계약 변경 시 타입을 먼저 생성한다.
+
+`--no-hot-reload`는 변경마다 재빌드와 재시작을 수행한다.
+`--no-watch`는 한 번만 실행한다. `--aot`는 NativeAOT로 다시 게시한 후
+실행하며 Blazor Hybrid에는 사용할 수 없다. 이 세 옵션은 각각
+`--hot-reload`와 함께 사용할 수 없다.
 
 ## 읽기 전용 MCP
 
@@ -95,7 +216,7 @@ WebKitGTK는 선호 언어를 전역 상태와 모든 network process에 적용�
 ```sh
 dotnet build NetWiv.sln -c Release
 dotnet run --project src/NetWiv.Toolchain -- init artifacts/DesktopDemo --framework-source .
-dotnet run --project src/NetWiv.Toolchain -- dev --directory artifacts/DesktopDemo --no-watch
+dotnet run --project src/NetWiv.Toolchain -- dev --directory artifacts/DesktopDemo
 dotnet run --project src/NetWiv.Toolchain -- build --directory artifacts/DesktopDemo --aot
 ```
 
@@ -171,7 +292,14 @@ macOS의 실제 실행 검증은 ad-hoc 서명으로 수행했다. `deployment.m
 
 `plugin install <name> --entry Namespace.Registration` adds an explicit package
 (`--package` and literal `--version`) or project (`--project`) reference to the
-configured host. `plugin remove <name>` removes that CLI-owned declaration.
+configured host. With central package management, omit `--version` to use
+an existing central version, including conditional versions. A conflicting
+explicit version fails. For a new package, supply `--version` and the CLI
+adds a project-local `PackageVersion`. Shared `Directory.Packages.props`
+files stay unchanged. `plugin remove <name>` removes only that CLI-owned
+reference and its local version. The editor reads UTF-8 or BOM-marked UTF-16,
+literal project references and paths rooted at `$(MSBuildProjectDirectory)`
+or `$(MSBuildThisFileDirectory)`. It does not execute MSBuild expressions.
 Registration is generated as direct C# calls; normal build/restore resolves the
 reference. No guest permissions are granted. Generated starters call
 `InstalledPlugins.Install(builder)` once and dispose its returned asynchronous
@@ -185,6 +313,38 @@ generated call and lifetime explicitly; the command does not rewrite them.
 native library를 다운로드하지 않으며 패키지를 공개 feed로 업로드하지 않는다.
 기본 버전은 `Directory.Build.props`에서 읽는다. `-Version`을 지정하면 모든 패키지·assembly와 설치된 CLI의 기본 starter 버전에 적용된다.
 all-RID vault는 `-SodiumNativeAssetsDirectory`의 완전한 `runtimes/` tree가 필요하다.
+
+## WebView별 브라우저 정책
+
+Windows에서는 [개발자 도구](../src/NetWiv.Desktop.Windows/README.md#developer-tools-permission)를
+허용한 뷰에서 `SetDevToolsAsync(true)`로 열 수 있다. 닫기는 거부하며
+`DevToolsOpen`은 열기를 요청한 뒤에도 `null`이다.
+[Linux와 macOS의 WebKit 정책](desktop-webkit-policies.ko.md)은 임의 실행 인수와
+브라우저 전체 자동 완성 정책을 거부한다. 개별 뷰의 설정과 HTML 양식 힌트를 사용한다.
+
+`WebViewOptions.JavaScriptEnabled`는 페이지의 스크립트 정책이다. Linux는
+[WebKitGTK의 스크립트 마크업 설정](https://webkitgtk.org/reference/webkit2gtk/stable/property.Settings.enable-javascript-markup.html)을
+사용해 파싱 시 스크립트 요소와 이벤트 특성을 제거한다. macOS는 탐색 시
+`allowsContentJavaScript`를 설정한다. 호스트가 명시적으로 실행하는 코드는
+별도로 동작한다. 신뢰하지 않는 페이지에는 별도로 권한을 제한한다.
+
+`ZoomHotkeysEnabled`는 Windows·Linux에서 Ctrl, macOS에서 Command와
+`+`, `-`, `0` 조합을 제어한다. 생략하면 엔진 기본값을 사용한다.
+`SetZoomAsync`는 키 설정과 별개다. macOS 13.3 이상은 `DevTools = true`로
+검사를 허용한 뒤 Safari 개발자 메뉴에서 대상 WebView를 선택한다. WKWebView의
+Inspector 직접 열기·닫기는 지원하지 않는다. macOS 14 이상에서 영속 프로필은
+`BrowserContextOptions`의 `Ephemeral = false`와 앱별 `ProfileId`로 구분한다.
+임의 저장 경로와 언어 재정의는 거부하며 시스템 언어를 사용한다.
+
+Linux·macOS에서 파일 경로가 필요하면 `desktop.dialog.file` 권한으로
+`api.dialog.selectFiles({ kind: 'OpenFiles' })`를 호출한 뒤 선택 항목을
+같은 클라이언트의 `api.getFilePath`에 전달한다. 브라우저에서 임의 생성한
+`File`은 허용하지 않는다. 파일 자체에 대한 읽기·쓰기 권한은 별도로 필요하다.
+
+Windows에서 확장 로드를 허용하려면 컨텍스트에 `BrowserExtensionsEnabled = true`를
+설정하고 .NET 호스트에서 `await view.AddBrowserExtensionAsync(folder)`를 호출한다.
+`manifest.json`이 있는 신뢰하는 로컬 절대 경로만 지정한다. 영속 프로필은 설치한
+확장을 유지한다. [Windows 창과 WebView 설정](../src/NetWiv.Desktop.Windows/README.md)을 참고한다.
 
 ## 배포 폴더 화이트라벨
 
@@ -223,11 +383,39 @@ CLI와 앱의 SDK 및 런타임 패키지 모두 이 옵션을 지원하는 같�
 
 `app.assets.json`, `app.deployment.json`, `resources/.app-resources.json`과
 `wwwroot/_desktop-bridge.js`, `wwwroot/_desktop-bridge/`는 예약 경로다.
-`AssetBundle.FromDirectory`가 SDK 파일을 원래 모듈 URL로 제공하므로 import와
-WebView 오리진, 저장소, 권한 정책은 유지된다. 고유한 자산 서버를 사용한다면
-동일한 URL 매핑을 제공하거나 프런트엔드 빌드에서 SDK를 번들링한다.
-이 설정은 파일 내용, 앱의 창 제목 및 HTML, 내부 API 이름, 라이선스 및 저작권
-고지를 바꾸지 않는다. 필요한 고지 파일도 함께 배포한다.
+SDK는 게시용 어셈블리 복사본의 엔진 이름과 참조를 `AppWeb`으로 바꾼 뒤
+NativeAOT 컴파일 또는 단일 파일 번들링을 실행한다. 소스와 NuGet 캐시는 그대로 둔다.
+강력한 이름으로 서명한 엔진 참조 어셈블리는 변경하지 않고 게시를 거부한다.
+디버그 심벌은 빌드 디렉터리에 보관한다. macOS 패키지를 만드는 경우
+`native/netwiv-apple/build.sh`가 생성한 일반용과 화이트라벨용 dylib가 모두 필요하다.
+
+| 게시된 런타임 | 화이트라벨 값 |
+| --- | --- |
+| Windows 로컬 오리진 | `https://appweb.localhost` |
+| Linux 및 macOS 로컬 오리진 | `appweb://app` |
+| IPC 브리지 및 준비 이벤트 | `__APPWEB_DESKTOP__`, `appweb:desktop-ready` |
+| 모듈 URL | `appweb-desktop.js`, `appweb-desktop/` |
+
+`AssetBundle.FromDirectory`가 모듈 URL을 예약 경로에 연결한다. 자체 자산 서버에서도
+이 매핑을 제공한다. SDK는 배포할 HTML 및 JS에서 브리지, 오리진, 기본 템플릿 문구와
+모듈 경로를 치환하고 실제 게시한 바이트로 자산 해시를 계산한다. 별도로 SRI나
+CSP 해시를 사용하면 치환 후의 내용에 맞춰 생성해야 한다.
+
+전환 시 WebView 오리진이 달라진다. 새 오리진은 이전 LocalStorage와 IndexedDB를
+읽을 수 없으며 엔진은 이 데이터를 복사하거나 삭제하지 않는다. 로컬 문서 권한은
+`AllowLocal`을 사용하고 앱이 직접 정의한 오리진 제한은 새 주소에 맞춰 설정한다.
+
+같은 DB에서는 일반·화이트라벨 양쪽의 SQLite 이력을 검증하고 누락된 기록만 채운다.
+이미 실행한 버전의 SQL은 다시 실행하지 않는다. 이력 충돌 시 전체 트랜잭션을
+취소한다. 과거에 중복 생성된 사용자 데이터는 임의로 삭제하지 않는다.
+단일 인스턴스와 Linux 프로필은 이전 두 모드의 잠금을 모두 사용한다. OS 등록
+기록의 소유권을 확인하며, 이전 업데이트 캐시는 크기와 해시가 일치할 때만 재사용한다.
+이 호환 처리 때문에 배포 폴더 밖의 사용자 상태에는 기존 식별자가 남을 수 있다.
+
+게시와 번들 생성 시 실행 파일에 대소문자를 무시하고 `NetWiv`가 남으면 실패한다.
+검사 대상은 UTF-8과 UTF-16·32의 양쪽 바이트 순서로 기록한 평문이다. 앱 고유의
+명령 ID, 이전 경로, 외부 리소스와 종속성은 앱에서 점검한다. 압축된 데이터의
+내부까지 검사하지 않는다. 라이선스와 저작권 고지는 그대로 포함한다.
 
 ## Existing frontend integration and development
 
@@ -244,13 +432,11 @@ existing frontend to bundle. Integration does not rewrite arbitrary application
 source. Configure the frontend build command or a loopback dev server explicitly.
 
 `netwiv dev --directory <application> --aot` publishes Debug NativeAOT and runs
-the native executable. Managed development remains the default. Both modes use
-the same restart, readiness and child-process cleanup path. A failed build waits
-for a repair in watch mode; it does not launch a previous successful build.
-Generated frontend-contract output and declared frontend build/dev-server assets
-are excluded from restart inputs, along with `.netwiv`, `obj`, `bin` and
-`artifacts`. Frontend source changes remain inputs; the frontend server owns its
-own browser refresh behavior.
+the native executable. NativeAOT and managed `--no-hot-reload` use a full
+rebuild and restart on input changes. If the build fails, the watcher waits for
+a correction. Managed Hot Reload keeps supported edits in the running app.
+All modes wait for a configured development server and stop their child
+processes when cancelled.
 
 ## Platform configuration through MSBuild
 
@@ -303,6 +489,35 @@ TypeScript client는 비동기 bridge 준비를 기다린 뒤 사용한다. canc
 사용한다. endpoint descriptor를 직접 선언하거나
 [generator](../src/NetWiv.Desktop.Generators/README.md)로 C# 등록과 TypeScript 계약을
 함께 생성할 수 있다. wire 크기와 buffering 제한은 SDK·protocol 테스트에서 확인한다.
+
+### WebView 리소스 스트리밍
+
+`ResourceResponse.FromStream`에는 읽을 수 있는 스트림과 남은 바이트 수를 전달한다.
+백엔드가 완료·실패·취소 시 스트림을 닫는다. `HEAD`는 본문을 읽지 않는다.
+[파일 자산](../src/NetWiv.Desktop.Assets/README.md)은 `HandleStreamAsync`를 사용하고
+전체 파일 허용량을 `maximumWholeFileBytes`로 지정한다. macOS에서 큰 요청 본문이나
+스트림 본문은 `ResourceRequest.BodyStream`으로 전달된다. 핸들러가 반환하기 전에 읽는다.
+
+### 대용량 명령과 백엔드 호출
+
+생성된 명령을 등록한 뒤 앱을 빌드하기 전에
+`builder.Endpoints.SetJsonLimits("echo", requestBytes: 2 * 1024 * 1024, responseBytes: 2 * 1024 * 1024)`로
+해당 명령의 JSON 한도를 지정한다. 각각 1바이트부터 64 MiB까지 허용한다.
+기본 요청 한도는 백엔드 인수 또는 문서 메시지 전체 1 MiB이며, 기본 결과 한도는
+1 MiB에서 1 KiB를 뺀 값이다. UTF-8로 직렬화한 키와 따옴표도 포함한다.
+
+HTTP·WebSocket 서버는 창이나 메시지 루프 없이 `EndpointDispatcher`에 같은
+등록과 요청 정책을 사용할 수 있다. 인증 결과에 따라 호스트가 발급한 권한만
+사용하고 연결 종료 토큰을 전달한다. 백엔드는 `PayloadTooLargeException.Kind`로
+요청 초과와 응답 초과를 구분한다. 문서에서는 `message_too_large`를 받는다.
+
+큰 본문은 `InvokeUploadAsync`, 바이너리 응답은 `InvokeBinaryAsync`, JSON 항목은
+`InvokeItemsAsync`를 사용한다. 전송량과 시간 제한은 호스트가 관리한다.
+업로드 도중 응답을 받으려면 `AddUploadBinary` 또는 `AddUploadStream`으로 등록한다.
+백엔드는 각각 `InvokeUploadBinaryAsync`, `InvokeUploadItemsAsync`를 호출한다.
+프런트엔드는 [SDK](../packages/desktop-api/README.md)의 `uploadBinary`, `uploadStream`을
+사용한다. DI 범위는 응답 스트림이나 열거자가 해제될 때까지 유지된다.
+[등록 예제와 소유권 규칙](../src/NetWiv.Desktop.Generators/README.md#managed-callers)을 참고한다.
 
 사용자의 창 닫기는 `DesktopWindow.Closing`에서 취소하거나 deferral로 보류할 수 있다.
 보류 시간은 `WindowOptions.CloseDeferralTimeout`으로 제한하며, 시간 초과는 창을
@@ -420,7 +635,8 @@ Toolchain 테스트의 `--headless-consumers-only`는 선택한 `--permissions-c
 Windows의 `dotnet run --project tests/NetWiv.Toolchain.Windows.Integration.Tests -c Release -- --upgrade-recovery`는
 managed self-contained·NativeAOT 앱을 각각 게시하고, 현재 사용자 범위의 MSI 업그레이드·파일 복구·다운그레이드 거부와
 NSIS 업그레이드·동일 버전 재설치 복구를 검사한다. 설치한 앱의 실제 IPC와 런타임 모드, 사용자 파일 보존 및 제거를 확인한다.
-WiX와 NSIS가 필요하며 per-machine 설치나 서명 검증을 대신하지 않는다.
+관리자 권한을 허용한 격리 환경에서 `--machine-upgrade-recovery`로 전체 사용자 설치도 검사한다.
+두 검사에는 WiX와 NSIS가 필요하다. 별도 계정 간 데이터 보존과 배포 서명 검증은 포함하지 않는다.
 새 package feed를 소비하려면 같은 명령에 `--package-feed <새-feed> --package-version <정확한-version>`을 추가한다.
 이 경우 프로젝트 참조 없이 fixture 전용 NuGet cache에서 해당 버전의 desktop·SDK·generator 패키지를 복원했는지도 확인한다.
 

@@ -63,7 +63,7 @@ internal static class AllocationTests
             (string _, EndpointContext _, CancellationToken token) => Items(token));
         Check(registry.TryGet("items", out var endpoint));
         using var args = JsonDocument.Parse("\"args\"");
-        var iterator = endpoint.Items!(args.RootElement, new("w", Fixture.Local, "epoch"), default).GetAsyncEnumerator();
+        var iterator = endpoint.Items!(args.RootElement, null, new("w", Fixture.Local, "epoch"), default).GetAsyncEnumerator();
         Check(iterator.MoveNextAsync().AsTask().GetAwaiter().GetResult());
         var first = iterator.Current;
         iterator.DisposeAsync().AsTask().GetAwaiter().GetResult();

@@ -11,7 +11,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.netwiv.notificationtests</string><key>CFBundleExecutable</key><string>NotificationTests</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>
 PLIST
 xcrun clang -arch arm64 -mmacosx-version-min=12.0 -fobjc-arc -fblocks -Wall -Wextra -Werror \
-  -framework AppKit -framework WebKit -framework Carbon -framework UserNotifications -framework UniformTypeIdentifiers \
+  -framework AppKit -framework WebKit -framework Network -framework Carbon -framework UserNotifications -framework UniformTypeIdentifiers \
   -framework CoreFoundation -framework AudioToolbox \
   "$root/tests/NetWiv.Desktop.MacOS.Services.Tests/native-notifications.m" \
   "$root/native/netwiv-apple/netwiv_apple.m" -o "$app/Contents/MacOS/NotificationTests"

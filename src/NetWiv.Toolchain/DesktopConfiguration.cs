@@ -13,6 +13,7 @@ public sealed class DesktopConfiguration
     public DevelopmentServer? DevServer { get; set; }
     public ApplicationIdentity Application { get; set; } = new();
     public DeploymentConfiguration Deployment { get; set; } = new();
+    internal string ConfigurationText { get; private set; } = "";
     [JsonIgnore] public string ConfigurationPath { get; private set; } = "";
     [JsonIgnore] public string ApplicationDirectory { get; private set; } = "";
 
@@ -21,10 +22,12 @@ public sealed class DesktopConfiguration
         directory = Path.GetFullPath(directory);
         var path = ResolveChild(directory, configurationPath is null ? "netwiv.conf.json" :
             Path.IsPathRooted(configurationPath) ? Path.GetRelativePath(directory, configurationPath) : configurationPath);
-        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        var text = File.ReadAllText(path);
+        using var document = JsonDocument.Parse(text);
         RejectDuplicateProperties(document.RootElement);
         var result = JsonSerializer.Deserialize(document.RootElement, ConfigurationJsonContext.Default.DesktopConfiguration)
             ?? throw new InvalidDataException("The desktop configuration must be an object.");
+        result.ConfigurationText = text;
         result.ConfigurationPath = path;
         result.ApplicationDirectory = directory;
         if (result.SchemaVersion != 1)
@@ -40,6 +43,7 @@ public sealed class DesktopConfiguration
         {
             if (result.Application.Name == "NetWiv desktop") result.Application.Name = result.Application.ExecutableName;
             foreach (var value in new[] { result.Application.ExecutableName, result.Application.Name, result.Application.Identifier,
+                                          result.Application.Publisher, result.Application.Description,
                                           result.Deployment.Windows.ShortcutName }.Concat(result.Deployment.Resources))
                 if (value?.Contains("netwiv", StringComparison.OrdinalIgnoreCase) == true)
                     throw new InvalidDataException($"deployment.whiteLabel requires a neutral application, shortcut or resource name. Rename '{value}'.");

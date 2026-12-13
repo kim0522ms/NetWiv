@@ -19,6 +19,7 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
     private readonly WebViewCallbacks _callbacks;
     private readonly bool _useCompositionHosting;
     private readonly CancellationTokenSource _lifetime = new();
+    private CancellationTokenSource _resourceLifetime = new();
     private readonly Dictionary<long, PendingResource> _resources = [];
     private readonly HashSet<object> _scriptCallbacks = [];
     private ICoreWebView2Environment? _environment;
@@ -86,6 +87,15 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
                 bounds.Right - bounds.Left, bounds.Bottom - bounds.Top, _parent?.Handle ?? 0, 0, NativeMethods.GetModuleHandle(null), 0);
             if (Handle == 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
             Windows[Handle] = this;
+            if (_options.ExcludeFromCapture)
+            {
+                if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+                    throw new NotSupportedException("Capture exclusion requires Windows 10 version 2004 or newer.");
+                if (NativeMethods.SetWindowDisplayAffinity(Handle, 0x11) == 0 ||
+                    NativeMethods.GetWindowDisplayAffinity(Handle, out var affinity) == 0)
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
+                if (affinity != 0x11) throw new NotSupportedException("Capture exclusion was not applied.");
+            }
             if (_parent is null) InitializeWindowNative(); else LayoutChild(_childBounds);
             var environmentReady = new TaskCompletionSource<ICoreWebView2Environment>(TaskCreationOptions.RunContinuationsAsynchronously);
             _environmentHandler = new EnvironmentCompletedHandler((error, environment) => Complete(environmentReady, error, environment));
@@ -101,6 +111,9 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
                 _browserExitedHandler = new BrowserProcessExitedHandler(() => _browserExited.TrySetResult());
                 NativeMethods.Check(_browserEnvironment.AddBrowserProcessExited(_browserExitedHandler, out _browserExitedToken));
             }
+            if ((_webOptions.Context?.BrowserExtensionsEnabled == true && _environmentOptions?.ExtensionsRead != true)
+                || (_webOptions.Context?.FluentScrollbars == true && _environmentOptions?.ScrollbarsRead != true))
+                throw new NotSupportedException("WebView2 did not consume the requested environment policy.");
             if (_useCompositionHosting) await CreateCompositionAsync();
             else
             {
@@ -119,7 +132,12 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
             InitializeInput();
             InitializeBrowsingData();
             NativeMethods.Check(_webView.GetSettings(out ICoreWebView2Settings? settings));
-            try { NativeMethods.Check(settings!.SetDevToolsEnabled(_webOptions.DevTools ? 1 : 0)); InitializeAppearance(settings); }
+            try
+            {
+                NativeMethods.Check(settings!.SetDevToolsEnabled(_webOptions.DevTools ? 1 : 0));
+                if (_webOptions.JavaScriptEnabled is bool script) NativeMethods.Check(settings.SetScriptEnabled(script ? 1 : 0));
+                InitializeAppearance(settings);
+            }
             finally { Release(settings); }
             if (_parent is null) SetEffectNative(_options.Effect);
             if (_webOptions.BackgroundColor is { } background) SetBackgroundNative(background);
@@ -164,6 +182,7 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
                 finally { policyGate.Release(); }
             }
             else NavigateInitialWithPolicies(execution);
+            if (_parent is null) _backend.WindowReady(this);
             return this;
         }
         catch { Destroy(); throw; }
@@ -333,7 +352,12 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
     }
 
     private void Invalidate()
-    { _sequence++; _contentLoaded = false; _activatedNonce = null; _callbacks.InvalidateDocument(); RevokeCompositionInput(); }
+    {
+        var previous = _resourceLifetime;
+        if (!_closed) _resourceLifetime = new();
+        _ = CancelResourceHandlersAsync(previous);
+        _sequence++; _contentLoaded = false; _activatedNonce = null; _callbacks.InvalidateDocument(); RevokeCompositionInput();
+    }
 
     private static bool SameOrigin(Uri first, Uri second) => first.Scheme == second.Scheme && first.IdnHost == second.IdnHost && first.Port == second.Port;
     private static Uri? ReadSource(ICoreWebView2 webView)
@@ -373,32 +397,43 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
         long id = ++_requestId;
         _resources.Add(id, new PendingResource(args, deferral));
         retained = true;
-        _backend.Dispatcher.PostSystem(() => _ = ResolveResourceAsync(id, captured));
+        var token = _resourceLifetime.Token;
+        _backend.Dispatcher.PostSystem(() => _ = ResolveResourceAsync(id, captured, token));
         }
         finally { Release(request); Release(headers); if (!retained) Release(args); }
     });
 
-    private async Task ResolveResourceAsync(long id, ResourceRequest request)
+    private async Task ResolveResourceAsync(long id, ResourceRequest request, CancellationToken cancellation)
     {
         using var execution = UiExecutionContext.Suppress();
         if (!_resources.ContainsKey(id)) return;
         ResourceResponse response;
         try
         {
-            if (_closed || _backend.IsStopping) response = new(410, "text/plain", ReadOnlyMemory<byte>.Empty);
+            if (_closed || _backend.IsStopping || cancellation.IsCancellationRequested) response = new(410, "text/plain", ReadOnlyMemory<byte>.Empty);
             else if (request.Uri.Scheme != "https" || !request.Uri.IsDefaultPort) response = new(400, "text/plain", ReadOnlyMemory<byte>.Empty);
             else if (request.Method is not ("GET" or "HEAD")) response = new(405, "text/plain", ReadOnlyMemory<byte>.Empty);
             else if (_webOptions.ResourceHandler is null) response = new(404, "text/plain", ReadOnlyMemory<byte>.Empty);
-            else response = await _webOptions.ResourceHandler(request, _lifetime.Token).ConfigureAwait(false);
+            else response = await _webOptions.ResourceHandler(request, cancellation).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { response = new(410, "text/plain", ReadOnlyMemory<byte>.Empty); }
         catch { response = new(500, "text/plain", ReadOnlyMemory<byte>.Empty); }
+        bool transferred = false;
         try
         {
             await _backend.Dispatcher.InvokeSystemAsync(() =>
             {
                 if (!_resources.Remove(id, out PendingResource? pending)) return false;
-                try { Respond(pending.Args, _closed || _backend.IsStopping ? new ResourceResponse(410, "text/plain", ReadOnlyMemory<byte>.Empty) : response, request.Method == "HEAD"); }
+                try
+                {
+                    if (_closed || _backend.IsStopping || cancellation.IsCancellationRequested)
+                        Respond(pending.Args, new ResourceResponse(410, "text/plain", ReadOnlyMemory<byte>.Empty));
+                    else
+                    {
+                        bool head = request.Method == "HEAD";
+                        Respond(pending.Args, response, head, cancellation, () => transferred = true);
+                    }
+                }
                 finally
                 {
                     try { NativeMethods.Check(pending.Deferral.Complete()); }
@@ -409,21 +444,32 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
         }
         catch (InvalidOperationException) when (_closed || _backend.IsStopping) { }
         catch (Exception error) { _backend.Fail(error); }
+        finally
+        {
+            if (!transferred && response.BodyStream is { } body) await body.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
-    private void Respond(ICoreWebView2WebResourceRequestedEventArgs args, ResourceResponse response, bool head = false)
+    private void Respond(ICoreWebView2WebResourceRequestedEventArgs args, ResourceResponse response, bool head = false,
+        CancellationToken cancellation = default, Action? transfer = null)
     {
         var headers = new StringBuilder();
         AddHeader(headers, "Content-Type", response.ContentType);
-        long length = head ? response.HeadRepresentationLength ?? response.Body.Length : response.Body.Length;
-        if (length < 0) throw new InvalidOperationException("A HEAD representation length cannot be negative.");
+        long length = response.RepresentationLength(head);
         AddHeader(headers, "Content-Length", length.ToString(System.Globalization.CultureInfo.InvariantCulture));
         if (response.Headers is not null) foreach (var header in response.Headers)
             if (!header.Key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase) && !header.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)) AddHeader(headers, header.Key, header.Value);
-        var stream = new ReadOnlyComStream(head ? ReadOnlyMemory<byte>.Empty : response.Body);
-        NativeMethods.Check(_environment!.CreateWebResourceResponse(stream, response.Status, "NetWiv", headers.ToString(), out ICoreWebView2WebResourceResponse? nativeResponse));
-        try { NativeMethods.Check(args.SetResponse(nativeResponse!)); }
-        finally { Release(nativeResponse); }
+        var stream = !head && length > 0 && response.BodyStream is { } source
+            ? new ReadOnlyComStream(source, length, cancellation)
+            : new ReadOnlyComStream(head ? ReadOnlyMemory<byte>.Empty : response.Body);
+        if (!head && length > 0) transfer?.Invoke();
+        try
+        {
+            NativeMethods.Check(_environment!.CreateWebResourceResponse(stream, response.Status, "NetWiv", headers.ToString(), out ICoreWebView2WebResourceResponse? nativeResponse));
+            try { NativeMethods.Check(args.SetResponse(nativeResponse!)); }
+            finally { Release(nativeResponse); }
+        }
+        catch { stream.Abort(); throw; }
     }
 
     private static void AddHeader(StringBuilder target, string name, string value)
@@ -515,7 +561,7 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
         Exception? cursorFailure = null;
         try { ReleaseCursorClip(); } catch (Exception error) { cursorFailure = error; }
         Invalidate();
-        _ = CancelResourceHandlersAsync();
+        _ = CancelResourceHandlersAsync(_lifetime);
         // Destroying the parent during CreateCoreWebView2Controller can suppress its
         // completion callback. Keep the HWND and browser owners until creation unwinds.
         CompleteDestroy();
@@ -583,10 +629,11 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
     }
 
     private static void Release(object? value) => ComOwnership.Release(value);
-    private async Task CancelResourceHandlersAsync()
+    private async Task CancelResourceHandlersAsync(CancellationTokenSource source)
     {
-        try { await _lifetime.CancelAsync().ConfigureAwait(false); }
+        try { await source.CancelAsync().ConfigureAwait(false); }
         catch (Exception error) { _backend.Fail(error); }
+        finally { source.Dispose(); }
     }
     private void RetireProfile()
     {
@@ -636,7 +683,10 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
         string arguments = BrowserArguments(context);
         string optionsKey = (language ?? "") + '\0' + arguments + '\0' + (context?.GeneralAutofillEnabled switch
         { true => "autofill:on", false => "autofill:off", null => "autofill:unchanged" });
-        if (language is not null || arguments.Length != 0) _environmentOptions = new EnvironmentOptions(language, arguments.Length == 0 ? null : arguments);
+        bool extensions = context?.BrowserExtensionsEnabled == true, fluent = context?.FluentScrollbars == true;
+        if (extensions || fluent) optionsKey += $"\0extensions:{extensions}\0fluent:{fluent}";
+        if (language is not null || arguments.Length != 0 || extensions || fluent)
+            _environmentOptions = new EnvironmentOptions(language, arguments.Length == 0 ? null : arguments, extensions, fluent);
         if (context is { Ephemeral: false })
         {
             if (string.IsNullOrWhiteSpace(context.Directory)) throw new ArgumentException("A persistent browser context requires a directory.");
@@ -705,6 +755,7 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
             try
             {
                 if (message == 0x0021 && !host.FocusOwner.FocusableNative) return 3; // MA_NOACTIVATE
+                if (message == 0x0083 && lParam != 0 && host.OverlayHeight > 0) return host.OverlayClientArea(wParam, lParam);
                 if (host.CompositionMessage(message, wParam, lParam, out nint compositionResult)) return compositionResult;
                 if (message == 0x0005)
                 {

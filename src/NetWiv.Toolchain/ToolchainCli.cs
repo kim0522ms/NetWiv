@@ -10,23 +10,43 @@ public static class ToolchainCli
         {
             if (args.Length == 0 || args[0] is "--help" or "-h" or "help")
             {
-                Console.WriteLine("netwiv init <directory> [--blazor | --integrate --assets <directory>] [--framework net8.0|net9.0|net10.0] [--yes] [--version <package-version>] [--source <NuGet-feed>] [--framework-source <directory>]\n" +
+                Console.WriteLine($"netwiv init <directory> [--blazor | --integrate --assets <directory>] [--framework net8.0|net9.0|net10.0] (default {Starter.DefaultFramework}) [--yes] [--version <package-version>] [--source <NuGet-feed>] [--framework-source <directory>]\n" +
                     "netwiv build [--directory <app>] [--config <file>] [--rid win-x64|linux-x64|osx-arm64] [--aot | --framework-dependent] [--output <directory>]\n" +
                     "netwiv bundle [--directory <app>] [--config <file>] [--formats <comma-separated-formats>] [--aot | --framework-dependent] [--publish-directory <directory>] [--output <directory>] [--no-sign]\n" +
                     "netwiv plugin init <directory> [--name <identifier>] [--id <reverse-DNS>] [--version <package-version>] [--framework-source <directory>]\n" +
-                    "netwiv plugin install <name> --entry <RegistrationType> [--directory <app>] [--package <id> --version <version> | --project <csproj>]\n" +
+                    "netwiv plugin install <name> --entry <RegistrationType> [--directory <app>] [--package <id> [--version <version>] | --project <csproj>]\n" +
                     "netwiv plugin remove <name> [--directory <app>]\n" +
                     "netwiv permissions author --endpoint <id> --effect allow|deny [--origin local|origin] [--output <file>]\n" +
                     "netwiv permissions inspect|compile <policy.json> [--contract <endpoints.schema.json>] [--output <file>]\n" +
                     "netwiv permissions check <policy.json> --endpoint <id> --origin <origin> --local-origin <origin> [--contract <schema>]\n" +
                     "netwiv info [--directory <app>]\nnetwiv completions --shell bash|zsh|fish|powershell|elvish [--output <file>]\n" +
                     "netwiv mcp [--directory <app>]\n" +
+                    "netwiv update-feed <installer> --app <id> --rid <rid> --version <version> --url <https-url> --key <private.pem> --output <feed.json>\n" +
                     "netwiv icon <source.png> [--output <directory>]\n" +
-                    "netwiv dev [--directory <app>] [--config <file>] [--aot] [--no-watch | --hot-reload]");
+                    "netwiv dev [--directory <app>] [--config <file>] [--aot] [--no-watch | --hot-reload | --no-hot-reload]");
                 return 0;
             }
             if (args is ["--version"]) { Console.WriteLine(CurrentPackageVersion); return 0; }
             var options = Parse(args[1..]);
+            if (args[0] == "update-feed")
+            {
+                RequireOptions(options, "app", "rid", "version", "url", "key", "output");
+                string Required(string name) => options.Value(name) ?? throw new ArgumentException($"Missing --{name}.");
+                if (options.Positionals is not [var installer]) throw new ArgumentException("Supply one installer.");
+                if (!Version.TryParse(Required("version"), out var version) ||
+                    !Uri.TryCreate(Required("url"), UriKind.Absolute, out var url) ||
+                    !Path.GetExtension(installer).Equals(Path.GetExtension(url.AbsolutePath), StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException("Expected a numeric version and a URL matching the installer format.");
+                using var input = File.OpenRead(installer);
+                var hash = await System.Security.Cryptography.SHA256.HashDataAsync(input, cancellationToken).ConfigureAwait(false);
+                var release = new Desktop.UpdateRelease(Required("app"), Required("rid"), version, url, input.Length, Convert.ToHexString(hash));
+                using var key = System.Security.Cryptography.ECDsa.Create();
+                key.ImportFromPem(File.ReadAllText(Required("key")));
+                var feed = release.Sign(key);
+                using var output = new FileStream(Required("output"), FileMode.CreateNew, FileAccess.Write);
+                output.Write(feed);
+                return 0;
+            }
             if (args[0] == "mcp")
             {
                 RequireOptions(options, "directory");
@@ -125,7 +145,7 @@ public static class ToolchainCli
                 {
                     while (true)
                     {
-                        Console.Write("Target framework (net8.0, net9.0, net10.0) [net8.0]: ");
+                        Console.Write($"Target framework (net8.0, net9.0, net10.0) [{Starter.DefaultFramework}]: ");
                         framework = (await Task.Run(Console.ReadLine, cancellationToken).WaitAsync(cancellationToken))?.Trim()
                             ?? throw new InvalidOperationException("Input ended before framework selection.");
                         if (framework == "") { framework = null; break; }
@@ -133,7 +153,7 @@ public static class ToolchainCli
                     }
                 }
                 cancellationToken.ThrowIfCancellationRequested();
-                framework ??= "net8.0";
+                framework ??= Starter.DefaultFramework;
                 if (options.Has("integrate")) Starter.Integrate(options.Positionals[0], options.Value("assets") ?? "dist", options.Value("version") ?? CurrentPackageVersion, options.Value("framework-source"), options.Value("source"), framework);
                 else
                 {
@@ -145,13 +165,13 @@ public static class ToolchainCli
                     Console.WriteLine("From the application root, run 'dotnet tool restore' then 'dotnet tool run netwiv -- dev'.");
                 return 0;
             }
-            RequireOptions(options, args[0] switch { "info" => ["directory", "config", "rid"], "dev" => ["directory", "config", "aot", "no-watch", "hot-reload"], "bundle" => ["directory", "config", "rid", "aot", "framework-dependent", "output", "formats", "publish-directory", "no-sign"], _ => ["directory", "config", "rid", "aot", "framework-dependent", "output"] });
+            RequireOptions(options, args[0] switch { "info" => ["directory", "config", "rid"], "dev" => ["directory", "config", "aot", "no-watch", "hot-reload", "no-hot-reload"], "bundle" => ["directory", "config", "rid", "aot", "framework-dependent", "output", "formats", "publish-directory", "no-sign"], _ => ["directory", "config", "rid", "aot", "framework-dependent", "output"] });
             if (options.Positionals.Count != 0) throw new ArgumentException("Unexpected positional arguments.");
             var directory = Path.GetFullPath(options.Value("directory") ?? Environment.CurrentDirectory);
             if (args[0] == "info") DeveloperCommands.Info(directory, await ProjectConfiguration.LoadAsync(directory, options.Value("rid") ?? HostRid(), options.Value("config"), cancellationToken).ConfigureAwait(false));
             else if (args[0] == "build") await BuildAsync(directory, options.Value("rid") ?? HostRid(),
                 options.Has("aot"), options.Has("framework-dependent"), options.Value("output"), cancellationToken, options.Value("config")).ConfigureAwait(false);
-            else if (args[0] == "dev") await DevelopmentLoop.RunAsync(directory, !options.Has("no-watch"), cancellationToken, options.Has("aot"), options.Value("config"), options.Has("hot-reload")).ConfigureAwait(false);
+            else if (args[0] == "dev") await DevelopmentLoop.RunAsync(directory, !options.Has("no-watch"), cancellationToken, options.Has("aot"), options.Value("config"), options.Has("hot-reload"), options.Has("no-hot-reload")).ConfigureAwait(false);
             else if (args[0] == "bundle")
             {
                 var rid = options.Value("rid") ?? HostRid();
@@ -168,7 +188,8 @@ public static class ToolchainCli
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return 130; }
         catch (Exception exception) when (exception is ArgumentException or IOException or InvalidDataException or UnauthorizedAccessException or
-            InvalidOperationException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception or NotSupportedException)
+            InvalidOperationException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception or NotSupportedException or
+            System.Security.Cryptography.CryptographicException)
         {
             Console.Error.WriteLine($"NetWiv: {exception.Message}");
             return 1;
@@ -193,7 +214,11 @@ public static class ToolchainCli
         arguments.AddRange(MetadataArguments(directory, config));
         if (whiteLabel && !aot) arguments.Add("-p:PublishSingleFile=true");
         await ProcessRunner.RunAsync(new() { FileName = "dotnet", Arguments = arguments.ToArray() }, directory, cancellationToken).ConfigureAwait(false);
-        if (whiteLabel) DeploymentPayload.Validate(destination, rid, whiteLabel: true);
+        if (whiteLabel)
+        {
+            DeploymentPayload.Validate(destination, rid, whiteLabel: true);
+            WhiteLabel.VerifyExecutable(Path.Combine(destination, config.Application.ExecutableName + (rid == "win-x64" ? ".exe" : "")));
+        }
         Console.WriteLine("Published independent desktop application.");
     }
 
@@ -285,7 +310,7 @@ public static class ToolchainCli
             if (!argument.StartsWith("--", StringComparison.Ordinal)) { result.Positionals.Add(argument); continue; }
             var key = argument[2..];
             string? value = null;
-            if (key is not ("aot" or "framework-dependent" or "no-watch" or "no-sign" or "integrate" or "yes" or "blazor" or "hot-reload"))
+            if (key is not ("aot" or "framework-dependent" or "no-watch" or "no-sign" or "integrate" or "yes" or "blazor" or "hot-reload" or "no-hot-reload"))
             {
                 if (++index == args.Length || args[index].StartsWith("--", StringComparison.Ordinal))
                     throw new ArgumentException($"--{key} requires a value.");

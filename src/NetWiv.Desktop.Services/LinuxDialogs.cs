@@ -140,6 +140,10 @@ public sealed partial class LinuxDesktopServices
             try
             {
                 if (callerCancelled || token.IsCancellationRequested) complete = () => Completion.TrySetCanceled(token.IsCancellationRequested ? token : new CancellationToken(true));
+                else if (openWithFile != 0)
+                {
+                    if (!alreadyDestroyed && response == -5) LaunchSelection(); // GTK_RESPONSE_OK
+                }
                 else if (file)
                 {
                     List<string> paths = [];
@@ -172,6 +176,7 @@ public sealed partial class LinuxDesktopServices
                 LinuxNative.g_signal_handler_disconnect(window, responseSignal);
                 LinuxNative.g_signal_handler_disconnect(window, destroySignal);
                 if (!alreadyDestroyed) LinuxNative.gtk_widget_destroy(window);
+                if (openWithFile != 0) LinuxNative.g_object_unref(openWithFile);
                 window = 0;
                 GCHandle.FromIntPtr(root).Free(); root = 0;
                 owner.dialogs.Remove(this);

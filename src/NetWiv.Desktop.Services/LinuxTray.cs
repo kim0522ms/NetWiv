@@ -48,12 +48,6 @@ public sealed partial class LinuxDesktopServices
                 if (indicator == 0) throw new InvalidOperationException("AppIndicator creation failed.");
                 currentIcon = path;
                 Update("", options.Menu);
-                if (menu is null)
-                {
-                    menu = owner.menuDriver.Prepare(new MenuSnapshot([], new Dictionary<Shortcut, long>()), true);
-                    LinuxNative.gtk_widget_show_all(menu.Widget);
-                    LinuxTrayNative.app_indicator_set_menu(indicator, menu.Widget);
-                }
                 SetVisible(true);
                 owner.Menus.PreparingChange += PrepareGraph;
                 owner.Menus.ChangeCommitted += CommitGraph;
@@ -65,13 +59,14 @@ public sealed partial class LinuxDesktopServices
         {
             Verify();
             if (tooltip.Length != 0) throw new NotSupportedException("AppIndicator tooltip text is unavailable.");
-            if (value is null && logicalMenu is not null) throw new NotSupportedException("AppIndicator cannot remove a menu from an existing indicator.");
-            if (value is null) return;
-            var next = owner.menuDriver.Prepare(owner.Menus.Build(value), true);
+            if (value is null && logicalMenu is null && menu is not null) return;
+            // AppIndicator requires a GtkMenu even when there are no application actions.
+            var snapshot = value is null ? new MenuSnapshot([], new Dictionary<Shortcut, long>()) : owner.Menus.Build(value);
+            var next = owner.menuDriver.Prepare(snapshot, true);
             IDisposable? reference = null;
             try
             {
-                reference = owner.Menus.Retain(value);
+                if (value is not null) reference = owner.Menus.Retain(value);
                 LinuxNative.gtk_widget_show_all(next.Widget);
                 LinuxTrayNative.app_indicator_set_menu(indicator, next.Widget);
             }

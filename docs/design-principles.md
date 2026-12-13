@@ -66,8 +66,8 @@ These principles do not relax security, NativeAOT or testing standards.
 
 ## Scope
 
-v1 focuses on desktop core functionality. Mobile targets, the updater runtime
-and expansion of distribution notarization are excluded from the project work
+v1 focuses on desktop core functionality, including [signed application updates](desktop-toolchain.md#p0-자동수동-업데이트).
+Mobile targets and expansion of distribution notarization are excluded from the project work
 scope, not deferred milestones or release blockers. They must not be scheduled
 unless the maintainer explicitly changes this scope. Unsupported APIs remain
 visible in compatibility inventories. Existing CLI signing and packaging

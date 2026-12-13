@@ -10,6 +10,7 @@ public sealed class WriteDesktopDeploymentManifest : Microsoft.Build.Utilities.T
     public string HostRuntimeIdentifier { get; set; } = "";
     public ITaskItem[] RuntimeReferences { get; set; } = [];
     public bool WhiteLabel { get; set; }
+    public string Executable { get; set; } = "";
 
     public override bool Execute()
     {
@@ -22,6 +23,12 @@ public sealed class WriteDesktopDeploymentManifest : Microsoft.Build.Utilities.T
             var backend = references.Contains("NetWiv.Desktop." + expected.Item1) ? expected.Item2 : "none";
             if (backend == "none" && backends.Any(references.Contains))
                 throw new InvalidDataException("The referenced NetWiv desktop backend does not match the published RID.");
+            if (WhiteLabel)
+            {
+                DeploymentPayload.CheckNames(PublishDirectory);
+                if (Executable.Length == 0) throw new InvalidDataException("Missing white-label executable name.");
+                Toolchain.WhiteLabel.VerifyExecutable(Path.Combine(PublishDirectory, Executable));
+            }
             DeploymentPayload.Write(PublishDirectory, rid, backend, WhiteLabel);
             return true;
         }

@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
+#import <Network/Network.h>
 #include <stdlib.h>
 #include <string.h>
 #import "netwiv_apple.h"
@@ -66,6 +67,7 @@ static void wake_source(void *info) {
                                 WKURLSchemeHandler, NSWindowDelegate>
 @property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, strong) WKWebView *webView;
+@property(nonatomic, assign) BOOL disablePageScripts;
 @property(nonatomic, strong) NWBinarySink *binary;
 @property(nonatomic, strong) WKNavigation *activeNavigation;
 @property(nonatomic, assign) uint64_t navigationGeneration;
@@ -87,6 +89,13 @@ static void wake_source(void *info) {
 #include "netwiv_apple_binary.inc"
 
 @implementation NWWindow
+- (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
+    preferences:(WKWebpagePreferences *)preferences
+    decisionHandler:(void (^)(WKNavigationActionPolicy, WKWebpagePreferences *))decisionHandler {
+    (void)view;
+    if (action.targetFrame.mainFrame) preferences.allowsContentJavaScript = !_disablePageScripts;
+    decisionHandler(WKNavigationActionPolicyAllow, preferences);
+}
 - (void)updateCursorState {
     BOOL hide = _cursorHidden && _window.keyWindow;
     if (hide != _cursorHiddenApplied) { if (hide) [NSCursor hide]; else [NSCursor unhide]; _cursorHiddenApplied = hide; }
@@ -180,8 +189,80 @@ static void emit_active_window_focus(void) {
 
 @interface NWWebView : WKWebView
 @property(nonatomic, strong) NSCursor *forcedCursor;
+@property(nonatomic, weak) NWWindow *dropOwner;
+@property(nonatomic, assign) int dropMode;
+@property(nonatomic, assign) int zoomKeys;
+@property(nonatomic, copy) NSArray<NSString *> *dropPaths;
+@property(nonatomic, assign) uint64_t dropNavigation;
+@property(nonatomic, assign) NSInteger dropSequence;
 @end
 @implementation NWWebView
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    if (_zoomKeys >= 0 && (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl)) == NSEventModifierFlagCommand) {
+        NSString *key = event.charactersIgnoringModifiers;
+        if ([key isEqualToString:@"0"] || [key isEqualToString:@"+"] || [key isEqualToString:@"="] || [key isEqualToString:@"-"]) {
+            if (_zoomKeys) self.pageZoom = [key isEqualToString:@"0"] ? 1.0 :
+                fmin(5.0, fmax(0.25, self.pageZoom * ([key isEqualToString:@"-"] ? 1.0 / 1.1 : 1.1)));
+            return YES;
+        }
+    }
+    return [super performKeyEquivalent:event];
+}
+- (BOOL)emitDrop:(id<NSDraggingInfo>)sender kind:(int)kind {
+    NWWindow *owner = _dropOwner;
+    if (!owner || !owner.callback || !_dropPaths || _dropMode != 2 || _dropSequence != sender.draggingSequenceNumber ||
+        _dropNavigation != owner.navigationGeneration || self.window != owner.window) return NO;
+    NSView *content = owner.window.contentView;
+    NSPoint local = [self convertPoint:sender.draggingLocation fromView:nil];
+    NSPoint client = [content convertPoint:sender.draggingLocation fromView:nil];
+    if (!self.flipped) local.y = self.bounds.size.height - local.y;
+    if (!content.flipped) client.y = content.bounds.size.height - client.y;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:@[@(local.x), @(local.y), @(client.x), @(client.y), _dropPaths]
+        options:0 error:nil];
+    if (!data) return NO;
+    NSString *payload = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    [owner emit:NW_EXTERNAL_DROP value:payload.UTF8String source:NULL mainFrame:kind task:NULL];
+    return YES;
+}
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    _dropPaths = nil;
+    if (!_dropMode) return [super draggingEntered:sender];
+    if (_dropMode != 2 || !(sender.draggingSourceOperationMask & NSDragOperationCopy)) return NSDragOperationNone;
+    NSArray *urls = [sender.draggingPasteboard readObjectsForClasses:@[NSURL.class]
+        options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+    if (!urls.count || urls.count > 1024) return NSDragOperationNone;
+    NSMutableArray *paths = [NSMutableArray arrayWithCapacity:urls.count];
+    for (NSURL *url in urls) {
+        if (!url.isFileURL || !url.path.isAbsolutePath) return NSDragOperationNone;
+        [paths addObject:url.path];
+    }
+    _dropPaths = paths;
+    _dropSequence = sender.draggingSequenceNumber;
+    _dropNavigation = _dropOwner.navigationGeneration;
+    return [self emitDrop:sender kind:0] ? NSDragOperationCopy : NSDragOperationNone;
+}
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
+    if (!_dropMode) return [super draggingUpdated:sender];
+    return [self emitDrop:sender kind:1] ? NSDragOperationCopy : NSDragOperationNone;
+}
+- (void)draggingExited:(id<NSDraggingInfo>)sender {
+    if (!_dropMode) { [super draggingExited:sender]; return; }
+    [self emitDrop:sender kind:2];
+    _dropPaths = nil;
+}
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender {
+    if (!_dropMode) return [super prepareForDragOperation:sender];
+    return _dropPaths && _dropSequence == sender.draggingSequenceNumber && _dropNavigation == _dropOwner.navigationGeneration;
+}
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    if (!_dropMode) return [super performDragOperation:sender];
+    BOOL accepted = [self emitDrop:sender kind:3];
+    _dropPaths = nil;
+    return accepted;
+}
+- (void)concludeDragOperation:(id<NSDraggingInfo>)sender {
+    if (!_dropMode) [super concludeDragOperation:sender];
+}
 - (void)resetCursorRects {
     [super resetCursorRects];
     if (_forcedCursor) [self addCursorRect:self.bounds cursor:_forcedCursor];
@@ -218,8 +299,8 @@ static int release_window(NWWindow *owner) {
        keep each object alive while the managed/native retain cycle is broken. */
 #define NW_CLEANUP(operation) @try { operation; } @catch (NSException *exception) { (void)exception; success = 0; }
     NW_CLEANUP(webView.navigationDelegate = nil)
-    NW_CLEANUP([webView.configuration.userContentController removeScriptMessageHandlerForName:@"netwiv"])
-    NW_CLEANUP([webView.configuration.userContentController removeScriptMessageHandlerForName:@"netwiv_binary" contentWorld:WKContentWorld.pageWorld])
+    NW_CLEANUP([webView.configuration.userContentController removeScriptMessageHandlerForName:@NW_SCHEME])
+    NW_CLEANUP([webView.configuration.userContentController removeScriptMessageHandlerForName:@NW_SCHEME "_binary" contentWorld:WKContentWorld.pageWorld])
     owner.binary = nil;
     NW_CLEANUP([webView stopLoading])
     NW_CLEANUP([webView removeFromSuperview])
@@ -236,7 +317,7 @@ _Static_assert(sizeof(nw_apple_window_snapshot) == 88, "Window snapshot ABI layo
 _Static_assert(offsetof(nw_apple_window_snapshot, focusable) == 84, "Window focus policy ABI offset");
 _Static_assert(sizeof(nw_apple_webview_snapshot) == 24, "WebView snapshot ABI layout");
 _Static_assert(sizeof(nw_apple_monitor) == 80, "Monitor ABI layout");
-uint32_t nw_apple_abi_version(void) { return 8; }
+uint32_t nw_apple_abi_version(void) { return 9; }
 int nw_apple_is_main_thread(void) { return NSThread.isMainThread ? 1 : 0; }
 void *nw_apple_application_create(nw_wake_callback callback, nw_application_callback events, void *context) {
     if (!NSThread.isMainThread) return NULL;
@@ -301,10 +382,10 @@ void *nw_apple_window_create(const char *title, int width, int height, int visib
         owner.hitTestVisible = YES;
         WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
         configuration.websiteDataStore = browser_context ? (__bridge WKWebsiteDataStore *)browser_context : WKWebsiteDataStore.nonPersistentDataStore;
-        [configuration setURLSchemeHandler:owner forURLScheme:@"netwiv"];
-        [configuration.userContentController addScriptMessageHandler:owner name:@"netwiv"];
+        [configuration setURLSchemeHandler:owner forURLScheme:@NW_SCHEME];
+        [configuration.userContentController addScriptMessageHandler:owner name:@NW_SCHEME];
         owner.binary = [[NWBinarySink alloc] initWithOwner:owner];
-        [configuration.userContentController addScriptMessageHandlerWithReply:owner.binary contentWorld:WKContentWorld.pageWorld name:@"netwiv_binary"];
+        [configuration.userContentController addScriptMessageHandlerWithReply:owner.binary contentWorld:WKContentWorld.pageWorld name:@NW_SCHEME "_binary"];
         WKUserScript *userScript = [[WKUserScript alloc]
             initWithSource:[NSString stringWithUTF8String:script]
             injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES];
@@ -362,6 +443,23 @@ int nw_apple_window_focus(void *window) {
         NWNativeWindow *parent = (NWNativeWindow *)owner.window;
         if (!owner.ownsWindow || !parent || !owner.webView || !parent.inputEnabled || !parent.allowsFocus || !parent.visible || parent.miniaturized) return 0;
         [parent makeKeyAndOrderFront:nil])
+}
+int nw_apple_webview_policies(void *window, int javascript, int zoom_keys, int inspectable) {
+    NW_OPERATION(NWWindow *owner = (__bridge NWWindow *)window;
+        NWWebView *view = (NWWebView *)owner.webView;
+        if (!view) return 0;
+        owner.disablePageScripts = javascript == 0;
+        view.zoomKeys = zoom_keys;
+        if (@available(macOS 13.3, *)) view.inspectable = inspectable != 0;
+        else if (inspectable) return 0)
+}
+int nw_apple_webview_drop_mode(void *window, int mode) {
+    NW_OPERATION(NWWindow *owner = (__bridge NWWindow *)window;
+        NWWebView *view = (NWWebView *)owner.webView;
+        if (!view || mode < 0 || mode > 2) return 0;
+        view.dropPaths = nil;
+        view.dropOwner = owner;
+        view.dropMode = mode)
 }
 int nw_apple_webview_focus(void *window) {
     NW_OPERATION(NWWindow *owner = (__bridge NWWindow *)window;
@@ -434,6 +532,27 @@ const uint8_t *nw_apple_task_body(void *task, size_t *length, int *has_stream) {
     *length = request.HTTPBody.length;
     *has_stream = request.HTTPBodyStream ? 1 : 0;
     return request.HTTPBody.bytes;
+}
+void *nw_apple_task_body_stream(void *task) {
+    NSURLRequest *request = ((__bridge id<WKURLSchemeTask>)task).request;
+    NSInputStream *stream = request.HTTPBodyStream;
+    if (!stream && request.HTTPBody) stream = [NSInputStream inputStreamWithData:request.HTTPBody];
+    return (__bridge_retained void *)stream;
+}
+intptr_t nw_apple_body_read(void *body, uint8_t *buffer, size_t count) {
+    @autoreleasepool {
+        @try {
+            NSInputStream *stream = (__bridge NSInputStream *)body;
+            if (stream.streamStatus == NSStreamStatusNotOpen) [stream open];
+            return [stream read:buffer maxLength:count];
+        } @catch (NSException *exception) { return -1; }
+    }
+}
+void nw_apple_body_close(void *body) {
+    @autoreleasepool {
+        NSInputStream *stream = (__bridge_transfer NSInputStream *)body;
+        @try { [stream close]; } @catch (NSException *exception) { }
+    }
 }
 int nw_apple_task_response(void *task, int status, const char *content_type, const char *headers) {
     NW_OPERATION(
@@ -590,6 +709,24 @@ int nw_apple_monitor_get(int index, nw_apple_monitor *monitor) {
             frame.origin.x, frame.origin.y, frame.size.width, frame.size.height,
             work.origin.x, work.origin.y, work.size.width, work.size.height, screen.backingScaleFactor})
 }
+int nw_apple_context_proxy(void *context, const char *host, const char *port, int kind) {
+    if (@available(macOS 14.0, *)) {
+        @try {
+            if (!context || !host || !port || kind < 1 || kind > 3) return 0;
+            WKWebsiteDataStore *store = (__bridge WKWebsiteDataStore *)context;
+            nw_endpoint_t endpoint = nw_endpoint_create_host(host, port);
+            if (!endpoint) return 0;
+            nw_protocol_options_t tls = kind == 2 ? nw_tls_create_options() : nil;
+            if (kind == 2 && !tls) return 0;
+            nw_proxy_config_t proxy = kind == 3 ? nw_proxy_config_create_socksv5(endpoint) :
+                nw_proxy_config_create_http_connect(endpoint, tls);
+            if (!proxy) return 0;
+            store.proxyConfigurations = @[proxy];
+            return store.proxyConfigurations.count == 1;
+        } @catch (NSException *exception) { (void)exception; }
+    }
+    return 0;
+}
 void *nw_apple_context_create(int ephemeral, const char *identifier) {
     @try {
         WKWebsiteDataStore *store = nil;
@@ -609,10 +746,10 @@ void *nw_apple_child_create(void *parent, double x, double y, double width, doub
         owner.ownsWindow = NO; owner.callback = callback; owner.context = callback_context;
         WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
         configuration.websiteDataStore = context ? (__bridge WKWebsiteDataStore *)context : WKWebsiteDataStore.nonPersistentDataStore;
-        [configuration setURLSchemeHandler:owner forURLScheme:@"netwiv"];
-        [configuration.userContentController addScriptMessageHandler:owner name:@"netwiv"];
+        [configuration setURLSchemeHandler:owner forURLScheme:@NW_SCHEME];
+        [configuration.userContentController addScriptMessageHandler:owner name:@NW_SCHEME];
         owner.binary = [[NWBinarySink alloc] initWithOwner:owner];
-        [configuration.userContentController addScriptMessageHandlerWithReply:owner.binary contentWorld:WKContentWorld.pageWorld name:@"netwiv_binary"];
+        [configuration.userContentController addScriptMessageHandlerWithReply:owner.binary contentWorld:WKContentWorld.pageWorld name:@NW_SCHEME "_binary"];
         [configuration.userContentController addUserScript:[[WKUserScript alloc] initWithSource:[NSString stringWithUTF8String:script]
             injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
         owner.webView = [[NWWebView alloc] initWithFrame:NSMakeRect(x, owner.window.contentView.bounds.size.height - y - height, width, height)
@@ -634,6 +771,7 @@ int nw_apple_child_reparent(void *child, void *parent, double x, double y, doubl
     NSView *previous = owner.webView.superview;
     NSRect previousFrame = owner.webView.frame;
     @try {
+        ((NWWebView *)owner.webView).dropPaths = nil;
         NSWindow *target = ((__bridge NWWindow *)parent).window;
         [owner.webView removeFromSuperview];
         owner.webView.frame = NSMakeRect(x, target.contentView.bounds.size.height - y - height, width, height);

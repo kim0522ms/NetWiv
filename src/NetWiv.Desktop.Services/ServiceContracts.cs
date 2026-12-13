@@ -43,6 +43,13 @@ public sealed record TrayIconOptions
     public TrayMenuPolicy MenuPolicy { get; init; }
 }
 
+/// <summary>Host-only native application chooser for a single existing file.</summary>
+public interface IOpenWithDialog
+{
+    /// <summary>Requests Open With. Completion does not attest to a selection or a successful application launch.</summary>
+    ValueTask ShowOpenWithDialogAsync(string filePath, INativeWindowHandle? parent = null, CancellationToken beforeAdmission = default);
+}
+
 public interface IDesktopServices : IDisposable, IAsyncDisposable
 {
     DesktopServiceCapabilities SupportedCapabilities { get; }

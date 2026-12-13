@@ -97,6 +97,9 @@ internal static class PermissionCommandTests
             """;
         Check(PermissionCommands.Inspect(policy, catalog).Contains("Endpoint catalog: checked.", StringComparison.Ordinal));
         Check(PermissionCommands.Compile(policy, catalog).Contains("AllowLocal", StringComparison.Ordinal));
+        foreach (var kind in new[] { "uploadStream", "uploadBinary" })
+            Check(PermissionCommands.Inspect(policy, catalog.Replace("upload", kind, StringComparison.Ordinal))
+                .Contains("Endpoint catalog: checked.", StringComparison.Ordinal));
         Reject(() => PermissionCommands.Inspect(PermissionCommands.Author("unknown", "allow"), catalog));
         foreach (var invalid in new[]
         {

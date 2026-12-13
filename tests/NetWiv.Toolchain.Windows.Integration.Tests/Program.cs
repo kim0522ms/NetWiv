@@ -27,11 +27,11 @@ for (var index = 0; index < args.Length; index++)
             packageVersion = args[index];
         }
     }
-    else if (option is "--nsis-lifecycle" or "--msi-lifecycle" or "--compile-installers" or "--upgrade-recovery") options.Add(option);
+    else if (option is "--nsis-lifecycle" or "--msi-lifecycle" or "--compile-installers" or "--upgrade-recovery" or "--machine-upgrade-recovery") options.Add(option);
     else throw new ArgumentException("Unknown installer test option.");
 }
-if (packageFeed is not null && (!Directory.Exists(packageFeed) || !options.Contains("--upgrade-recovery")))
-    throw new ArgumentException("An existing package feed requires --upgrade-recovery.");
+if (packageFeed is not null && (!Directory.Exists(packageFeed) || !(options.Contains("--upgrade-recovery") || options.Contains("--machine-upgrade-recovery"))))
+    throw new ArgumentException("An existing package feed requires --upgrade-recovery or --machine-upgrade-recovery.");
 if (packageVersion is not null && packageFeed is null) throw new ArgumentException("--package-version requires --package-feed.");
 
 var temporary = Path.Combine(Path.GetTempPath(), "netwiv-installer-" + Guid.NewGuid().ToString("N"));
@@ -48,10 +48,11 @@ try
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Installer lifecycle requires Windows.");
         string[] formats = options.Contains("--compile-installers") ? ["nsis", "msi"]
-            : options.Where(argument => argument != "--upgrade-recovery").Select(argument => argument == "--nsis-lifecycle" ? "nsis" : "msi").Distinct().ToArray();
+            : options.Where(argument => argument is "--nsis-lifecycle" or "--msi-lifecycle").Select(argument => argument == "--nsis-lifecycle" ? "nsis" : "msi").Distinct().ToArray();
         foreach (var format in formats)
             await VerifyLifecycle(format, temporary, payload, options.Contains("--" + format + "-lifecycle"));
         if (options.Contains("--upgrade-recovery")) await UpgradeRecoveryTests.RunAsync(temporary, packageFeed, packageVersion ?? ToolchainCli.CurrentPackageVersion);
+        if (options.Contains("--machine-upgrade-recovery")) await UpgradeRecoveryTests.RunAsync(temporary, packageFeed, packageVersion ?? ToolchainCli.CurrentPackageVersion, perMachine: true);
     }
 }
 finally
@@ -100,6 +101,9 @@ static void VerifySource(string scope, string payload, string temporary)
     Assert(values.Single(element => element.Attribute("Key")!.Value.EndsWith(@"\Run", StringComparison.Ordinal)).Attribute("Value")!.Value == "\"[NETWIVTARGET]\" \"--background\" \"two words\" \"quote\\\"inside\" \"trailing\\\\\" \"\" \"$$literal\" \"[\\[]literal[\\]]\"", "autostart arguments preserve CRT quoting and MSI literals");
     Assert(!xml.Descendants(ns + "CustomAction").Any(element => element.Attribute("Id")?.Value.StartsWith("Integration", StringComparison.Ordinal) == true), "native MSI registration");
     var script = DesktopBundler.RenderNsis(config, payload, "Fixture.exe", Path.Combine(temporary, "setup.exe"));
+    Assert(script.Contains("RecoverySha256", StringComparison.Ordinal) && script.Contains(".app-recovery.exe", StringComparison.Ordinal), "NSIS owned recovery package and digest");
+    Assert(xml.Descendants(ns + "MajorUpgrade").Single().Attribute("Schedule")?.Value == "afterInstallInitialize", "previous MSI removal is in the rollback transaction");
+    Assert(xml.Descendants(ns + "RegistrySearch").Any(value => value.Attribute("Id")?.Value == "AlternateInstallPath"), "cross-brand MSI install path lookup");
     Assert(script.Contains("EnumRegValue $0 " + hive, StringComparison.Ordinal), "occupied values checked regardless of registry type");
     Assert(script.IndexOf("integration_preflight_done:", StringComparison.Ordinal) < script.IndexOf("  File /r", StringComparison.Ordinal), "collision check before copying payload");
     Assert(script.Contains("OwnerExecutable", StringComparison.Ordinal) && script.Contains("integration_preserve_", StringComparison.Ordinal), "receipt and value guards");
@@ -200,6 +204,13 @@ static async Task VerifyLifecycle(string format, string temporary, string payloa
         Assert(installResult == 0, "installer succeeded: " + installResult);
         installed = true;
         Assert(File.Exists(Path.Combine(install, "Fixture.exe")), "payload installed");
+        if (format == "nsis")
+        {
+            var expected = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(artifact));
+            var recovery = Path.Combine(install, ".app-recovery.exe");
+            Assert(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(recovery)).SequenceEqual(expected), "recovery installer matches source");
+            Assert((string?)Read(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + identity + ".desktop", "RecoverySha256") == Convert.ToHexString(expected), "registered recovery digest matches source");
+        }
         var notification = WindowsNotificationShortcut.Read(File.ReadAllBytes(notificationLink));
         Assert(notification.ApplicationId == identity && notification.Target == Path.Combine(install, "Fixture.exe") && notification.Arguments == config.Deployment.Windows.CommandLine, "installed native ShellLink AUMID, target and literal arguments");
         Assert((string?)Read(candidates, identity + ".Open") == "", "file candidate installed");

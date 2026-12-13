@@ -22,7 +22,7 @@ public sealed partial class LinuxDesktopBackend : IDesktopBackend
     private volatile bool _finishNativeStopPending;
     public bool SupportsWindowFocusPolicy { get; private set; }
     internal QueuedUiDispatcher Dispatcher { get; private set; } = null!;
-    internal bool IsNativeStateReleased => _root == 0 && _loop == 0 && _source == 0 && _windows.Count == 0 && _contexts.Count == 0 && _nativeOperations == 0;
+    internal bool IsNativeStateReleased => _root == 0 && _loop == 0 && _source == 0 && _windows.Count == 0 && _contexts.Count == 0 && _nativeOperations == 0 && PointerConstraints is null;
 
     public void Run(DesktopBackendContext context)
     {
@@ -39,11 +39,13 @@ public sealed partial class LinuxDesktopBackend : IDesktopBackend
         _context = context;
         _loop = Native.g_main_loop_new(Native.g_main_context_default(), 0);
         _root = GCHandle.ToIntPtr(GCHandle.Alloc(this));
-        Dispatcher = new QueuedUiDispatcher(Wake);
+        Dispatcher = new QueuedUiDispatcher(Wake) { RequestApplicationStop = RequestStop, TopLevels = [] };
         Dispatcher.Faulted += Fail;
         _running = true;
         try
         {
+            if (Native.Utf8(FeatureNative.g_type_name_from_instance(FeatureNative.gdk_display_get_default())) == "GdkWaylandDisplay")
+                PointerConstraints = WaylandPointerConstraints.Connect(this);
             context.Start(Dispatcher, new Uri("netwiv://app/"));
             Native.g_main_loop_run(_loop);
         }
@@ -52,6 +54,8 @@ public sealed partial class LinuxDesktopBackend : IDesktopBackend
             _running = false;
             context.Stopping();
             foreach (var window in _windows.ToArray()) window.CloseOnUi();
+            PointerConstraints?.Dispose();
+            PointerConstraints = null;
             Dispatcher.Stop();
             lock (_wakeLock)
             {
@@ -85,14 +89,19 @@ public sealed partial class LinuxDesktopBackend : IDesktopBackend
         {
             var host = new LinuxWindow(this, window, webView, callbacks);
             _windows.Add(host);
+            Dispatcher.TopLevels!.Add(host);
+            try { Dispatcher.TopLevelAdded?.Invoke(host); }
+            catch { host.CloseOnUi(notify: false); throw; }
             return host;
         }, beforeAdmission);
 
-    internal void Remove(LinuxWindow window) { _windows.Remove(window); hiddenByApplication.Remove(window); }
+    internal void Remove(LinuxWindow window) { Dispatcher.TopLevels!.Remove(window); _windows.Remove(window); hiddenByApplication.Remove(window); }
     internal LinuxBrowserContext AcquireContext(WebViewOptions options)
     {
-        if (options.ZoomHotkeysEnabled is not null || options.Context?.GeneralAutofillEnabled is not null)
-            throw new NotSupportedException("WebKitGTK does not expose these Windows browser autofill or zoom-hotkey policies.");
+        if (options.Context is { BrowserExtensionsEnabled: true } or { FluentScrollbars: true })
+            throw new NotSupportedException("The requested browser policy requires WebView2.");
+        if (options.Context?.GeneralAutofillEnabled is not null)
+            throw new NotSupportedException("WebKitGTK does not expose a general-autofill override.");
         var key = options.Context ?? (options.ProfileDirectory is { } directory
             ? new BrowserContextOptions { Ephemeral = false, Directory = directory } : new BrowserContextOptions { ProfileId = Guid.NewGuid().ToString("N") });
         if (key.AdditionalBrowserArguments.Count != 0) throw new NotSupportedException("WebKitGTK does not provide arbitrary per-context browser argument tokens.");
@@ -191,6 +200,8 @@ public sealed partial class LinuxDesktopBackend : IDesktopBackend
                 Native.g_source_unref(owner._source);
                 owner._source = 0;
             }
+            if (Interlocked.Exchange(ref owner._releasePending, 0) != 0)
+                foreach (var window in owner._windows) window.ReleaseConfinement(cancelledOnly: true);
             if (owner._finishNativeStopPending) owner.FinishStopOnUi();
             else
             {

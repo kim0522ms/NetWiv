@@ -16,12 +16,12 @@ public sealed class FileAssetRegistry : IDisposable
     private readonly Uri origin;
     private readonly int maximumOpenFiles;
     private readonly int maximumRangeBytes;
-    private readonly int maximumWholeFileBytes;
+    private readonly long maximumWholeFileBytes;
     private bool disposed;
     private int activeRequests;
 
     public FileAssetRegistry(Uri origin, int maximumOpenFiles = 64, int maximumRangeBytes = 1024 * 1024,
-        int maximumWholeFileBytes = 16 * 1024 * 1024)
+        long maximumWholeFileBytes = 16 * 1024 * 1024)
     {
         ArgumentNullException.ThrowIfNull(origin);
         if (!AssetBundle.IsLocalOrigin(origin) || origin.AbsolutePath != "/" || origin.Query.Length != 0)
@@ -62,7 +62,15 @@ public sealed class FileAssetRegistry : IDisposable
 
     public bool Handles(Uri uri) => uri.IsAbsoluteUri && uri.AbsolutePath.StartsWith(Prefix, StringComparison.Ordinal);
 
-    public async ValueTask<ResourceResponse> HandleAsync(ResourceRequest request, CancellationToken cancellationToken = default)
+    public ValueTask<ResourceResponse> HandleAsync(ResourceRequest request, CancellationToken cancellationToken = default) =>
+        HandleCoreAsync(request, false, cancellationToken);
+
+    /// <summary>Read the granted handle on demand. The same whole-file and range budgets apply.
+    /// The consumer must dispose the response stream, including when it stops early.</summary>
+    public ValueTask<ResourceResponse> HandleStreamAsync(ResourceRequest request, CancellationToken cancellationToken = default) =>
+        HandleCoreAsync(request, true, cancellationToken);
+
+    private async ValueTask<ResourceResponse> HandleCoreAsync(ResourceRequest request, bool stream, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         cancellationToken.ThrowIfCancellationRequested();
@@ -79,9 +87,9 @@ public sealed class FileAssetRegistry : IDisposable
         if (entry.Lifetime.IsCancellationRequested || !entry.Active) return Empty(410);
         if (Interlocked.Increment(ref activeRequests) > 64)
         { Interlocked.Decrement(ref activeRequests); return Empty(429); }
+        bool transferred = false;
         try
         {
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, entry.Lifetime);
             long total = RandomAccess.GetLength(entry.Handle);
             if (request.Method == "HEAD")
                 return new ResourceResponse(200, entry.ContentType, ReadOnlyMemory<byte>.Empty, Headers()) { HeadRepresentationLength = total };
@@ -103,7 +111,15 @@ public sealed class FileAssetRegistry : IDisposable
                 count = Math.Min(count, maximumRangeBytes);
             }
             else if (total > maximumWholeFileBytes) return Empty(413);
+            var headers = Headers(partial ? $"bytes {offset}-{offset + count - 1}/{total}" : null);
+            if (stream)
+            {
+                var body = new FileBody(entry, offset, count, () => Interlocked.Decrement(ref activeRequests));
+                transferred = true;
+                return ResourceResponse.FromStream(partial ? 206 : 200, entry.ContentType, body, count, headers);
+            }
             if (count > Array.MaxLength) return Empty(413);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, entry.Lifetime);
             byte[] bytes = new byte[checked((int)count)];
             int read = 0;
             while (read < bytes.Length)
@@ -114,12 +130,11 @@ public sealed class FileAssetRegistry : IDisposable
             }
             linked.Token.ThrowIfCancellationRequested();
             if (!entry.Active) return Empty(410);
-            return new(partial ? 206 : 200, entry.ContentType, bytes,
-                Headers(partial ? $"bytes {offset}-{offset + count - 1}/{total}" : null));
+            return new(partial ? 206 : 200, entry.ContentType, bytes, headers);
         }
         catch (ObjectDisposedException) { return Empty(410); }
         catch (IOException) { return Empty(409); }
-        finally { Interlocked.Decrement(ref activeRequests); }
+        finally { if (!transferred) Interlocked.Decrement(ref activeRequests); }
     }
 
     private static KeyValuePair<string, string>[] Headers(string? range = null) => range is null
@@ -153,6 +168,42 @@ public sealed class FileAssetRegistry : IDisposable
             Volatile.Read(ref entry.Lease)?.Dispose();
             entry.Handle.Dispose();
         }
+    }
+
+    private sealed class FileBody(Entry entry, long start, long length, Action release) : Stream
+    {
+        private Action? onClose = release;
+        private long position;
+        public override bool CanRead => onClose is not null;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => length;
+        public override long Position { get => position; set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) =>
+            ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            ObjectDisposedException.ThrowIf(onClose is null || !entry.Active, this);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, entry.Lifetime);
+            linked.Token.ThrowIfCancellationRequested();
+            int count = (int)Math.Min(buffer.Length, length - position);
+            if (count == 0) return 0;
+            int read = await RandomAccess.ReadAsync(entry.Handle, buffer[..count], start + position, linked.Token).ConfigureAwait(false);
+            linked.Token.ThrowIfCancellationRequested();
+            ObjectDisposedException.ThrowIf(onClose is null || !entry.Active, this);
+            if (read == 0) throw new EndOfStreamException("The granted file was truncated during transfer.");
+            position += read;
+            return read;
+        }
+        protected override void Dispose(bool disposing)
+        {
+            Interlocked.Exchange(ref onClose, null)?.Invoke();
+            base.Dispose(disposing);
+        }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private sealed class Entry(SafeFileHandle handle, string contentType, CancellationToken lifetime)

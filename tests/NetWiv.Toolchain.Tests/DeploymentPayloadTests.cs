@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Xml.Linq;
 using NetWiv.Toolchain;
 
 internal static class DeploymentPayloadTests
@@ -22,6 +23,33 @@ internal static class DeploymentPayloadTests
 
         var neutral = Path.Combine(directory, "white label");
         Directory.CreateDirectory(neutral);
+        var executable = Path.Combine(neutral, "App.exe");
+        foreach (var encoding in new[] { System.Text.Encoding.UTF8, System.Text.Encoding.Unicode, System.Text.Encoding.BigEndianUnicode,
+                                        System.Text.Encoding.UTF32, new System.Text.UTF32Encoding(true, false) })
+        {
+            File.WriteAllBytes(executable, [.. new byte[65533], .. encoding.GetBytes("NeTwIV")]);
+            Reject<InvalidDataException>(() => WhiteLabel.VerifyExecutable(executable));
+        }
+        File.WriteAllText(executable, "Desktop application");
+        WhiteLabel.VerifyExecutable(executable);
+        var config = new DesktopConfiguration { Application = new() { Name = "Sample" }, Deployment = new() { WhiteLabel = true } };
+        config.Deployment.Windows.Arguments = ["--open"];
+        config.Application.Integration.Protocols = ["sample"];
+        var wix = DesktopBundler.RenderMsi(config, neutral, "App.exe");
+        Assert(wix.Contains("[APPWEBTARGET]", StringComparison.Ordinal) && wix.Contains("[AppWebShortcutArguments]", StringComparison.Ordinal));
+        Assert(!wix.Contains("NETWIVWORKDIR", StringComparison.Ordinal));
+        // Only the read-only lookup for an existing branded installation may use the old key.
+        var document = XDocument.Parse(wix);
+        var ns = document.Root!.Name.Namespace;
+        var product = document.Root.Element(ns + "Product")!;
+        var upgradeCode = product.Attribute("UpgradeCode")!.Value;
+        var alternate = product.Descendants(ns + "RegistrySearch").Single(e => (string?)e.Attribute("Id") == "AlternateInstallPath");
+        Assert((string?)alternate.Attribute("Key") == @"Software\NetWiv\" + upgradeCode);
+        var location = product.Descendants(ns + "RegistryValue").Single(e => (string?)e.Attribute("Name") == "InstallLocation");
+        Assert((string?)location.Attribute("Key") == @"Software\AppWeb\" + upgradeCode);
+        alternate.Remove();
+        Assert(!document.ToString().Contains(@"Software\NetWiv\", StringComparison.OrdinalIgnoreCase));
+        Console.WriteLine("PASS: white-label executable rejects mixed-case UTF-8/16/32 across buffer boundaries");
         DeploymentPayload.Write(neutral, "win-x64", "windows", whiteLabel: true);
         Assert(DeploymentPayload.Validate(neutral, "win-x64", true).Backend == "windows");
         Reject<InvalidDataException>(() => DeploymentPayload.Validate(neutral, "linux-x64", true));
@@ -69,7 +97,7 @@ internal static class DeploymentPayloadTests
         Assert(File.ReadAllText(declaration) == "unrelated user output");
         Assert(!Directory.EnumerateFiles(payload, DeploymentPayload.ManifestFileName + ".*.tmp").Any());
         Console.WriteLine("PASS: reserved deployment metadata rejects incompatible schema and unrelated output without truncation");
-        return 4;
+        return 5;
     }
 
     private static void Assert(bool value) { if (!value) throw new InvalidOperationException("Deployment payload assertion failed."); }

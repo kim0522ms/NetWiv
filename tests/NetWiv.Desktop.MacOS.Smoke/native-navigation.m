@@ -24,7 +24,7 @@ static void failed(void *context, int event, const char *value, const char *sour
 
 int main(void) {
     @autoreleasepool {
-        assert(nw_apple_abi_version() == 8);
+        assert(nw_apple_abi_version() == 9);
         NWWindow *owner = [NWWindow new]; owner.callback = failed;
         NWNavigationTestView *view = [NWNavigationTestView new];
         owner.webView = (WKWebView *)(id)view;

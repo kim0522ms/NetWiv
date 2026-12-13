@@ -40,6 +40,34 @@ fallback to `HostPage`. Stage Razor class-library assets explicitly. Automatic
 discovery of class-library JavaScript initializers is unsupported; the embedded
 default initializer manifest is empty.
 
+## Development and Hot Reload
+
+Run `netwiv dev` in a project created with `netwiv init Demo --blazor`.
+Managed development uses [dotnet watch](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-watch)
+and the existing Microsoft renderer. Supported Razor and C# edits rerender the
+current components. Fix a compilation error and save again to continue with
+the last working document. An edit that requires a process restart can reset
+component state. Use `netwiv dev --no-hot-reload` for rebuilds and restarts.
+
+For local static assets, keep using `AssetBundle.FromDirectory` on
+`Path.Combine(AppContext.BaseDirectory, "wwwroot")`. During managed development,
+CSS edits update local stylesheet links in place. HTML, JavaScript and other
+asset edits reload the document, replacing the renderer and scoped services.
+Explicit bundles created with `AssetBundle.FromFiles` stay immutable.
+
+The starter includes `Counter.razor.css`. The Razor SDK applies
+[CSS isolation](https://learn.microsoft.com/en-us/aspnet/core/blazor/components/css-isolation)
+and the NetWiv desktop SDK stages the generated bundle at
+`wwwroot/<AssemblyName>.styles.css` during build and publish. Keep that name
+free in the source asset directory. In an existing app, link the bundle from
+the host page, for example `<link rel="stylesheet" href="App.styles.css">` for
+an assembly named `App`. Saving new rules in an existing component stylesheet
+updates the bundle without a document reload. Adding or removing a scoped
+stylesheet restarts the host to regenerate the Razor scope attributes.
+Referenced Razor class-library assets still require explicit staging.
+
+## Transport and lifetime
+
 Only primary and child WebViews created by the Blazor host may open
 `blazor.messages` or call `blazor.receive`. Ordinary child views remain denied.
 Both endpoints require explicit local grants installed by this opt-in host.
@@ -68,6 +96,16 @@ stream items; it is unsuitable for unbounded render batches or bulk media.
 dotnet run --project tests/NetWiv.Desktop.Blazor.Tests -c Release
 dotnet run --project samples/NetWiv.Desktop.BlazorApp -c Release
 dotnet run --project samples/NetWiv.Desktop.BlazorApp -c Release -- --smoke
+```
+
+Run the development test separately from a desktop test session with Python
+3.10+ and the .NET SDK for the selected target. It creates a temporary starter,
+opens a real window, edits Razor, C#, ordinary and isolated CSS, recovers from a
+Razor compilation error and checks a host-page reload. The assertions compare
+the managed instance, document lifetime, bound input, counter and computed CSS.
+
+```sh
+python tests/NetWiv.Desktop.Blazor.Tests/hot-reload.py net10.0
 ```
 
 The focused tests exercise the real managed renderer and modeled transport

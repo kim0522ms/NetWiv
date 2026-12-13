@@ -9,6 +9,7 @@ export type WindowState = 'Normal' | 'Minimized' | 'Maximized' | 'Fullscreen';
 export type WindowEffect = 'None' | 'Blur' | 'Acrylic' | 'Mica';
 export type CursorIcon = 'Default' | 'Pointer' | 'Text' | 'Crosshair' | 'Move' | 'Wait' | 'Help' | 'NotAllowed'
   | 'ResizeHorizontal' | 'ResizeVertical' | 'ResizeNorthWestSouthEast' | 'ResizeNorthEastSouthWest' | 'Grab' | 'Grabbing';
+export type CursorConfinementState = 'Pending' | 'Active' | 'Released';
 export type CursorGrabMode = 'None' | 'Confined' | 'Locked';
 export type ResizeEdge = 'Left' | 'Top' | 'Right' | 'Bottom' | 'TopLeft' | 'TopRight' | 'BottomLeft' | 'BottomRight';
 export type UserAttentionKind = 'Informational' | 'Critical';
@@ -19,7 +20,7 @@ export type WebViewPrintDialog = 'System' | 'Browser';
 export interface WebViewPresentationInfo { readonly appearance: number; readonly printing: number }
 export const WindowInteractionCapability = Object.freeze({ CursorIcon: 1, CursorVisibility: 2, CursorPosition: 4,
   CursorGrab: 8, HitTest: 16, MoveDrag: 32, ResizeDrag: 64, Attention: 128, TaskbarProgress: 256,
-  Badge: 512, Workspaces: 1024, TitleBar: 2048, Owner: 4096 });
+  Badge: 512, Workspaces: 1024, TitleBar: 2048, Owner: 4096, CursorConfinementRequest: 8192 });
 export const WebViewAppearanceCapability = Object.freeze({ UserAgent: 1, BackgroundColor: 2 });
 export const WebViewPrintCapability = Object.freeze({ SystemDialog: 1, BrowserDialog: 2 });
 export const WindowCapability = Object.freeze({ Position: 1, Minimize: 2, Maximize: 4, Fullscreen: 8,
@@ -132,6 +133,8 @@ export interface FileDialogOptions {
   readonly suggestedFileName?: string | null;
   readonly filters?: readonly { readonly name: string; readonly extensions: readonly string[] }[];
 }
+/** Identity of a native picker result. It conveys no file read or write permissions. */
+export interface SelectedFile { readonly name: string; readonly kind: 'native-file' }
 export interface FileDialogResult { readonly outcome: 'Accepted' | 'CancelledByUser'; readonly paths: readonly string[] }
 export type NotificationSound = 'Default' | 'Silent' | 'Named';
 export type NotificationForegroundPresentation = 'Banner' | 'Silent';
@@ -170,14 +173,14 @@ export type MenuItem = {
   readonly id: string;
   readonly text?: string;
   readonly enabled?: boolean;
-  readonly checked?: boolean;
+  readonly checked?: boolean; readonly checkOnActivate?: boolean;
   readonly separator?: boolean;
   readonly shortcut?: MenuShortcut | null;
   readonly imageToken?: string | null;
   readonly children?: readonly MenuItem[];
 } & MenuActionOptions;
 export type MenuItemState = {
-  readonly text: string; readonly enabled?: boolean; readonly checked?: boolean;
+  readonly text: string; readonly enabled?: boolean; readonly checked?: boolean; readonly checkOnActivate?: boolean;
   readonly shortcut?: MenuShortcut | null; readonly imageToken?: string | null;
 } & MenuActionOptions;
 export interface TrayCreateOptions {
@@ -222,6 +225,7 @@ export const desktopEndpoints = Object.freeze({
   windowCursor: defineEndpoint<Target & { icon: CursorIcon }, boolean>('desktop.window.cursor'),
   windowCursorVisible: defineEndpoint<Target & { value: boolean }, boolean>('desktop.window.cursorVisible'),
   windowCursorPosition: defineEndpoint<Target & { position: PhysicalPoint }, boolean>('desktop.window.cursorPosition'),
+  windowCursorConfinement: defineStreamEndpoint<Target, CursorConfinementState>('desktop.window.cursorConfinement'),
   windowCursorGrab: defineEndpoint<Target & { mode: CursorGrabMode }, boolean>('desktop.window.cursorGrab'),
   windowHitTest: defineEndpoint<Target & { value: boolean }, boolean>('desktop.window.hitTest'),
   windowMoveDrag: defineEndpoint<Target, boolean>('desktop.window.moveDrag'),
@@ -519,7 +523,11 @@ export class DesktopTray extends DesktopResource {
 }
 
 /** Native authority authenticates the caller; optional window IDs require backend allowlist grants. */
+const selectedFiles = new WeakMap<DesktopClient, WeakMap<SelectedFile, string>>();
+
 export function createDesktopApi(client: DesktopClient) {
+  const selections = selectedFiles.get(client) ?? new WeakMap<SelectedFile, string>();
+  selectedFiles.set(client, selections);
   function createTray(config: TrayCreateOptions, options?: InvokeOptions): Promise<DesktopTray>;
   function createTray(tooltip: string, image?: DesktopImage, options?: InvokeOptions): Promise<DesktopTray>;
   async function createTray(value: string | TrayCreateOptions, imageOrOptions?: DesktopImage | InvokeOptions, options?: InvokeOptions): Promise<DesktopTray> {
@@ -530,7 +538,14 @@ export function createDesktopApi(client: DesktopClient) {
         ...('menu' in config ? { menu: config.menu } : {}), ...('menuPolicy' in config ? { menuPolicy: config.menuPolicy } : {}) }, invokeOptions)).token);
   }
   return {
-    getFilePath: (file: File, options?: InvokeOptions) => client.getFilePath(file, options),
+    getFilePath: (file: File | SelectedFile, options?: InvokeOptions): Promise<string> => {
+      if (file && 'kind' in file && file.kind === 'native-file') {
+        const path = selections.get(file);
+        if (options?.signal?.aborted) return Promise.reject(new DesktopError('cancelled', 'The request was cancelled.'));
+        return path === undefined ? Promise.reject(new DesktopError('file_path_unavailable', 'Unknown native file selection.')) : Promise.resolve(path);
+      }
+      return client.getFilePath(file as File, options);
+    },
     app: {
       info: (options?: InvokeOptions) => client.invoke(desktopEndpoints.appInfo, {}, options),
       windows: (options?: InvokeOptions) => client.invoke(desktopEndpoints.appWindows, {}, options),
@@ -572,6 +587,7 @@ export function createDesktopApi(client: DesktopClient) {
       setCursor: (icon: CursorIcon, options?: InvokeOptions) => client.invoke(desktopEndpoints.windowCursor, { ...target(windowId), icon }, options),
       setCursorVisible: (value: boolean, options?: InvokeOptions) => client.invoke(desktopEndpoints.windowCursorVisible, { ...target(windowId), value }, options),
       setCursorPosition: (position: PhysicalPoint, options?: InvokeOptions) => client.invoke(desktopEndpoints.windowCursorPosition, { ...target(windowId), position }, options),
+      requestCursorConfinement: (options?: StreamOptions) => client.stream(desktopEndpoints.windowCursorConfinement, target(windowId), options),
       setCursorGrab: (mode: CursorGrabMode, options?: InvokeOptions) => client.invoke(desktopEndpoints.windowCursorGrab, { ...target(windowId), mode }, options),
       setHitTestVisible: (value: boolean, options?: InvokeOptions) => client.invoke(desktopEndpoints.windowHitTest, { ...target(windowId), value }, options),
       beginMoveDrag: (options?: InvokeOptions) => client.invoke(desktopEndpoints.windowMoveDrag, target(windowId), options),
@@ -651,6 +667,17 @@ export function createDesktopApi(client: DesktopClient) {
     registerShortcut: async (shortcut: MenuShortcut, windowId?: string, options?: InvokeOptions) =>
       new DesktopShortcut(client, (await client.invoke(desktopEndpoints.shortcutsRegister, { ...shortcut, ...target(windowId) }, options)).token),
     dialog: {
+      async selectFiles(dialog: FileDialogOptions & { readonly kind: 'OpenFile' | 'OpenFiles' },
+        windowId?: string, options?: InvokeOptions): Promise<readonly SelectedFile[]> {
+        if (dialog.kind !== 'OpenFile' && dialog.kind !== 'OpenFiles') throw new DesktopError('invalid_args', 'Select files only.');
+        const result = await client.invoke(desktopEndpoints.dialogFile, { ...target(windowId), options: dialog }, options);
+        if (result.outcome !== 'Accepted') return [];
+        return result.paths.map(path => {
+          const selection = Object.freeze({ kind: 'native-file' as const, name: path.split(/[\\/]/).pop()! });
+          selections.set(selection, path);
+          return selection;
+        });
+      },
       message: (dialog: MessageDialogOptions, windowId?: string, options?: InvokeOptions) =>
         client.invoke(desktopEndpoints.dialogMessage, { ...target(windowId), options: dialog }, options),
       file: (dialog: FileDialogOptions, windowId?: string, options?: InvokeOptions) =>

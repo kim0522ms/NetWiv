@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDesktopClient, defineUploadEndpoint } from '../../packages/desktop-api/lib/index.js';
+import { createDesktopClient, defineUploadEndpoint, defineUploadStreamEndpoint, defineUploadBinaryEndpoint } from '../../packages/desktop-api/lib/index.js';
 
 const endpoint = defineUploadEndpoint('write');
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -157,4 +157,44 @@ test('stale and forged controls cannot activate an upload', async () => {
   h.emit('upload-ready', { credits: 1, epoch: 'stale' }); h.emit('upload-ready', { credits: 1, id: 'forged' });
   await tick(); assert.equal(h.sent.length, 1);
   h.emit('result', { ok: true, value: 0 }); assert.equal(await result, 0); h.client.dispose();
+});
+
+test('duplex flow control admits one call and closes both halves on early completion', async () => {
+  const h = host({ maxInFlight: 1 });
+  let pulled = 0, returned = 0;
+  const source = { [Symbol.iterator]() { return {
+    next() { pulled++; return { value: Uint8Array.of(pulled), done: false }; },
+    return() { returned++; return { done: true }; },
+  }; } };
+  const stream = h.client.uploadStream(defineUploadStreamEndpoint('sizes'), null, source, { bufferSize: 1 });
+  assert.equal(h.sent[0].type, 'duplex'); assert.equal(h.sent[0].credits, 1); assert.equal(pulled, 0);
+  await assert.rejects(h.client.upload(endpoint, null, []), { code: 'busy' });
+  h.emit('upload-ready', { credits: 1 }); await tick();
+  assert.equal(pulled, 1);
+  h.emit('stream-item', { sequence: '0', value: 'first' });
+  assert.equal((await stream.next()).value, 'first'); assert.equal(h.sent.at(-1).type, 'credit');
+  assert.equal(pulled, 1);
+  h.emit('upload-credit', { sequence: '0' }); await tick(); assert.equal(pulled, 2);
+  h.emit('stream-end', { sequence: '1', ok: true });
+  assert.equal((await stream.next()).done, true); assert.equal(returned, 1);
+  h.emit('upload-credit', { sequence: '1' }); await tick(); assert.equal(pulled, 2);
+  const second = h.client.uploadBinary(defineUploadBinaryEndpoint('echo'), null, []);
+  await second.return(); h.client.dispose();
+  assert.equal(h.sent.filter(m => m.type === 'cancel').length, 1);
+});
+
+test('duplex source failure and denial wake readers without an extra cancel or source pull', async () => {
+  const h = host(); let opened = 0;
+  const source = { [Symbol.iterator]() { opened++; throw Error('bad source'); } };
+  const endpoint = defineUploadBinaryEndpoint('echo');
+  const denied = h.client.uploadBinary(endpoint, null, source);
+  h.emit('stream-end', { sequence: '0', ok: false, error: { code: 'permission_denied', message: 'denied' } });
+  await assert.rejects(denied.next(), { code: 'permission_denied' });
+  assert.equal(opened, 0);
+  const failed = h.client.uploadBinary(endpoint, null, source);
+  h.emit('upload-ready', { credits: 1 }, h.sent.at(-1));
+  await assert.rejects(failed.next(), { code: 'upload_source_failed' });
+  assert.equal(opened, 1);
+  h.client.dispose();
+  assert.equal(h.sent.filter(m => m.type === 'cancel').length, 1);
 });

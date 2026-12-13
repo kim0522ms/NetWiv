@@ -66,6 +66,7 @@ public sealed partial class DesktopWindow
                 await child.CloseAsync().ConfigureAwait(false);
                 throw new InvalidOperationException("The parent closed during child creation.");
             }
+            child.ObserveAssets(options);
             return child;
         }
         catch (Exception error)

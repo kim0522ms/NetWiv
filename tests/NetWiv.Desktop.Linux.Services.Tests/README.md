@@ -67,6 +67,22 @@ Ayatana 0.5.90 public class ABI is checked before any class-field write. An
 unknown class layout is unsupported. A StatusNotifier host is required; the
 adapter does not display an XEmbed icon when that host disappears.
 
+`--x11-panel` exercises the separate opt-in X11 tray backend. Start an owned
+Xvfb session with a private session bus, an XEmbed tray panel (e.g. trayer),
+a window manager with `_NET_CLIENT_LIST_STACKING` (e.g. Openbox) and
+`NETWIV_TEST_INTERACTION_SESSION=panel`. The test verifies fullscreen and the
+stacking order of two application windows, then sends XTest motion, button
+and keyboard events to the embedded icon. It checks enter, move, leave, Enter,
+Space, the Menu key, mouse/keyboard disambiguation and popup selection before
+and after hiding and remapping the icon. The test supplies focus to its sole
+mapped GtkPlug. It cannot establish that a particular panel provides keyboard
+navigation or restores focus after the panel process restarts. Use only an
+isolated display. The same test checks AppIndicator menu removal.
+If a service owns `com.canonical.Unity`, it requests progress, a numeric badge,
+then clears both. Verify the emitted `com.canonical.Unity.LauncherEntry.Update`
+signals separately from visible rendering by the shell.
+
+
 `--ayatana-baseline` runs the same transition using direct public GTK/Ayatana
 calls, without a Desktop backend, WebKit, dispatcher, menu driver or services
 instance. The unmodified native class has reproduced the timing-dependent

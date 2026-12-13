@@ -86,6 +86,7 @@ public sealed class BlazorDesktopHost : IAsyncDisposable
             {
                 LocalPath = entry.Options.HostPage,
                 DevTools = entry.Options.DevTools,
+                DevelopmentAssets = entry.Options.Assets,
                 ResourceHandler = (request, cancellation) => HandleResourceAsync(entry, request, cancellation)
             }).ConfigureAwait(false);
             lock (gate)

@@ -51,7 +51,10 @@ signing and installed-application verification.
 
 ## Installation and registration
 
-New applications use `@netwiv/api` for desktop core APIs. Plugin-specific frontend calls use `@netwiv/api/plugins/*` and require the corresponding .NET plugins registered with `Builder`. NetWiv provides desktop implementations for `fs`, `dialog`, `os`, `process`, `store`, `opener`, `http`, `clipboard-manager`, `log`, `shell`, `window-state`, `websocket`, `upload`, `autostart`, `positioner`, `cli`, `sql`, `single-instance`, `deep-link`, `localhost`, `notification`, `global-shortcut`, and `stronghold`. Implementation and validation coverage vary by plugin. See the `EXT-*` rows in the [API status table](api-status.md) for verified scope and remaining features. The updater runtime is excluded from project scope.
+NetWiv Classic applications use `@netwiv/api` for desktop core APIs. Plugin-specific frontend calls use `@netwiv/api/plugins/*` and require the corresponding .NET plugins registered with `Builder`. NetWiv provides desktop implementations for `fs`, `dialog`, `os`, `process`, `store`, `opener`, `http`, `clipboard-manager`, `log`, `shell`, `window-state`, `websocket`, `upload`, `autostart`, `positioner`, `cli`, `sql`, `single-instance`, `deep-link`, `localhost`, `notification`, `global-shortcut`, and `stronghold`. Implementation and validation coverage vary by plugin. See the `EXT-*` rows in the [API status table](api-status.md) for verified scope and remaining features.
+
+For signed application updates in NetWiv Desktop, configure
+[`DesktopUpdater`](desktop-toolchain.md#p0-자동수동-업데이트) in the .NET host.
 
 Prepare an app and package feed using the [quickstart](integration-quickstart.md),
 then install only the packages you need. Replace `$version` below with an actual

@@ -5,6 +5,10 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/DuplexChecks.cs" Link="DuplexChecks.cs" />
+    <Compile Include="../Shared/LargeResourceStream.cs" Link="LargeResourceStream.cs" />
+    <Compile Include="../Support/TestTemporaryDirectory.cs" Link="TestTemporaryDirectory.cs" />
+    <Compile Include="../Shared/DevelopmentAssetChecks.cs" Link="DevelopmentAssetChecks.cs" />
     <Compile Include="../Shared/ScriptEvaluationSmoke.cs" Link="ScriptEvaluationSmoke.cs" />
     <ProjectReference Include="../../src/NetWiv.Desktop.MacOS/NetWiv.Desktop.MacOS.csproj" />
     <ProjectReference Include="../../src/NetWiv.Desktop.Assets/NetWiv.Desktop.Assets.csproj" />

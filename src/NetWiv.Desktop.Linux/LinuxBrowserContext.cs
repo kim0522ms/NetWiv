@@ -12,7 +12,7 @@ internal sealed class LinuxBrowserContext
     private static string? processLanguage;
     private readonly LinuxDesktopBackend backend;
     private readonly Dictionary<nint, LinuxWindow> views = [];
-    private readonly FileStream? profileLock;
+    private readonly FileStream? profileLock, alternateLock;
     private readonly BrowserContextOptions key;
     internal nint Handle { get; private set; }
     internal unsafe LinuxBrowserContext(LinuxDesktopBackend backend, BrowserContextOptions key)
@@ -32,7 +32,8 @@ internal sealed class LinuxBrowserContext
                 {
                     var directory = System.IO.Path.Combine(key.Directory!, key.ProfileId);
                     Directory.CreateDirectory(directory);
-                    profileLock = new FileStream(System.IO.Path.Combine(directory, ".netwiv.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                    profileLock = new FileStream(System.IO.Path.Combine(directory, "." + PersistentIdentity.Original.ToLowerInvariant() + ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                    alternateLock = new FileStream(System.IO.Path.Combine(directory, ".appweb.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                     try
                     {
                         var manager = BrowserNative.CreateManager(System.IO.Path.Combine(directory, "data"), System.IO.Path.Combine(directory, "cache"));
@@ -80,6 +81,7 @@ internal sealed class LinuxBrowserContext
                 // After registration the native destroy notifier owns the GC root.
                 if (context != 0) Native.g_object_unref(context);
                 if (registrationRoot != 0 && !rootRegistered) LinuxWindow.FreeRoot(registrationRoot);
+                alternateLock?.Dispose();
                 profileLock?.Dispose();
                 throw;
             }
@@ -124,6 +126,7 @@ internal sealed class LinuxBrowserContext
     {
         using var scope = UiExecutionContext.Suppress();
         var owner = (LinuxBrowserContext)GCHandle.FromIntPtr(data).Target!;
+        owner.alternateLock?.Dispose();
         owner.profileLock?.Dispose();
         LinuxWindow.FreeRoot(data);
     }

@@ -3,6 +3,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef NW_WHITE_LABEL
+#define NW_SCHEME "appweb"
+#define NW_SCRIPT_PREFIX "__APPWEB_"
+#else
+#define NW_SCHEME "netwiv"
+#define NW_SCRIPT_PREFIX "__NETWIV_"
+#endif
+
 /* This ABI forwards AppKit/WebKit objects only. Policy and task registries live in .NET. */
 typedef void (*nw_wake_callback)(void *context);
 typedef void (*nw_application_callback)(void *context, int event, size_t count, const char *const *urls);
@@ -13,7 +21,7 @@ typedef void (*nw_window_callback)(void *context, int event, const char *value,
 enum { NW_COMMIT = 1, NW_MESSAGE = 2, NW_CLOSED = 3,
        NW_SCHEME_START = 4, NW_SCHEME_STOP = 5, NW_CRASH = 6, NW_BOOLEAN_RESULT = 7,
        NW_CLOSE_REQUEST = 8, NW_WINDOW_CHANGED = 9, NW_WINDOW_STATE_FAILED = 10, NW_DATA_CLEARED = 11,
-       NW_BINARY_RESULT = 12, NW_NAVIGATION_FAILED = 13 };
+       NW_BINARY_RESULT = 12, NW_NAVIGATION_FAILED = 13, NW_EXTERNAL_DROP = 14 };
 typedef struct {
     double x, y, outer_width, outer_height, client_width, client_height, scale;
     int state, visible, focused, decorated, resizable, topmost, enabled, focusable;
@@ -36,6 +44,8 @@ int nw_apple_window_show(void *window);
 int nw_apple_window_activate_application(void *window);
 int nw_apple_window_focus(void *window);
 int nw_apple_webview_focus(void *window);
+int nw_apple_webview_policies(void *window, int javascript, int zoom_keys, int inspectable);
+int nw_apple_webview_drop_mode(void *window, int mode);
 int nw_apple_window_focusable(void *window, int focusable);
 /* Menu action accepts an exact native NSWindow, not the managed window-owner handle. */
 int nw_apple_window_menu_fullscreen(void *native_window);
@@ -73,6 +83,7 @@ int nw_apple_application_visible(int visible);
 int nw_apple_monitor_count(void);
 int nw_apple_monitor_get(int index, nw_apple_monitor *monitor);
 uint32_t nw_apple_window_monitor(void *window);
+int nw_apple_context_proxy(void *context, const char *host, const char *port, int kind);
 void *nw_apple_context_create(int ephemeral, const char *identifier);
 char *nw_apple_bundle_identifier(void);
 void *nw_apple_child_create(void *parent, double x, double y, double width, double height,
@@ -102,6 +113,10 @@ const char *nw_apple_task_method(void *task);
 char *nw_apple_task_headers(void *task);
 void nw_apple_string_free(char *value);
 const uint8_t *nw_apple_task_body(void *task, size_t *length, int *has_stream);
+/* Return a retained, unopened stream. Read off the UI thread and close exactly once. */
+void *nw_apple_task_body_stream(void *task);
+intptr_t nw_apple_body_read(void *body, uint8_t *buffer, size_t count);
+void nw_apple_body_close(void *body);
 int nw_apple_task_response(void *task, int status, const char *content_type,
                            const char *headers);
 int nw_apple_task_data(void *task, const uint8_t *bytes, size_t length);
@@ -127,6 +142,7 @@ typedef void (*nw_apple_status_pointer_callback)(void *context, int64_t identifi
 void *nw_apple_services_create(nw_apple_action_callback action, nw_apple_completion_callback completion,
                               nw_apple_files_callback files, void *context);
 void nw_apple_services_release(void *services);
+int nw_apple_services_dock_progress(void *services, int state, double value);
 int nw_apple_services_about_set(void *services, nw_apple_about_callback callback);
 int nw_apple_services_about_cancel(void *services, uint64_t operation);
 void nw_apple_services_wake(void *services);

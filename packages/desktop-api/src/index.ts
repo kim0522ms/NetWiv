@@ -23,6 +23,29 @@ export interface BinaryEndpoint<TArgs> {
   readonly requestType?: (args: TArgs) => TArgs;
 }
 
+export interface UploadStreamEndpoint<TArgs, TItem> {
+  readonly id: string;
+  readonly kind: 'uploadStream';
+  readonly requestType?: (args: TArgs) => TArgs;
+  readonly responseType?: () => TItem;
+}
+
+export interface UploadBinaryEndpoint<TArgs> {
+  readonly id: string;
+  readonly kind: 'uploadBinary';
+  readonly requestType?: (args: TArgs) => TArgs;
+}
+
+export function defineUploadStreamEndpoint<TArgs, TItem>(id: string): UploadStreamEndpoint<TArgs, TItem> {
+  defineEndpoint(id);
+  return Object.freeze({ id, kind: 'uploadStream' });
+}
+
+export function defineUploadBinaryEndpoint<TArgs>(id: string): UploadBinaryEndpoint<TArgs> {
+  defineEndpoint(id);
+  return Object.freeze({ id, kind: 'uploadBinary' });
+}
+
 export interface UploadEndpoint<TArgs, TResult> {
   readonly id: string;
   readonly kind: 'upload';
@@ -58,6 +81,8 @@ export interface DesktopBridge {
   readonly active?: boolean;
   readonly assetBase: string;
   readonly supportsFileObjects?: boolean;
+  /** UTF-8 envelope budget before the native bridge attaches its capability. */
+  readonly envelopeLimit?: (endpoint: string) => number;
   postMessage(message: string, file?: File): void;
   subscribe(listener: (message: unknown) => void): () => void;
 }
@@ -153,6 +178,8 @@ export class DesktopClient {
   private readonly pending = new Map<string, Pending>();
   private readonly streams = new Map<string, DesktopStream<unknown>>();
   private readonly uploads = new Map<string, DesktopUpload<unknown>>();
+  // Duplex requests already occupy a streams slot. Route only their inbound credits here.
+  private readonly streamInputs = new Map<string, DesktopUpload<void>>();
   private readonly maxInFlight: number;
   private readonly idPrefix = clientPrefix();
   private nextId = 0n;
@@ -189,6 +216,12 @@ export class DesktopClient {
     return this.invokeRequest({ id: 'desktop.webview.getFilePath' }, {}, options, file);
   }
 
+  private checkEnvelope(endpoint: string, envelope: string): void {
+    const limit = this.bridge?.envelopeLimit?.(endpoint) ?? 1048576;
+    if (new TextEncoder().encode(envelope).byteLength > limit)
+      throw new DesktopError('message_too_large', 'The desktop request exceeds its configured limit.');
+  }
+
   private invokeRequest<TArgs, TResult>(endpoint: Endpoint<TArgs, TResult>, args: TArgs, options: InvokeOptions, file?: File): Promise<TResult> {
     if (this.closed) return Promise.reject(this.closed);
     if (options.signal?.aborted) return Promise.reject(new DesktopError('cancelled', 'The request was cancelled before admission.'));
@@ -204,9 +237,7 @@ export class DesktopClient {
       jsonValue(args, new Set(), 2);
       envelope = JSON.stringify({ type: 'invoke', version: 1, id, endpoint: endpoint.id, args,
         epoch: this.epoch });
-      if (new TextEncoder().encode(envelope).byteLength > 1024 * 1024) {
-        throw new DesktopError('message_too_large', 'The desktop message exceeds 1 MiB.');
-      }
+      this.checkEnvelope(endpoint.id, envelope);
     } catch (error) {
       return Promise.reject(error instanceof DesktopError ? error : new DesktopError('invalid_args', 'Arguments could not be serialized.'));
     }
@@ -248,6 +279,27 @@ export class DesktopClient {
     return this.openStream<TArgs, Uint8Array>(endpoint, args, true, options);
   }
 
+  uploadStream<TArgs, TItem>(endpoint: UploadStreamEndpoint<TArgs, TItem>, args: TArgs, source: UploadSource,
+    options: StreamOptions = {}): AsyncIterableIterator<TItem> {
+    if (endpoint?.kind !== 'uploadStream') throw new DesktopError('invalid_endpoint_kind', 'An upload stream endpoint is required.');
+    this.validateSource(source);
+    return this.openStream<TArgs, TItem>(endpoint, args, false, options, source);
+  }
+
+  uploadBinary<TArgs>(endpoint: UploadBinaryEndpoint<TArgs>, args: TArgs, source: UploadSource,
+    options: StreamOptions = {}): AsyncIterableIterator<Uint8Array> {
+    if (endpoint?.kind !== 'uploadBinary') throw new DesktopError('invalid_endpoint_kind', 'An upload binary endpoint is required.');
+    this.validateSource(source);
+    return this.openStream<TArgs, Uint8Array>(endpoint, args, true, options, source);
+  }
+
+  private validateSource(source: UploadSource): void {
+    if (!source || (!(source instanceof ArrayBuffer) && typeof (source as AsyncIterable<Uint8Array>)[Symbol.asyncIterator] !== 'function' &&
+        typeof (source as Iterable<Uint8Array>)[Symbol.iterator] !== 'function')) {
+      throw new DesktopError('invalid_args', 'An upload byte source is required.');
+    }
+  }
+
   upload<TArgs, TResult>(endpoint: UploadEndpoint<TArgs, TResult>, args: TArgs, source: UploadSource,
     options: InvokeOptions = {}): Promise<TResult> {
     if (this.closed) return Promise.reject(this.closed);
@@ -258,20 +310,14 @@ export class DesktopClient {
     try {
       if (endpoint?.kind !== 'upload') throw new DesktopError('invalid_endpoint_kind', 'An upload endpoint is required.');
       defineEndpoint(endpoint.id);
-      if (!source || (!(source instanceof ArrayBuffer) && typeof (source as AsyncIterable<Uint8Array>)[Symbol.asyncIterator] !== 'function' &&
-          typeof (source as Iterable<Uint8Array>)[Symbol.iterator] !== 'function')) {
-        throw new DesktopError('invalid_args', 'An upload byte source is required.');
-      }
+      this.validateSource(source);
       jsonValue(args, new Set(), 2);
       envelope = JSON.stringify({ type: 'upload', version: 1, id, endpoint: endpoint.id, args, epoch: this.epoch });
-      if (new TextEncoder().encode(envelope).byteLength > 1048576) throw new DesktopError('message_too_large', 'The desktop message exceeds 1 MiB.');
+      this.checkEnvelope(endpoint.id, envelope);
     } catch (error) {
       return Promise.reject(error instanceof DesktopError ? error : new DesktopError('invalid_args', 'Upload arguments could not be serialized.'));
     }
-    const upload = new DesktopUpload<TResult>(source, (type, fields) => {
-      try { this.bridge!.postMessage(JSON.stringify({ type, version: 1, id, epoch: this.epoch, ...fields })); }
-      catch { this.fail(new DesktopError('transport_error', 'The desktop upload transport failed.')); }
-    }, () => this.uploads.delete(id));
+    const upload = this.createUpload<TResult>(id, source, () => this.uploads.delete(id));
     this.uploads.set(id, upload as DesktopUpload<unknown>);
     upload.bind(options.signal);
     if (this.uploads.has(id)) {
@@ -281,8 +327,15 @@ export class DesktopClient {
     return upload.result;
   }
 
+  private createUpload<T>(id: string, source: UploadSource, release: () => void): DesktopUpload<T> {
+    return new DesktopUpload<T>(source, (type, fields) => {
+      try { this.bridge!.postMessage(JSON.stringify({ type, version: 1, id, epoch: this.epoch, ...fields })); }
+      catch { this.fail(new DesktopError('transport_error', 'The desktop upload transport failed.')); }
+    }, release);
+  }
+
   private openStream<TArgs, TItem>(endpoint: { readonly id: string }, args: TArgs, binary: boolean,
-    options: StreamOptions): AsyncIterableIterator<TItem> {
+    options: StreamOptions, source?: UploadSource): AsyncIterableIterator<TItem> {
     if (this.closed) throw this.closed;
     if (options.signal?.aborted) throw new DesktopError('cancelled', 'The stream was cancelled before admission.');
     if (this.pending.size + this.streams.size + this.uploads.size >= this.maxInFlight) throw new DesktopError('busy', 'The desktop request limit was reached.');
@@ -293,18 +346,26 @@ export class DesktopClient {
     let envelope: string;
     try {
       jsonValue(args, new Set(), 2);
-      envelope = JSON.stringify({ type: 'stream', version: 1, id, endpoint: endpoint.id, args,
+      envelope = JSON.stringify({ type: source === undefined ? 'stream' : 'duplex', version: 1, id, endpoint: endpoint.id, args,
         epoch: this.epoch, credits: capacity });
     } catch (error) {
       throw error instanceof DesktopError ? error : new DesktopError('invalid_args', 'Arguments could not be serialized.');
     }
-    if (new TextEncoder().encode(envelope).byteLength > 1048576) throw new DesktopError('message_too_large', 'The desktop message exceeds 1 MiB.');
+    this.checkEnvelope(endpoint.id, envelope);
     const stream = new DesktopStream<TItem>(capacity, binary, (type, sequence) => {
       try { this.bridge!.postMessage(JSON.stringify({ type, version: 1, id, epoch: this.epoch,
         ...(sequence === undefined ? {} : { sequence }) })); }
       catch { this.fail(new DesktopError('transport_error', 'The desktop stream transport failed.')); }
-    }, () => this.streams.delete(id));
+    }, () => {
+      this.streams.delete(id);
+      this.streamInputs.get(id)?.finishInput();
+    });
     this.streams.set(id, stream as DesktopStream<unknown>);
+    if (source !== undefined) {
+      const upload = this.createUpload<void>(id, source, () => this.streamInputs.delete(id));
+      this.streamInputs.set(id, upload);
+      void upload.result.catch(error => stream.fail(error));
+    }
     stream.bind(options.signal);
     if (!this.streams.has(id)) return stream;
     try { this.bridge!.postMessage(envelope); }
@@ -334,7 +395,7 @@ export class DesktopClient {
       return;
     }
     if ((message.type === 'upload-ready' || message.type === 'upload-credit' || message.type === 'result') && typeof message.id === 'string') {
-      const upload = this.uploads.get(message.id);
+      const upload = this.uploads.get(message.id) ?? (message.type !== 'result' ? this.streamInputs.get(message.id) : undefined);
       if (upload) { upload.receive(message); return; }
     }
     if (message.type !== 'result' || typeof message.id !== 'string') return;

@@ -10,13 +10,46 @@
 #import "netwiv_apple.h"
 
 #define NW_SERVICE_OPERATION(...) @try { __VA_ARGS__; return 1; } @catch (NSException *exception) { (void)exception; return 0; }
-@class NWNotificationDelegate, NWAboutPanel;
+@class NWNotificationDelegate, NWAboutPanel, NWDockProgress;
+@interface NWDockProgress : NSView
+@property(nonatomic, assign) int state;
+@property(nonatomic, assign) double value;
+@end
+
+@implementation NWDockProgress
+- (void)drawRect:(NSRect)dirtyRect {
+    [NSApp.applicationIconImage drawInRect:self.bounds];
+    CGFloat width = NSWidth(self.bounds), height = NSHeight(self.bounds);
+    NSRect track = NSMakeRect(width * 0.07, height * 0.08, width * 0.86, height * 0.12);
+    CGFloat radius = NSHeight(track) * 0.5;
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:track xRadius:radius yRadius:radius];
+    [[NSColor colorWithWhite:0 alpha:0.8] setFill];
+    [path fill];
+    [NSGraphicsContext saveGraphicsState];
+    [path addClip];
+    NSColor *color = self.state == 4 ? NSColor.systemRedColor :
+        self.state == 3 ? NSColor.systemOrangeColor : NSColor.systemBlueColor;
+    [color setFill];
+    if (self.state == 2) {
+        CGFloat step = NSWidth(track) / 8;
+        for (int i = 0; i < 8; ++i)
+            NSRectFill(NSMakeRect(NSMinX(track) + step * i, NSMinY(track), step * 0.6, NSHeight(track)));
+    } else {
+        NSRectFill(NSMakeRect(NSMinX(track), NSMinY(track), NSWidth(track) * self.value, NSHeight(track)));
+    }
+    [NSGraphicsContext restoreGraphicsState];
+    [NSColor.whiteColor setStroke];
+    path.lineWidth = MAX(1, width / 80);
+    [path stroke];
+}
+@end
 @interface NWServices : NSObject
 @property(nonatomic, assign) nw_apple_action_callback action;
 @property(nonatomic, assign) nw_apple_completion_callback completion;
 @property(nonatomic, assign) nw_apple_files_callback files;
 @property(nonatomic, assign) void *context;
 @property(nonatomic, strong) NSMutableSet<NSMenu *> *activeStatusMenus;
+@property(nonatomic, strong) NWDockProgress *dockProgress;
 @property(nonatomic, strong) NSMutableSet<NWAboutPanel *> *aboutPanels;
 @property(nonatomic, assign) nw_apple_about_callback about;
 @property(nonatomic, assign) uint64_t nextAbout;
@@ -37,9 +70,9 @@ static void nw_about_cancel_all(NWServices *sink);
 @end
 static NWNotificationDelegate *nwNotificationDelegate;
 static NSString *nwNotificationProcessOrigin;
-static NSString *const NWNotificationOwnerKey = @"netwiv.owner";
-static NSString *const NWNotificationOriginKey = @"netwiv.origin";
-static NSString *const NWNotificationForegroundKey = @"netwiv.foreground";
+static NSString *const NWNotificationOwnerKey = @NW_SCHEME ".owner";
+static NSString *const NWNotificationOriginKey = @NW_SCHEME ".origin";
+static NSString *const NWNotificationForegroundKey = @NW_SCHEME ".foreground";
 static NSString *nw_notification_origin(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{ nwNotificationProcessOrigin = NSUUID.UUID.UUIDString; });
@@ -140,7 +173,29 @@ void *nw_apple_services_create(nw_apple_action_callback action, nw_apple_complet
     sink.action = action; sink.completion = completion; sink.files = files; sink.context = context;
     return (__bridge_retained void *)sink;
 }
+int nw_apple_services_dock_progress(void *services, int state, double value) {
+    if (!services || state < 0 || state > 4 || !isfinite(value) || value < 0 || value > 1) return 0;
+    NW_SERVICE_OPERATION(
+        NWServices *sink = (__bridge NWServices *)services;
+        NSDockTile *tile = NSApp.dockTile;
+        if (!tile) return 0;
+        if (state == 0) {
+            if (sink.dockProgress && tile.contentView == sink.dockProgress) {
+                tile.contentView = nil;
+                [tile display];
+            }
+            sink.dockProgress = nil;
+            return 1;
+        }
+        if (tile.contentView && tile.contentView != sink.dockProgress) return 0;
+        if (!sink.dockProgress) sink.dockProgress = [[NWDockProgress alloc] initWithFrame:(NSRect){NSZeroPoint, tile.size}];
+        sink.dockProgress.state = state;
+        sink.dockProgress.value = value;
+        tile.contentView = sink.dockProgress;
+        [tile display])
+}
 void nw_apple_services_release(void *services) {
+    nw_apple_services_dock_progress(services, 0, 0);
     NWServices *sink = (__bridge_transfer NWServices *)services;
     nw_about_cancel_all(sink);
     nw_notification_detach(sink);
@@ -548,6 +603,11 @@ int nw_apple_menu_item_image(void *item, const uint8_t *rgba, int width, int hei
         ((__bridge NWMenuItem *)item).item.image = icon)
 }
 @interface NWStatus : NSObject
+@property(nonatomic, assign) BOOL workspaceObserver;
+@property(nonatomic, assign) pid_t controlCenter;
+@property(nonatomic, assign) pid_t systemUI;
+- (void)refreshMenuBarProcesses;
+- (void)restoreAfterRestart;
 @property(nonatomic, strong) NSStatusItem *item;
 @property(nonatomic, strong) NWServices *sink;
 @property(nonatomic, assign) int64_t identifier;
@@ -560,10 +620,66 @@ int nw_apple_menu_item_image(void *item, const uint8_t *rgba, int width, int hei
 - (void)emitPointer:(int)kind event:(NSEvent *)event button:(int)button state:(int)state;
 @end
 @implementation NWStatus
+// Background menu-bar agents can restart without a workspace launch notification.
+- (void)refreshMenuBarProcesses {
+    if (!self.sink) return;
+    BOOL restarted = NO;
+    for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
+        if (app.terminated || app.processIdentifier <= 0) continue;
+        if ([app.bundleIdentifier isEqualToString:@"com.apple.controlcenter"]) {
+            restarted |= _controlCenter && _controlCenter != app.processIdentifier;
+            _controlCenter = app.processIdentifier;
+        } else if ([app.bundleIdentifier isEqualToString:@"com.apple.systemuiserver"]) {
+            restarted |= _systemUI && _systemUI != app.processIdentifier;
+            _systemUI = app.processIdentifier;
+        }
+    }
+    if (restarted) [self restoreAfterRestart];
+}
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    if (context != (__bridge void *)self) {
+        [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+        return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{ [self refreshMenuBarProcesses]; });
+}
+- (void)restoreAfterRestart {
+    NSStatusItem *previous = self.item;
+    if (!previous || !self.sink) return;
+    NSStatusItem *replacement = nil;
+    @try {
+        replacement = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+        NSStatusBarButton *button = replacement.button;
+        if (!button) {
+            if (replacement) [NSStatusBar.systemStatusBar removeStatusItem:replacement];
+            return;
+        }
+        button.title = previous.button.title;
+        button.toolTip = previous.button.toolTip;
+        button.image = previous.button.image;
+        button.target = self;
+        button.action = @selector(clicked:);
+        [button sendActionOn:NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp];
+        replacement.visible = previous.visible;
+        replacement.menu = previous.menu;
+        NSTrackingArea *tracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:self.tracking.options owner:self userInfo:nil];
+        [button addTrackingArea:tracking];
+        [NSStatusBar.systemStatusBar removeStatusItem:previous];
+        self.item = replacement;
+        self.tracking = tracking;
+        previous.button.target = nil;
+    } @catch (NSException *exception) {
+        (void)exception;
+        if (replacement && self.item != replacement) [NSStatusBar.systemStatusBar removeStatusItem:replacement];
+    }
+}
 - (void)clicked:(id)sender {
-    (void)sender;
+    if (sender != self.item.button) return;
     NSEvent *event = NSApp.currentEvent;
     if (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeLeftMouseUp) [self buttonEvent:event];
+    else if (!event || event.type == NSEventTypeKeyDown || event.type == NSEventTypeKeyUp) {
+        [self emitPointer:5 event:event button:0 state:0];
+    }
 }
 - (void)buttonEvent:(NSEvent *)event {
     BOOL pressed = event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown || event.type == NSEventTypeOtherMouseDown;
@@ -576,16 +692,19 @@ int nw_apple_menu_item_image(void *item, const uint8_t *rgba, int width, int hei
     if (!pressed && button == 2) [self emitPointer:6 event:event button:button state:2];
 }
 - (void)emitPointer:(int)kind event:(NSEvent *)event button:(int)button state:(int)state {
-    if (!_pointer || !event.window || !event.window.screen) return;
+    if (!_pointer || (kind != 5 && !event.window.screen)) return;
     @try {
         NSWindow *window = event.window;
         NSStatusBarButton *view = _item.button;
         if (!view.window.screen) return;
-        NSPoint location = [window convertPointToScreen:event.locationInWindow];
-        NSRect point = [window.screen convertRectToBacking:NSMakeRect(location.x, location.y, 0, 0)];
         NSRect rectangle = [view.window convertRectToScreen:[view convertRect:view.bounds toView:nil]];
         rectangle = [view.window.screen convertRectToBacking:rectangle];
-        nw_apple_status_pointer value = {kind, button, state, 1, point.origin.x, point.origin.y,
+        NSPoint point = NSMakePoint(NSMidX(rectangle), NSMidY(rectangle));
+        if (kind != 5) {
+            NSPoint location = [window convertPointToScreen:event.locationInWindow];
+            point = [window.screen convertRectToBacking:NSMakeRect(location.x, location.y, 0, 0)].origin;
+        }
+        nw_apple_status_pointer value = {kind, button, state, 1, point.x, point.y,
             rectangle.origin.x, rectangle.origin.y, rectangle.size.width, rectangle.size.height};
         _pointer(_pointerContext, _identifier, &value);
     } @catch (NSException *exception) { (void)exception; }
@@ -601,6 +720,9 @@ static int release_status(NWStatus *owner) {
     owner.pointer = NULL; owner.pointerContext = NULL;
     owner.item.button.target = nil; owner.sink = nil;
     int result = 1;
+    @try { if (owner.workspaceObserver) [NSWorkspace.sharedWorkspace removeObserver:owner forKeyPath:@"runningApplications" context:(__bridge void *)owner]; }
+    @catch (NSException *exception) { (void)exception; result = 0; }
+    owner.workspaceObserver = NO;
     @try { if (owner.tracking) [owner.item.button removeTrackingArea:owner.tracking]; }
     @catch (NSException *exception) { (void)exception; result = 0; }
     owner.tracking = nil;
@@ -636,7 +758,11 @@ void *nw_apple_status_create(void *services, int64_t identifier, const char *tit
                 [target buttonEvent:event];
                 return nil;
             }];
-        if (!owner.tracking || !owner.monitor) { release_status(owner); return NULL; }
+        [owner refreshMenuBarProcesses];
+        [NSWorkspace.sharedWorkspace addObserver:owner forKeyPath:@"runningApplications"
+            options:0 context:(__bridge void *)owner];
+        owner.workspaceObserver = YES;
+        if (!owner.workspaceObserver || !owner.tracking || !owner.monitor) { release_status(owner); return NULL; }
         if (rgba) {
             owner.item.button.image = image(rgba, width, height);
             if (!owner.item.button.image) { release_status(owner); return NULL; }

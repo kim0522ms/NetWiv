@@ -12,10 +12,11 @@ public sealed partial class MacOSDesktopBackend
 
     internal MacBrowserContext AcquireContext(WebViewOptions options)
     {
-        if (options.ZoomHotkeysEnabled is not null || options.Context?.GeneralAutofillEnabled is not null)
-            throw new NotSupportedException("WKWebView does not expose supported zoom-hotkey or general-autofill overrides.");
-        if (options.ExternalDrop != ExternalDropMode.Browser)
-            throw new NotSupportedException("The WKWebView backend currently supports browser-managed external drops only.");
+        if (options.Context is { BrowserExtensionsEnabled: true } or { FluentScrollbars: true })
+            throw new NotSupportedException("The requested browser policy requires WebView2.");
+        if (options.Context?.GeneralAutofillEnabled is not null)
+            throw new NotSupportedException("WKWebView does not expose a general-autofill override.");
+        if (!Enum.IsDefined(options.ExternalDrop)) throw new ArgumentOutOfRangeException(nameof(options.ExternalDrop));
         if (options.ProfileDirectory is not null)
             throw new NotSupportedException("WKWebView does not expose custom website-data directories. Use an OS-managed BrowserContext.");
         var key = options.Context ?? new BrowserContextOptions();
@@ -23,8 +24,18 @@ public sealed partial class MacOSDesktopBackend
             throw new NotSupportedException("WKWebView public APIs cannot place website data in a custom directory.");
         if (key.Language is not null)
             throw new NotSupportedException("WKWebView has no public per-context language override.");
-        if (key.Proxy is not null)
-            throw new NotSupportedException("This WKWebView baseline does not expose a supported per-context proxy configuration.");
+        if (key.Proxy is { } proxy)
+        {
+            if (!OperatingSystem.IsMacOSVersionAtLeast(14))
+                throw new PlatformNotSupportedException("WKWebsiteDataStore proxy configuration requires macOS 14 or later.");
+            if (!proxy.IsAbsoluteUri || proxy.Scheme is not ("http" or "https" or "socks5") ||
+                proxy.Host.Length == 0 || proxy.Port <= 0 || proxy.UserInfo.Length != 0 ||
+                proxy.AbsolutePath is not ("" or "/") || proxy.Query.Length != 0 || proxy.Fragment.Length != 0)
+                throw new ArgumentException("Use an HTTP CONNECT, HTTPS CONNECT or SOCKS5 proxy URI with a host and port.");
+        }
+        if (!key.Ephemeral && browserContexts.Keys.Any(active =>
+            !active.Ephemeral && active.ProfileId == key.ProfileId && active.Proxy != key.Proxy))
+            throw new InvalidOperationException("This WKWebView profile already uses a different proxy.");
         if (key.AdditionalBrowserArguments.Count != 0)
             throw new NotSupportedException("WKWebView does not accept arbitrary browser command-line arguments.");
         if (browserContexts.TryGetValue(key, out var existing)) { existing.References++; return existing; }
@@ -45,6 +56,16 @@ public sealed partial class MacOSDesktopBackend
         }
         var native = AppleNative.ContextCreate(key.Ephemeral ? 1 : 0, identifier);
         if (native == 0) throw new InvalidOperationException("WKWebView browser context creation failed.");
+        if (key.Proxy is { } server)
+        {
+            try
+            {
+                int kind = server.Scheme switch { "http" => 1, "https" => 2, _ => 3 };
+                if (AppleNative.ContextProxy(native, server.IdnHost, server.Port.ToString(System.Globalization.CultureInfo.InvariantCulture), kind) == 0)
+                    throw new InvalidOperationException("WKWebsiteDataStore did not accept the proxy.");
+            }
+            catch { AppleNative.ObjectRelease(native); throw; }
+        }
         var context = new MacBrowserContext(key, native) { References = 1 };
         browserContexts.Add(key, context);
         return context;

@@ -2,6 +2,26 @@ using NetWiv.Desktop;
 
 internal static partial class Program
 {
+    private static async Task CheckTitleBarOverlay(DesktopWindow window)
+    {
+        var before = await window.GetSnapshotAsync();
+        await window.SetTitleBarStyleAsync(WindowTitleBarStyle.Overlay);
+        var overlay = await window.GetSnapshotAsync();
+        var handle = ((INativeWindowHandle)window.Host).Handle;
+        if ((SmokeNative.GetWindowLongPtr(handle, -16).ToInt64() & 0x80000) != 0)
+            throw new InvalidOperationException("Native buttons overlap the application-owned caption.");
+        if (!overlay.Decorated || overlay.ClientSize.Height <= before.ClientSize.Height || overlay.OuterSize != before.OuterSize)
+            throw new InvalidOperationException("Overlay did not extend the client into the title bar.");
+        await window.SetSizeAsync(new LogicalSize(610, 390));
+        if (Math.Abs((await window.GetSnapshotAsync()).ClientSize.Height - 390) > 1 / overlay.ScaleFactor)
+            throw new InvalidOperationException("Overlay did not preserve the requested logical height.");
+        await window.SetTitleBarStyleAsync(WindowTitleBarStyle.Default);
+        if ((SmokeNative.GetWindowLongPtr(handle, -16).ToInt64() & 0x80000) == 0 ||
+            (await window.GetSnapshotAsync()).ClientSize.Height >= 390)
+            throw new InvalidOperationException("Default frame did not reclaim the title bar.");
+        await window.SetSizeAsync(before.ClientSize);
+    }
+
     private static async Task VerifyWindowFeaturesAsync(DesktopWindow window)
     {
         int changes = 0;
@@ -53,6 +73,7 @@ internal static partial class Program
             if (actual != state) throw new InvalidOperationException($"Native window state was {actual} after applying {state}.");
         }
         await window.CenterAsync();
+        await CheckTitleBarOverlay(window);
         await window.SetTitleBarStyleAsync(WindowTitleBarStyle.Hidden);
         if ((await window.GetSnapshotAsync()).Decorated) throw new InvalidOperationException("Hidden title bar retained decorations.");
         await window.SetTitleBarStyleAsync(WindowTitleBarStyle.Default);

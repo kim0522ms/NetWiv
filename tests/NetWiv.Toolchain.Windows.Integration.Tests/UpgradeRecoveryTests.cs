@@ -10,17 +10,19 @@ using NetWiv.Toolchain;
 [SupportedOSPlatform("windows")]
 internal static class UpgradeRecoveryTests
 {
-    internal static async Task RunAsync(string temporary, string? packageFeed, string packageVersion)
+    internal static async Task RunAsync(string temporary, string? packageFeed, string packageVersion, bool perMachine = false)
     {
-        foreach (var mode in new[] { "managed", "aot" }) await RunModeAsync(temporary, mode, packageFeed, packageVersion);
+        foreach (var mode in new[] { "managed", "aot" }) await RunModeAsync(temporary, mode, packageFeed, packageVersion, perMachine);
     }
 
-    private static async Task RunModeAsync(string temporary, string mode, string? packageFeed, string packageVersion)
+    private static async Task RunModeAsync(string temporary, string mode, string? packageFeed, string packageVersion, bool perMachine)
     {
+        temporary = Path.Combine(temporary, perMachine ? "machine" : "user");
+        Directory.CreateDirectory(temporary);
         var application = Path.Combine(temporary, "upgrade-application-" + mode);
         var identity = "com.netwiv.fixture.upgrade" + Guid.NewGuid().ToString("N");
         Starter.Create(application, packageVersion, packageFeed is null ? RepositoryRoot() : null, packageFeed);
-        Configure(application, identity, "2.3.4");
+        Configure(application, identity, "2.3.4", perMachine);
         PrepareNativeProbe(application, mode);
         var payload = Path.Combine(temporary, mode + "-payload");
         Require(await Run("dotnet", ["publish", "App.csproj", "--disable-build-servers", "-c", "Release", "-r", "win-x64", "--self-contained", "true",
@@ -34,11 +36,11 @@ internal static class UpgradeRecoveryTests
         foreach (var format in new[] { "msi", "nsis" })
         {
             var formatIdentity = identity + "." + format;
-            Configure(application, formatIdentity, "2.3.4");
+            Configure(application, formatIdentity, "2.3.4", perMachine);
             var older = (await DesktopBundler.BundlePublishedAsync(application, "win-x64", payload, Path.Combine(application, format, "older"), format, noSign: true)).Single();
-            Configure(application, formatIdentity, "2.3.5");
+            Configure(application, formatIdentity, "2.3.5", perMachine);
             var newer = (await DesktopBundler.BundlePublishedAsync(application, "win-x64", payload, Path.Combine(application, format, "newer"), format, noSign: true)).Single();
-            await VerifyAsync(format, formatIdentity, application, older, newer, mode, ownedFiles);
+            await VerifyAsync(format, formatIdentity, application, older, newer, mode, ownedFiles, perMachine);
         }
     }
 
@@ -59,7 +61,7 @@ internal static class UpgradeRecoveryTests
         Require(folders.Length == 1 && string.Equals(folders[0], Path.Combine(application, ".netwiv", "packages"), StringComparison.OrdinalIgnoreCase), "fresh fixture-only package cache");
     }
 
-    private static async Task VerifyAsync(string format, string identity, string application, string older, string newer, string mode, string[] ownedFiles)
+    private static async Task VerifyAsync(string format, string identity, string application, string older, string newer, string mode, string[] ownedFiles, bool perMachine)
     {
         var install = Path.Combine(application, format, "installed");
         Directory.CreateDirectory(install);
@@ -75,6 +77,11 @@ internal static class UpgradeRecoveryTests
         {
             Require(await Install(older, selectDirectory: true) == 0, format + " initial installation");
             await VerifyState("2.3.4", upgraded: false);
+            if (format == "nsis")
+            {
+                var recovery = Path.Combine(install, ".app-recovery.exe");
+                Require(File.ReadAllBytes(recovery).SequenceEqual(File.ReadAllBytes(older)), "NSIS retained exact recovery package");
+            }
             Require(await Install(newer, selectDirectory: false) == 0, format + " upgrade without a new directory override");
             await VerifyState("2.3.5", upgraded: true);
             var registeredVersion = ReadVersion(newerProduct);
@@ -110,6 +117,7 @@ internal static class UpgradeRecoveryTests
             else if (File.Exists(Path.Combine(install, "uninstall.exe")))
                 Require(await Run(Path.Combine(install, "uninstall.exe"), ["/S", "_?=" + install], application) == 0, "owned NSIS fixture removal");
         }
+        Require(!File.Exists(Path.Combine(install, ".app-recovery.exe")), "recovery package removed");
         foreach (var file in ownedFiles)
             Require(!File.Exists(DesktopConfiguration.ResolveChild(install, file)), "upgraded package file removed: " + file);
         Require(File.ReadAllText(unrelated) == "preserve" && ReadVersion(newerProduct) is null, "uninstall preserves unrelated data and removes own registration");
@@ -129,24 +137,24 @@ internal static class UpgradeRecoveryTests
         {
             if (product is not null)
             {
-                var version = MsiValue(product.ProductCode, "VersionString");
+                var version = MsiValue(product.ProductCode, "VersionString", perMachine);
                 if (version is not null)
-                    Require(string.Equals(Path.TrimEndingDirectorySeparator(MsiValue(product.ProductCode, "InstallLocation")!), install, StringComparison.OrdinalIgnoreCase), "registered isolated MSI install location");
+                    Require(string.Equals(Path.TrimEndingDirectorySeparator(MsiValue(product.ProductCode, "InstallLocation", perMachine)!), install, StringComparison.OrdinalIgnoreCase), "registered isolated MSI install location");
                 return version;
             }
-            using var registry = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
+            using var registry = RegistryKey.OpenBaseKey(perMachine ? RegistryHive.LocalMachine : RegistryHive.CurrentUser, RegistryView.Registry64);
             using var key = registry.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + identity + ".desktop");
             if (key is not null) Require((string?)key.GetValue("InstallLocation") == install || (string?)key.GetValue("InstallLocation") == install + "\\", "registered isolated install location");
             return (string?)key?.GetValue("DisplayVersion");
         }
     }
 
-    private static string? MsiValue(string product, string property)
+    private static string? MsiValue(string product, string property, bool perMachine)
     {
         var value = new StringBuilder(4096);
         uint length = (uint)value.Capacity;
-        // Query only this fixture's current-user-unmanaged product, never enumerate host products.
-        var result = MsiGetProductInfoEx(product, null, 2, property, value, ref length);
+        // Query only this fixture in its selected install scope.
+        var result = MsiGetProductInfoEx(product, null, perMachine ? 4u : 2u, property, value, ref length);
         if (result == 1605) return null;
         Require(result == 0, "MSI owned product property " + property + " query failed: " + result);
         return value.ToString();
@@ -165,7 +173,7 @@ internal static class UpgradeRecoveryTests
             Guid.Parse(product.Attribute("UpgradeCode")!.Value).ToString("B").ToUpperInvariant(), product.Attribute("Version")!.Value);
     }
 
-    private static void Configure(string application, string identity, string version)
+    private static void Configure(string application, string identity, string version, bool perMachine)
     {
         File.WriteAllText(Path.Combine(application, "state.txt"), version);
         var extra = version == "2.3.4" ? "retired.txt" : "introduced.txt";
@@ -174,7 +182,7 @@ internal static class UpgradeRecoveryTests
         {
             schemaVersion = 1,
             application = new { identifier = identity, name = "Upgrade fixture", version, executableName = "Fixture" },
-            deployment = new { resources = new[] { "state.txt", extra }, windows = new { scope = "currentUser", startMenu = false, desktop = false } }
+            deployment = new { resources = new[] { "state.txt", extra }, windows = new { scope = perMachine ? "perMachine" : "currentUser", startMenu = false, desktop = false } }
         }));
     }
 

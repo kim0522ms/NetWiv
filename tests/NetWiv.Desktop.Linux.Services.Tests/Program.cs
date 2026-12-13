@@ -7,6 +7,8 @@ using NetWiv.Desktop.Linux;
 using NetWiv.Desktop.Services;
 
 if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Run these native service checks on Linux.");
+if (args is ["--sway-placement"] or ["--sway-placement", "--input"]) { SwayPlacementChecks.Run(args.Length == 2); return; }
+if (args.Contains("--x11-panel")) { X11PanelChecks.Run(); return; }
 if (args.Contains("--images")) { LinuxImageChecks.Run(); return; }
 if (args.Contains("--exclude-clipboard") && args.Contains("--synthetic-guest-clipboard"))
     throw new ArgumentException("Clipboard exclusion cannot be combined with the synthetic clipboard writer.");
@@ -36,6 +38,20 @@ app.Run(async session =>
     }));
     try
     {
+        Check(await session.Dispatcher.InvokeAsync(() =>
+                services.Menus.SupportedActions.Contains(MenuAction.BringAllToFront) == (services.DisplayBackend == "GdkX11Display")),
+            "BringAllToFront availability follows the selected X11 backend");
+        await session.Dispatcher.InvokeAsync(() =>
+        {
+            foreach (var action in new[] { MenuAction.HideOthers, MenuAction.ShowAll, MenuAction.Services })
+            {
+                Check(!services.Menus.SupportedActions.Contains(action), $"Linux excludes {action}");
+                try { services.Menus.CreateItem(new() { Text = action.ToString(), Action = action }); }
+                catch (NotSupportedException) { continue; }
+                throw new InvalidOperationException($"Linux accepted {action}.");
+            }
+            return true;
+        });
         PortalResultOwnershipChecks.Verify(Check);
         if (protocolFixture is not null) await protocolFixture.VerifyAsync(session, services, ProbePublicCallback);
         var image = new PixelBuffer(2, 1, new byte[] { 255, 0, 0, 255, 0, 128, 255, 64 });
@@ -59,6 +75,26 @@ app.Run(async session =>
             Check(true, "actual guest HTML writer survives navigation, replaces/clears owned content and releases selection on stop");
         }
         await session.Dispatcher.InvokeAsync(() => { ImageDecodeChecks.Run(services, Check); return true; });
+        var defaults = await session.Dispatcher.InvokeAsync(() =>
+        {
+            var menu = services.Menus.CreateMenu();
+            var parent = services.Menus.CreateSubmenu("Default");
+            parent.SetItems(services.Menus.CreateItem(new() { Text = "Default check", Checked = true, ThemeIcon = "document-open" }));
+            menu.SetItems(parent);
+            var attachment = services.Menus.AttachApplication(menu);
+            Check(TestNative.gtk_check_menu_item_get_active(NativeLeaf(((INativeWindowHandle)first.Host).Handle)) != 0,
+                "application menu applies to existing windows");
+            return attachment;
+        });
+        var later = await session.CreateWindowAsync(new WindowOptions { Id = "later" }, new WebViewOptions { Source = new Uri("about:blank") });
+        await session.Dispatcher.InvokeAsync(() =>
+        {
+            Check(TestNative.gtk_check_menu_item_get_active(NativeLeaf(((INativeWindowHandle)later.Host).Handle)) != 0,
+                "application menu applies to future windows");
+            defaults.Dispose();
+            return true;
+        });
+        await later.CloseAsync();
         var activated = NewSignal();
         MenuAttachment? a = null, b = null;
         MenuNode? leaf = null;
@@ -67,7 +103,7 @@ app.Run(async session =>
         {
             var menu1 = services.Menus.CreateMenu(); var menu2 = services.Menus.CreateMenu();
             var submenu = services.Menus.CreateSubmenu("Synthetic tools");
-            leaf = services.Menus.CreateItem(new MenuItemOptions { Text = "Literal _ and &", Checked = true, Icon = image, Shortcut = new Shortcut(ShortcutKey.K, ShortcutModifiers.Control) });
+            leaf = services.Menus.CreateItem(new MenuItemOptions { Text = "Literal _ and &", Checked = true, CheckOnActivate = true, Icon = image, Shortcut = new Shortcut(ShortcutKey.K, ShortcutModifiers.Control) });
             submenu.SetItems(leaf); menu1.SetItems(submenu); menu2.SetItems(submenu);
             hiddenContent = TestNative.gtk_bin_get_child(((INativeWindowHandle)first.Host).Handle);
             TestNative.gtk_widget_hide(hiddenContent);
@@ -78,6 +114,7 @@ app.Run(async session =>
             var native = NativeLeaf(((INativeWindowHandle)second.Host).Handle);
             Check(TestNative.gtk_check_menu_item_get_active(native) != 0, "shared GTK checked state");
             TestNative.gtk_menu_item_activate(native);
+            Check(TestNative.gtk_check_menu_item_get_active(native) != 0, "GTK waits for the shared menu transaction");
             var duplicate = services.Menus.CreateItem(new MenuItemOptions { Text = "duplicate", Shortcut = new Shortcut(ShortcutKey.K, ShortcutModifiers.Primary) });
             try { menu1.SetItems(leaf, duplicate); throw new InvalidOperationException("Effective accelerator collision was accepted."); }
             catch (InvalidOperationException error) when (!error.Message.StartsWith("Effective", StringComparison.Ordinal)) { }
@@ -86,13 +123,18 @@ app.Run(async session =>
             try { other.Menus.Attach(other.Menus.CreateMenu(), (INativeWindowHandle)first.Host); throw new InvalidOperationException("Second GTK owner accepted."); }
             catch (InvalidOperationException error) when (!error.Message.StartsWith("Second", StringComparison.Ordinal)) { }
             a.Dispose(); a = null;
-            leaf.Update(leaf.State with { Checked = false, Text = "Changed shared state" });
-            Check(TestNative.gtk_check_menu_item_get_active(NativeLeaf(((INativeWindowHandle)second.Host).Handle)) == 0, "detach preserves remaining shared projection");
+            leaf.Update(leaf.State with { Checked = true, Text = "Changed shared state" });
+            Check(TestNative.gtk_check_menu_item_get_active(NativeLeaf(((INativeWindowHandle)second.Host).Handle)) != 0, "detach preserves remaining shared projection");
             TestNative.gtk_widget_show(hiddenContent);
             return true;
         });
         await activated.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        Check(true, "native GTK activation delivered after callback");
+        await session.Dispatcher.InvokeAsync(() =>
+        {
+            Check(!leaf!.State.Checked && TestNative.gtk_check_menu_item_get_active(NativeLeaf(((INativeWindowHandle)second.Host).Handle)) == 0,
+                "native GTK activation toggles logical and projected state");
+            return true;
+        });
         await session.Dispatcher.InvokeAsync(() => { b!.Dispose(); return true; });
         var roleWindow = await session.CreateWindowAsync(new WindowOptions { Id = "native-role", Width = 200, Height = 100 }, new WebViewOptions { Source = new Uri("about:blank") });
         var closeRole = NewSignal();
@@ -118,6 +160,21 @@ app.Run(async session =>
         await LinuxAboutChecks.VerifyAsync(session, services, Check);
         await LinuxHideChecks.VerifyAsync(session, services, first, second, Check);
 
+        var openPath = Path.GetTempFileName();
+        try
+        {
+            IOpenWithDialog openWith = services;
+            var pending = openWith.ShowOpenWithDialogAsync(openPath, (INativeWindowHandle)first.Host).AsTask();
+            var chooser = await FindDialog(session, "Open With");
+            await session.Dispatcher.InvokeAsync(() =>
+            {
+                Check(TestNative.g_type_check_instance_is_a(chooser, TestNative.gtk_app_chooser_dialog_get_type()) != 0, "GTK Open With uses the native application chooser");
+                TestNative.gtk_dialog_response(chooser, -6);
+                return true;
+            });
+            await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally { File.Delete(openPath); }
         var message = services.ShowMessageDialogAsync(new MessageDialogOptions { Title = "Synthetic message", Message = "Synthetic content", Buttons = MessageDialogButtons.YesNoCancel, YesLabel = "Continue", NoLabel = "Stop", CancelLabel = "Leave" }, (INativeWindowHandle)first.Host).AsTask();
         var dialog = await FindDialog(session, "Synthetic message");
         await session.Dispatcher.InvokeAsync(() =>
@@ -341,6 +398,7 @@ internal static partial class TestNative
     [LibraryImport("libgtk-3.so.0")] internal static partial void gtk_widget_show(nint widget);
     [LibraryImport("libgtk-3.so.0")] internal static partial nint gtk_window_list_toplevels();
     [LibraryImport("libgtk-3.so.0")] internal static partial nint gtk_window_get_title(nint widget);
+    [LibraryImport("libgtk-3.so.0")] internal static partial nuint gtk_app_chooser_dialog_get_type();
     [LibraryImport("libgtk-3.so.0")] internal static partial void gtk_dialog_response(nint widget, int response);
     [LibraryImport("libglib-2.0.so.0")] internal static partial void g_list_free(nint list);
     [LibraryImport("libX11.so.6")] private static partial nint XOpenDisplay(nint name);

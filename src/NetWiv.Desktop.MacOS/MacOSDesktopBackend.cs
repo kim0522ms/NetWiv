@@ -29,7 +29,7 @@ public sealed partial class MacOSDesktopBackend : IDesktopBackend
         ArgumentNullException.ThrowIfNull(context);
         if (!OperatingSystem.IsMacOS() || RuntimeInformation.ProcessArchitecture != Architecture.Arm64)
             throw new PlatformNotSupportedException("The AppKit backend supports macOS arm64.");
-        if (AppleNative.AbiVersion() != 8 || sizeof(AppleNative.WindowStateData) != 88 ||
+        if (AppleNative.AbiVersion() != 9 || sizeof(AppleNative.WindowStateData) != 88 ||
             System.Runtime.InteropServices.Marshal.OffsetOf<AppleNative.WindowStateData>(nameof(AppleNative.WindowStateData.Focusable)) != 84 ||
             sizeof(AppleNative.WebViewStateData) != 24 || sizeof(AppleNative.MonitorData) != 80)
             throw new InvalidOperationException("The NetWiv Apple shim ABI does not match.");
@@ -91,8 +91,6 @@ public sealed partial class MacOSDesktopBackend : IDesktopBackend
             if (window.Width <= 0 || window.Height <= 0) throw new ArgumentOutOfRangeException(nameof(window));
             if (window.State == WindowState.Fullscreen && (!window.InitiallyFocused || !window.Focusable || !window.Enabled || !window.Visible))
                 throw new NotSupportedException("AppKit fullscreen cannot be requested as a nonactivating initial state. Create the window normally, then explicitly activate and enter fullscreen.");
-            if (webView.DevTools)
-                throw new NotSupportedException("The macOS 12 baseline does not expose a supported inspectability API.");
             var host = new MacOSWindowHost(this, window, webView, callbacks);
             _windows.Add(host);
             try { host.NavigateInitial(); }

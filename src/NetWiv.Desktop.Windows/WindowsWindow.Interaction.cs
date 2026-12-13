@@ -20,7 +20,7 @@ internal sealed partial class WindowsWindow : IWindowInteractionHost
     WindowInteractionCapabilities IWindowInteractionHost.Capabilities => (_composition is null ? WindowInteractionCapabilities.None : WindowInteractionCapabilities.CursorIcon | WindowInteractionCapabilities.CursorVisibility)
         | WindowInteractionCapabilities.CursorPosition | WindowInteractionCapabilities.CursorGrab
         | WindowInteractionCapabilities.HitTest | WindowInteractionCapabilities.MoveDrag | WindowInteractionCapabilities.ResizeDrag
-        | WindowInteractionCapabilities.Attention | WindowInteractionCapabilities.TaskbarProgress | WindowInteractionCapabilities.TitleBar | WindowInteractionCapabilities.Owner;
+        | WindowInteractionCapabilities.Attention | WindowInteractionCapabilities.TaskbarProgress | WindowInteractionCapabilities.Badge | WindowInteractionCapabilities.TitleBar | WindowInteractionCapabilities.Owner;
 
     public ValueTask SetCursorAsync(CursorIcon icon) => OnUi(() => ReplaceCursor(icon));
 
@@ -193,25 +193,37 @@ internal sealed partial class WindowsWindow : IWindowInteractionHost
     {
         ArgumentNullException.ThrowIfNull(progress);
         if (!Enum.IsDefined(progress.State) || !double.IsFinite(progress.Value) || progress.Value is < 0 or > 1) throw new ArgumentOutOfRangeException(nameof(progress));
+        WithTaskbar(taskbar =>
+        {
+            uint state = progress.State switch { TaskbarProgressState.Normal => 2, TaskbarProgressState.Indeterminate => 1, TaskbarProgressState.Error => 4, TaskbarProgressState.Paused => 8, _ => 0 };
+            NativeMethods.Check(taskbar.SetProgressState(Handle, state));
+            if (state is 2 or 4 or 8) NativeMethods.Check(taskbar.SetProgressValue(Handle, (ulong)Math.Round(progress.Value * 10000), 10000));
+        });
+    });
+
+    private static void WithTaskbar(Action<ITaskbarList3> apply)
+    {
         Guid clsid = new("56fdf344-fd6d-11d0-958a-006097c9a090"), iid = new("ea1afb91-9e28-4b86-90e9-9e9f8a5eefaf");
         NativeMethods.Check(NativeMethods.CreateTaskbar(in clsid, 0, 1, in iid, out ITaskbarList3 taskbar));
         try
         {
             NativeMethods.Check(taskbar.HrInit());
-            uint state = progress.State switch { TaskbarProgressState.Normal => 2, TaskbarProgressState.Indeterminate => 1, TaskbarProgressState.Error => 4, TaskbarProgressState.Paused => 8, _ => 0 };
-            NativeMethods.Check(taskbar.SetProgressState(Handle, state));
-            if (state is 2 or 4 or 8) NativeMethods.Check(taskbar.SetProgressValue(Handle, (ulong)Math.Round(progress.Value * 10000), 10000));
+            apply(taskbar);
         }
         finally { Release(taskbar); }
-    });
+    }
 
-    public ValueTask SetBadgeAsync(string? text) => throw new NotSupportedException("Windows taskbar text badges are not available through this backend.");
+    public ValueTask SetBadgeAsync(string? text) => OnUi(() => WithTaskbar(taskbar =>
+    {
+        var icon = string.IsNullOrEmpty(text) ? 0 : WindowsBadge.Create(text);
+        try { NativeMethods.Check(taskbar.SetOverlayIcon(Handle, icon, text)); }
+        finally { if (icon != 0) WindowsBadge.DestroyIcon(icon); }
+    }));
     public ValueTask SetVisibleOnAllWorkspacesAsync(bool visible) => throw new NotSupportedException("Windows has no supported public API to pin this window across virtual desktops.");
     public ValueTask SetTitleBarStyleAsync(WindowTitleBarStyle style) => OnUi(() =>
     {
-        if (style == WindowTitleBarStyle.Overlay) throw new NotSupportedException("Windows title-bar overlay requires an application-owned non-client layout.");
         if (!Enum.IsDefined(style)) throw new ArgumentOutOfRangeException(nameof(style));
-        SetDecorationsNative(style == WindowTitleBarStyle.Default);
+        SetDecorationsNative(style != WindowTitleBarStyle.Hidden, style == WindowTitleBarStyle.Overlay);
         QueueWindowEvent(WindowEventKind.GeometryChanged);
     });
     public ValueTask SetOwnerAsync(IWindowHost? owner) => OnUi(() =>

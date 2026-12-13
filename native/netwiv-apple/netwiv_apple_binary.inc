@@ -193,7 +193,7 @@ int nw_apple_binary_activate(void *window, const char *nonce, const char *epoch,
         NSString *expectedEpoch = sink.epoch;
         __weak NWWindow *weakOwner = owner;
         __weak NWBinarySink *weakSink = sink;
-        NSString *script = [NSString stringWithFormat:@"if(this.__NETWIV_DOCUMENT_NONCE__===%@)this.__NETWIV_PREPARE_BINARY__(%@,%@);", quote(sink.nonce), quote(expectedEpoch), quote(sink.challenge)];
+        NSString *script = [NSString stringWithFormat:@"if(this." NW_SCRIPT_PREFIX "DOCUMENT_NONCE__===%@)this." NW_SCRIPT_PREFIX "PREPARE_BINARY__(%@,%@);", quote(sink.nonce), quote(expectedEpoch), quote(sink.challenge)];
         [owner.webView evaluateJavaScript:script completionHandler:^(id result, NSError *error) {
             (void)result;
             NWWindow *liveOwner = weakOwner; NWBinarySink *liveSink = weakSink;

@@ -56,6 +56,8 @@ internal sealed partial class LinuxWindow
         {
             if (parent is not LinuxWindow target || target._closed || target._parent is not null || target._owner != state._owner)
                 throw new ArgumentException("A live top-level GTK window from this session is required.", nameof(parent));
+            if (target._reservePointer != state._reservePointer)
+                throw new NotSupportedException("A child WebView cannot move between windows with different pointer lock policies.");
             ValidateChildBounds(bounds);
             state.RevokeFileDrop();
             state._callbacks.InvalidateDocument();
@@ -70,6 +72,7 @@ internal sealed partial class LinuxWindow
             {
                 ChildNative.gtk_container_remove(old._container, state._view);
                 ChildNative.gtk_overlay_add_overlay(target._container, state._view);
+                target.RaiseOverlay();
                 old._children.Remove(state); target._children.Add(state);
                 state._parent = target; state._window = target._window;
                 state.ApplyChildBounds(bounds);

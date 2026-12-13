@@ -17,7 +17,7 @@ public enum WindowInteractionCapabilities
 {
     None = 0, CursorIcon = 1, CursorVisibility = 2, CursorPosition = 4, CursorGrab = 8,
     HitTest = 16, MoveDrag = 32, ResizeDrag = 64, Attention = 128, TaskbarProgress = 256,
-    Badge = 512, Workspaces = 1024, TitleBar = 2048, Owner = 4096
+    Badge = 512, Workspaces = 1024, TitleBar = 2048, Owner = 4096, CursorConfinementRequest = 8192
 }
 
 public interface IWindowInteractionHost

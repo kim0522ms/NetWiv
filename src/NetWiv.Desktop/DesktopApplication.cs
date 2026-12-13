@@ -2,17 +2,28 @@ using System.Threading.Channels;
 
 namespace NetWiv.Desktop;
 
+/// <summary>Collects endpoint, permission and lifecycle registrations for a single application.</summary>
 public sealed class DesktopApplicationBuilder
 {
     private readonly IDesktopBackend backend;
     private bool built;
     internal DesktopApplicationBuilder(IDesktopBackend backend) => this.backend = backend;
+    /// <summary>Register handlers here before calling Build. Registration alone grants no caller access.</summary>
     public EndpointRegistry Endpoints { get; } = new();
+    /// <summary>Lists the callers that can invoke each endpoint. A matching denial takes precedence.</summary>
     public EndpointPermissions Permissions { get; } = new();
+    /// <summary>Defaults to true. Set to false for a resident application with a separate exit action.</summary>
     public bool ExitOnLastWindowClose { get; set; } = true;
+    /// <summary>Register each participant once. Build snapshots this list.</summary>
     public IList<IDesktopLifecycle> Lifecycles { get; } = new List<IDesktopLifecycle>();
+    /// <summary>Handles an approved restart plan after the native event loop stops.</summary>
     public IDesktopRestartHandler? RestartHandler { get; set; }
+    /// <summary>Optional signed update feed, checked on the configured schedule.</summary>
+    public DesktopUpdater? Updater { get; set; }
 
+    /// <summary>Freezes the endpoint and permission registries and consumes the builder.</summary>
+    /// <returns>The application that owns the selected desktop backend.</returns>
+    /// <exception cref="InvalidOperationException">The builder was consumed or the lifecycle list contains a null or duplicate participant.</exception>
     public DesktopApplication Build()
     {
         if (built) throw new InvalidOperationException("The builder has already been used.");
@@ -23,12 +34,15 @@ public sealed class DesktopApplicationBuilder
             throw new InvalidOperationException("Lifecycle participants must be non-null and registered exactly once.");
         Endpoints.Freeze();
         Permissions.Freeze();
-        return new DesktopApplication(backend, Endpoints, Permissions, ExitOnLastWindowClose, lifecycleSnapshot, RestartHandler);
+        return new DesktopApplication(backend, Endpoints, Permissions, ExitOnLastWindowClose, lifecycleSnapshot, RestartHandler)
+            { Updater = Updater };
     }
 }
 
+/// <summary>Owns the native backend and runs one desktop session on the calling main thread.</summary>
 public sealed class DesktopApplication : IDisposable
 {
+    internal DesktopUpdater? Updater { get; init; }
     private readonly IDesktopBackend backend;
     private readonly EndpointRegistry endpoints;
     private readonly EndpointPermissions permissions;
@@ -43,6 +57,9 @@ public sealed class DesktopApplication : IDisposable
         => (this.backend, this.endpoints, this.permissions, this.exitOnLastWindowClose, this.lifecycles, this.restartHandler)
             = (backend, endpoints, permissions, exitOnLastWindowClose, lifecycles, restartHandler);
 
+    /// <summary>Begins configuration without starting the event loop.</summary>
+    /// <param name="backend">The platform implementation for the current operating system.</param>
+    /// <exception cref="ArgumentNullException">The backend is null.</exception>
     public static DesktopApplicationBuilder CreateBuilder(IDesktopBackend backend)
     {
         ArgumentNullException.ThrowIfNull(backend);
@@ -50,6 +67,10 @@ public sealed class DesktopApplication : IDisposable
     }
 
     /// <summary>Runs the native event loop on the calling main thread. Startup is asynchronous after the pump is ready.</summary>
+    /// <param name="startup">Creates initial windows and starts application work after the UI pump becomes available.</param>
+    /// <exception cref="ObjectDisposedException">The application has already been disposed.</exception>
+    /// <exception cref="ArgumentNullException">The startup callback is null.</exception>
+    /// <exception cref="InvalidOperationException">Run was called twice or the session failed. Inspect the inner exception for a session failure.</exception>
     public void Run(Func<DesktopSession, ValueTask> startup)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
@@ -58,12 +79,24 @@ public sealed class DesktopApplication : IDisposable
         session = new DesktopSession(backend, endpoints, permissions, exitOnLastWindowClose, lifecycles);
         session.CanRestart = restartHandler is not null;
         var context = new DesktopBackendContext(session, startup);
+        session.Updater = Updater;
+        using var updates = CancellationTokenSource.CreateLinkedTokenSource(session.StoppingToken);
+        var polling = Updater?.CheckInterval is { } interval
+            ? Task.Run(() => Updater.RunAsync(interval, updates.Token)) : Task.CompletedTask;
         try { backend.Run(context); }
-        finally { context.Stopped(); }
+        finally
+        {
+            context.Stopped();
+            updates.Cancel();
+            polling.GetAwaiter().GetResult();
+        }
         if (session.Failure is { } error) throw new InvalidOperationException("The desktop session failed.", error);
         if (session.RestartPlan is { } plan) restartHandler!.Restart(plan);
+        else Updater?.InstallOnExit();
     }
 
+    /// <summary>Releases the backend after the event loop stops. Repeated calls have no effect.</summary>
+    /// <exception cref="InvalidOperationException">The session is still active.</exception>
     public void Dispose()
     {
         if (disposed) return;
@@ -112,6 +145,7 @@ public sealed class DesktopBackendContext
         {
             await session.StartLifecyclesAsync().ConfigureAwait(false);
             if (session.State == DesktopSessionState.Running) await startup(session).ConfigureAwait(false);
+            if (session.State == DesktopSessionState.Running) session.Updater?.ConfirmStartup();
             session.CompleteStartup();
         }
         catch (Exception error) { session.Fail(error); }
@@ -164,8 +198,10 @@ public sealed class DesktopBackendContext
     }
 }
 
+/// <summary>Coordinates live windows, document access and shutdown for one run of the application.</summary>
 public sealed partial class DesktopSession
 {
+    internal DesktopUpdater? Updater { get; set; }
     private readonly object gate = new();
     private readonly IDesktopBackend backend;
     private readonly EndpointRegistry endpoints;
@@ -181,11 +217,16 @@ public sealed partial class DesktopSession
         bool exitOnLastWindowClose = true, IReadOnlyList<IDesktopLifecycle>? lifecycles = null)
     {
         (this.backend, this.endpoints, this.permissions, this.exitOnLastWindowClose) = (backend, endpoints, permissions, exitOnLastWindowClose);
+        endpointDispatcher = new EndpointDispatcher(endpoints, permissions, StoppingToken);
         this.lifecycleParticipants = lifecycles ?? [];
     }
+    /// <summary>Current lifecycle state. A running session can admit new windows.</summary>
     public DesktopSessionState State { get { lock (gate) return state; } }
+    /// <summary>The recorded session error, or null when no failure has been recorded.</summary>
     public Exception? Failure { get { lock (gate) return failure; } }
+    /// <summary>Schedules work on the owning event-loop thread once startup has begun.</summary>
     public IUiDispatcher Dispatcher => dispatcher ?? throw new InvalidOperationException("The session has not started.");
+    /// <summary>Base URI assigned by the backend for local resources. Available after session startup.</summary>
     public Uri LocalAssetBase => localBase ?? throw new InvalidOperationException("The session has not started.");
 
     internal void Start(QueuedUiDispatcher ui, Uri assetBase)
@@ -200,10 +241,21 @@ public sealed partial class DesktopSession
         }
     }
 
+    /// <summary>Creates a top-level window and its primary WebView through the UI dispatcher.</summary>
+    /// <param name="window">Provide a unique ID and positive dimensions.</param>
+    /// <param name="webView">Primary view settings. Omitting these uses the default WebView options.</param>
+    /// <param name="beforeAdmission">Cancels queued work before the dispatcher admits it.</param>
+    /// <returns>The window attached to its native host.</returns>
+    /// <exception cref="ArgumentException">The window ID is blank or already in use.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Dimensions, state, effect or close timeout are invalid.</exception>
+    /// <exception cref="NotSupportedException">The backend cannot apply the requested focus policy.</exception>
+    /// <exception cref="InvalidOperationException">The session is not running or stopped during creation.</exception>
     public async ValueTask<DesktopWindow> CreateWindowAsync(WindowOptions window, WebViewOptions? webView = null,
         CancellationToken beforeAdmission = default)
     {
         ArgumentNullException.ThrowIfNull(window);
+        if (window.EnableCursorConfinement && !backend.SupportsCursorConfinement)
+            throw new NotSupportedException("This backend does not support asynchronous cursor confinement.");
         if ((!window.InitiallyFocused || !window.Focusable) && !backend.SupportsWindowFocusPolicy)
             throw new NotSupportedException("The backend does not support initial activation or focusability policies.");
         ArgumentException.ThrowIfNullOrWhiteSpace(window.Id);
@@ -229,6 +281,7 @@ public sealed partial class DesktopSession
                 await owned.CloseAsync().ConfigureAwait(false);
                 throw new InvalidOperationException("The session stopped during window creation.");
             }
+            owned.WebView.ObserveAssets(view);
             return owned;
         }
         catch (Exception error)
@@ -312,7 +365,8 @@ public sealed partial class DesktopSession
     internal void End()
     {
         BeginStopping();
-        CloseBackendResources();
+        try { endpointDispatcher.Dispose(); }
+        catch (AggregateException error) { RecordFailure(error); }
         dispatcher?.Stop();
         lock (gate) { state = DesktopSessionState.Stopped; windows.Clear(); }
     }

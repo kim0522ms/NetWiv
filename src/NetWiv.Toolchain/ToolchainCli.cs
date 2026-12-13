@@ -14,7 +14,7 @@ public static class ToolchainCli
                     "netwiv build [--directory <app>] [--config <file>] [--rid win-x64|linux-x64|osx-arm64] [--aot | --framework-dependent] [--output <directory>]\n" +
                     "netwiv bundle [--directory <app>] [--config <file>] [--formats <comma-separated-formats>] [--aot | --framework-dependent] [--publish-directory <directory>] [--output <directory>] [--no-sign]\n" +
                     "netwiv plugin init <directory> [--name <identifier>] [--id <reverse-DNS>] [--version <package-version>] [--framework-source <directory>]\n" +
-                    "netwiv plugin install <name> --entry <RegistrationType> [--directory <app>] [--package <id> --version <version> | --project <csproj>]\n" +
+                    "netwiv plugin install <name> --entry <RegistrationType> [--directory <app>] [--package <id> [--version <version>] | --project <csproj>]\n" +
                     "netwiv plugin remove <name> [--directory <app>]\n" +
                     "netwiv permissions author --endpoint <id> --effect allow|deny [--origin local|origin] [--output <file>]\n" +
                     "netwiv permissions inspect|compile <policy.json> [--contract <endpoints.schema.json>] [--output <file>]\n" +

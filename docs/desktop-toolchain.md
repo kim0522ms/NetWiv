@@ -223,7 +223,14 @@ macOS의 실제 실행 검증은 ad-hoc 서명으로 수행했다. `deployment.m
 
 `plugin install <name> --entry Namespace.Registration` adds an explicit package
 (`--package` and literal `--version`) or project (`--project`) reference to the
-configured host. `plugin remove <name>` removes that CLI-owned declaration.
+configured host. With central package management, omit `--version` to use
+an existing central version, including conditional versions. A conflicting
+explicit version fails. For a new package, supply `--version` and the CLI
+adds a project-local `PackageVersion`. Shared `Directory.Packages.props`
+files stay unchanged. `plugin remove <name>` removes only that CLI-owned
+reference and its local version. The editor reads UTF-8 or BOM-marked UTF-16,
+literal project references and paths rooted at `$(MSBuildProjectDirectory)`
+or `$(MSBuildThisFileDirectory)`. It does not execute MSBuild expressions.
 Registration is generated as direct C# calls; normal build/restore resolves the
 reference. No guest permissions are granted. Generated starters call
 `InstalledPlugins.Install(builder)` once and dispose its returned asynchronous

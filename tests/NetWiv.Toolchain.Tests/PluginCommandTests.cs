@@ -13,6 +13,8 @@ internal static class PluginCommandTests
             ("plugin editing rejects conflicting references and modified ownership without writes", Conflicts),
             ("plugin project references escape literal paths and reject duplicate/self references", ProjectReferences),
             ("plugin editing rejects malformed XML declarations and read-only projects", InvalidProjects),
+            ("central plugin versions preserve shared conditions and remove only local additions", CentralVersions),
+            ("UTF-16 projects and project-relative MSBuild paths retain their meaning", ProjectFormat),
             ("concurrent plugin edits serialize without losing either owned registration", ConcurrentEdits)
         };
         foreach (var test in tests) { test.Run(); Console.WriteLine("PASS " + test.Name); }
@@ -66,6 +68,44 @@ internal static class PluginCommandTests
             PluginCommands.Remove(app, "source");
             Check(!XDocument.Load(Path.Combine(app, "App.csproj")).Descendants("ProjectReference").Any());
         }
+        void CentralVersions()
+        {
+            var app = App("plugin-central");
+            var path = Path.Combine(app, "App.csproj");
+            var props = Path.Combine(app, "Directory.Packages.props");
+            File.WriteAllText(props, """
+                <Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+                <ItemGroup>
+                  <PackageVersion Include="One.Plugin" Version="1.2.3" Condition="'$(TargetFramework)'=='net8.0'" />
+                  <PackageVersion Include="One.Plugin" Version="2.0.0" Condition="'$(TargetFramework)'!='net8.0'" />
+                </ItemGroup></Project>
+                """);
+            var before = File.ReadAllBytes(props);
+            RejectUnchanged(app, () => PluginCommands.Install(app, "one", "One.Entry", "One.Plugin", "2.0.0", null));
+            PluginCommands.Install(app, "one", "One.Entry", "One.Plugin", null, null);
+            PluginCommands.Install(app, "two", "Two.Entry", "Two.Plugin", "3.0.0", null);
+            RejectUnchanged(app, () => PluginCommands.Install(app, "three", "Three.Entry", "TWO.PLUGIN", "3.0.0", null));
+            var group = XDocument.Load(path).Descendants("ItemGroup").Single(item => item.Attribute("Label") is not null);
+            Check(group.Elements("PackageReference").Count() == 2 && group.Elements("PackageReference").All(item => item.Attribute("Version") is null));
+            Check(group.Elements("PackageVersion").Single().Attribute("Version")!.Value == "3.0.0");
+            PluginCommands.Remove(app, "two");
+            Check(!XDocument.Load(path).Descendants("PackageVersion").Any());
+            PluginCommands.Remove(app, "one");
+            Check(File.ReadAllBytes(props).AsSpan().SequenceEqual(before));
+            Check(!XDocument.Load(path).Descendants("NetWivPluginName").Any());
+        }
+        void ProjectFormat()
+        {
+            var app = App("plugin-encoding");
+            var path = Path.Combine(app, "App.csproj");
+            File.WriteAllText(path, File.ReadAllText(path).Replace("</ItemGroup>", "<ProjectReference Include=\"$(MSBuildThisFileDirectory)Other.csproj\"/></ItemGroup>"), System.Text.Encoding.Unicode);
+            var plugin = Path.Combine(app, "Other.csproj");
+            File.WriteAllText(plugin, "<Project/>");
+            RejectUnchanged(app, () => PluginCommands.Install(app, "other", "Other.Entry", null, null, plugin));
+            PluginCommands.Install(app, "example", "Example.Entry", "Example.Plugin", "1.2.3", null);
+            PluginCommands.Remove(app, "example");
+            Check(File.ReadAllBytes(path).AsSpan().StartsWith(System.Text.Encoding.Unicode.Preamble));
+        }
         void InvalidProjects()
         {
             foreach (var text in new[] { "<Project", "<!DOCTYPE Project [<!ENTITY x 'value'>]><Project Sdk=\"Microsoft.NET.Sdk\">&x;</Project>", "<Project/>" })
@@ -73,10 +113,6 @@ internal static class PluginCommandTests
                 var app = App("plugin-invalid-" + Guid.NewGuid().ToString("N")); File.WriteAllText(Path.Combine(app, "App.csproj"), text);
                 RejectUnchanged(app, () => PluginCommands.Install(app, "bad", "Bad.Entry", "Bad.Plugin", "1.2.3", null));
             }
-            var central = App("plugin-central");
-            var document = XDocument.Load(Path.Combine(central, "App.csproj"));
-            document.Root!.Add(new XElement("PropertyGroup", new XElement("ManagePackageVersionsCentrally", "true"))); document.Save(Path.Combine(central, "App.csproj"));
-            RejectUnchanged(central, () => PluginCommands.Install(central, "bad", "Bad.Entry", "Bad.Plugin", "1.2.3", null));
             var readOnly = App("plugin-readonly"); var path = Path.Combine(readOnly, "App.csproj");
             var attributes = File.GetAttributes(path);
             try { File.SetAttributes(path, attributes | FileAttributes.ReadOnly); RejectUnchanged(readOnly, () => PluginCommands.Install(readOnly, "bad", "Bad.Entry", "Bad.Plugin", "1.2.3", null)); }

@@ -102,6 +102,7 @@ static void VerifySource(string scope, string payload, string temporary)
     Assert(!xml.Descendants(ns + "CustomAction").Any(element => element.Attribute("Id")?.Value.StartsWith("Integration", StringComparison.Ordinal) == true), "native MSI registration");
     var script = DesktopBundler.RenderNsis(config, payload, "Fixture.exe", Path.Combine(temporary, "setup.exe"));
     Assert(script.Contains("RecoverySha256", StringComparison.Ordinal) && script.Contains(".app-recovery.exe", StringComparison.Ordinal), "NSIS owned recovery package and digest");
+    Assert(!script.Contains("Get-FileHash", StringComparison.OrdinalIgnoreCase), "NSIS hashing must not require PowerShell utility modules");
     Assert(xml.Descendants(ns + "MajorUpgrade").Single().Attribute("Schedule")?.Value == "afterInstallInitialize", "previous MSI removal is in the rollback transaction");
     Assert(xml.Descendants(ns + "RegistrySearch").Any(value => value.Attribute("Id")?.Value == "AlternateInstallPath"), "cross-brand MSI install path lookup");
     Assert(script.Contains("EnumRegValue $0 " + hive, StringComparison.Ordinal), "occupied values checked regardless of registry type");

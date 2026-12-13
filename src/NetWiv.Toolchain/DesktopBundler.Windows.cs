@@ -9,6 +9,11 @@ public static partial class DesktopBundler
 {
     public static string RenderNsis(DesktopConfiguration config, string payload, string binary, string output)
     {
+        // Escape PowerShell variables for NSIS. Hash without loading modules from the caller's PSModulePath.
+        const string hashInstaller = "$$ErrorActionPreference=[System.Management.Automation.ActionPreference]::Stop; " +
+            "$$stream=[IO.File]::OpenRead($$env:UPDATE_INSTALL_SOURCE); " +
+            "try { $$sha=[Security.Cryptography.SHA256]::Create(); try { $$hash=$$sha.ComputeHash($$stream) } " +
+            "finally { $$sha.Dispose() } } finally { $$stream.Dispose() }; [Console]::Write(([BitConverter]::ToString($$hash) -replace [char]45))";
         ValidateInstallerName(Product(config));
         var identifier = WindowsInstallerIdentifier(config);
         var options = config.Deployment.Windows;
@@ -119,8 +124,7 @@ path_length_ok:
   ; Hash the signed installer before changing an existing installation.
   System::Call 'kernel32::SetEnvironmentVariableW(w "UPDATE_INSTALL_SOURCE", w "$EXEPATH") i.r0'
   StrCmp $0 0 digest_failed
-  ; Avoid loading PowerShell modules from the caller's environment.
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$stream=[IO.File]::OpenRead($$env:UPDATE_INSTALL_SOURCE); $$hash=[Security.Cryptography.SHA256]::Create().ComputeHash($$stream); $$stream.Dispose(); [Console]::Write(([BitConverter]::ToString($$hash) -replace [char]45))"'
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "{hashInstaller}"'
   Pop $0
   Pop $R9
   StrCmp $0 0 0 digest_failed

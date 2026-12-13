@@ -3,6 +3,14 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using NetWiv.Desktop;
 
+if (OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("NETWIV_TEST_INSTALLER_EXIT") is { } exit)
+{
+    var recovery = args is ["/S", ..];
+    File.AppendAllText(Environment.GetEnvironmentVariable("UPDATE_RESULT") + ".calls", recovery ? "R" : "I");
+    Environment.ExitCode = recovery ? 0 : int.Parse(exit, System.Globalization.CultureInfo.InvariantCulture);
+    return;
+}
+
 if (args is ["--print-bootstrap"] or ["--print-bootstrap-binary"])
 {
     using var fixture = new Fixture();

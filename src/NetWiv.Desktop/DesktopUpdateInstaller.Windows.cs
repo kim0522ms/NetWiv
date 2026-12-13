@@ -9,6 +9,13 @@ internal sealed partial class DesktopUpdateInstaller
     [SupportedOSPlatform("windows")]
     internal void ScheduleWindows(string path, string executable, bool restart)
     {
+        using var worker = Process.Start(CreateWindowsWorker(path, executable, restart))
+            ?? throw new IOException("The update worker did not start.");
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal ProcessStartInfo CreateWindowsWorker(string path, string executable, bool restart)
+    {
         var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"))
         {
             CreateNoWindow = true,
@@ -30,7 +37,7 @@ internal sealed partial class DesktopUpdateInstaller
             start.Environment["UPDATE_RECOVERY"] = Path.Combine(Path.GetDirectoryName(executable)!, ".app-recovery.exe");
             start.Environment["UPDATE_BACKUP_SHA"] = hash;
         }
-        using var worker = Process.Start(start) ?? throw new IOException("The update worker did not start.");
+        return start;
     }
 
     [SupportedOSPlatform("windows")]
@@ -65,7 +72,9 @@ internal sealed partial class DesktopUpdateInstaller
         function Open-VerifiedPackage($path, $expected) {
             $file = [IO.File]::OpenRead($path)
             try {
-                $digest = (Get-FileHash -InputStream $file -Algorithm SHA256).Hash
+                $sha256 = [Security.Cryptography.SHA256]::Create()
+                try { $digest = [BitConverter]::ToString($sha256.ComputeHash($file)).Replace('-', '') }
+                finally { $sha256.Dispose() }
                 if ($digest -ne $expected) { throw 'Installer checksum mismatch.' }
                 return $file
             } catch { $file.Dispose(); throw }

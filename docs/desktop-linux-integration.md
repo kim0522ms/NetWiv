@@ -79,9 +79,11 @@ test establishes the protocol request and removal only.
 
 On native Wayland, `GetCapabilitiesAsync` omits `Position`, `AlwaysOnTop` and
 `Focusable`. The interaction capabilities omit `Workspaces` and absolute cursor
-placement. Global movement, centering, forced topmost placement, explicit
-workspace assignment, and nondefault focus policies are rejected. Use the
-compositor's placement, a pointer-initiated move or resize, and size/state
-restoration. A tray popup requiring a global anchor must check the position
-capability first. An X11 session has its own capabilities and can expose global
-positions. The backend never switches display protocols automatically.
+placement. Global movement, centering, forced topmost placement, pinning to all
+workspaces and nondefault focus policies are rejected. Use the compositor's
+placement, a pointer-initiated move or resize, and size/state restoration.
+On Sway, the Linux backend can [move a single owned window to a numbered
+workspace](desktop-wayland-placement.ko.md). For tray menus, use the panel
+instead of a global popup anchor. An X11 session has its own capabilities and
+can expose global positions. The backend never switches display protocols
+automatically.

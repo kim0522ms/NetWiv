@@ -870,7 +870,7 @@ try
             var sdk = Path.Combine(RepositoryRoot(), "src", "NetWiv.Desktop.Sdk");
             if (desktop)
             {
-                PrepareDesktopPackageFixture(app);
+                PrepareDesktopPackageFixture(app, verifyBundleIdentity: OperatingSystem.IsMacOS());
                 if (args.Contains("--linux-upgrade-recovery")) LinuxPackageLifecycleTests.Prepare(app);
             }
             else
@@ -1029,7 +1029,7 @@ static void WriteSyntheticIcon(string path)
     for (var pixel = 0; pixel < 256; pixel++) writer.Write(0xff884422u);
     writer.Write(new byte[64]);
 }
-static void PrepareDesktopPackageFixture(string application, string? host = null, string? assets = null)
+static void PrepareDesktopPackageFixture(string application, string? host = null, string? assets = null, bool verifyBundleIdentity = false)
 {
     var path = Path.Combine(host ?? application, "Program.cs");
     var profile = JsonSerializer.Serialize(Path.Combine(application, "webview-profile"));
@@ -1042,7 +1042,8 @@ static void PrepareDesktopPackageFixture(string application, string? host = null
     if (!source.Contains(creation, StringComparison.Ordinal)) throw new InvalidOperationException("The generated starter changed; update its real desktop package fixture.");
     source = source.Replace(creation, creation + "\n            try\n            {\n                var receipt = await Completion.Task.WaitAsync(TimeSpan.FromSeconds(30));\n                if (receipt != \"Hello World\") throw new InvalidOperationException(\"Packaged frontend IPC failed.\");\n            }\n            finally { await session.StopAsync(); }", StringComparison.Ordinal);
     source += "\ninternal static class PackageProbe\n{\n    [DesktopEndpoint(\"package.ack\")]\n    public static string Acknowledge(string value) { Program.Completion.TrySetResult(value); return value; }\n}\n";
-    if (OperatingSystem.IsMacOS())
+    // Only the .app launcher test needs the branded native library and probe argument.
+    if (verifyBundleIdentity)
     {
         source = source.Replace("var builder = DesktopApplication.CreateBuilder(backend);", "PackageBundleProbe.Verify();\n        var builder = DesktopApplication.CreateBuilder(backend);", StringComparison.Ordinal)
             .Replace("finally { installedPlugins?.DisposeAsync().AsTask().GetAwaiter().GetResult(); }", "finally { installedPlugins?.DisposeAsync().AsTask().GetAwaiter().GetResult(); }\n        PackageBundleProbe.Complete();", StringComparison.Ordinal);

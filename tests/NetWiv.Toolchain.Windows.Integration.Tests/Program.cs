@@ -204,6 +204,13 @@ static async Task VerifyLifecycle(string format, string temporary, string payloa
         Assert(installResult == 0, "installer succeeded: " + installResult);
         installed = true;
         Assert(File.Exists(Path.Combine(install, "Fixture.exe")), "payload installed");
+        if (format == "nsis")
+        {
+            var expected = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(artifact));
+            var recovery = Path.Combine(install, ".app-recovery.exe");
+            Assert(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(recovery)).SequenceEqual(expected), "recovery installer matches source");
+            Assert((string?)Read(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + identity + ".desktop", "RecoverySha256") == Convert.ToHexString(expected), "registered recovery digest matches source");
+        }
         var notification = WindowsNotificationShortcut.Read(File.ReadAllBytes(notificationLink));
         Assert(notification.ApplicationId == identity && notification.Target == Path.Combine(install, "Fixture.exe") && notification.Arguments == config.Deployment.Windows.CommandLine, "installed native ShellLink AUMID, target and literal arguments");
         Assert((string?)Read(candidates, identity + ".Open") == "", "file candidate installed");

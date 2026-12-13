@@ -118,13 +118,18 @@ path_length_ok:
   SetRegView 64
   ; Hash the signed installer before changing an existing installation.
   System::Call 'kernel32::SetEnvironmentVariableW(w "UPDATE_INSTALL_SOURCE", w "$EXEPATH") i.r0'
-  StrCmp $0 0 upgrade_failed
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "[Console]::Write((Get-FileHash -LiteralPath $$env:UPDATE_INSTALL_SOURCE -Algorithm SHA256).Hash)"'
+  StrCmp $0 0 digest_failed
+  ; Avoid loading PowerShell modules from the caller's environment.
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$stream=[IO.File]::OpenRead($$env:UPDATE_INSTALL_SOURCE); $$hash=[Security.Cryptography.SHA256]::Create().ComputeHash($$stream); $$stream.Dispose(); [Console]::Write(([BitConverter]::ToString($$hash) -replace [char]45))"'
   Pop $0
   Pop $R9
-  StrCmp $0 0 0 upgrade_failed
+  StrCmp $0 0 0 digest_failed
   StrLen $0 $R9
-  IntCmp $0 64 0 upgrade_failed upgrade_failed
+  IntCmp $0 64 digest_ready
+digest_failed:
+  SetErrorLevel 3
+  Abort "Could not hash the recovery installer."
+digest_ready:
   ; A file-scoped uninstaller knows the previous payload, including files removed in this release.
   ReadRegStr $0 {hive} "{key}" "InstallLocation"
   StrCmp $0 "" links_clean
@@ -152,9 +157,12 @@ links_clean:
   SetOutPath "$INSTDIR"
   File /r "{EscapeNsisFilePath(payload)}\*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
-  CopyFiles /SILENT "$EXEPATH" "$INSTDIR\{recovery}"
   IfErrors upgrade_failed
-  IfFileExists "$INSTDIR\{recovery}" 0 upgrade_failed
+  System::Call 'kernel32::CopyFileW(w "$EXEPATH", w "$INSTDIR\{recovery}", i 1) i.r0'
+  StrCmp $0 1 recovery_ready
+  SetErrorLevel 4
+  Abort "Could not save the recovery installer."
+recovery_ready:
 {shortcuts}
   WriteRegDWORD {hive} "{key}" "FileScopedUninstall" 1
   WriteRegStr {hive} "{key}" "RecoverySha256" "$R9"

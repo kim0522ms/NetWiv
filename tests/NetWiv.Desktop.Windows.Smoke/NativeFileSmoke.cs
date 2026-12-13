@@ -25,12 +25,14 @@ internal static partial class Program
         {
             app.Run(async session =>
             {
+                WebViewOptions NativeFileOptions(string page) => DragPage(new Uri(session.LocalAssetBase, page));
+
                 try
                 {
                     Console.WriteLine("Native file drag: creating composition view");
                     DesktopWindow window = await session.CreateWindowAsync(new WindowOptions
-                    { Id = "native-files", Width = 650, Height = 420, Position = new PhysicalPoint(120, 120) }, NativeFileOptions());
-                    await ReadInputReport(reports.Reader, "ready");
+                    { Id = "native-files", Width = 650, Height = 420, Position = new PhysicalPoint(120, 120) }, NativeFileOptions("main.html"));
+                    await ReadInputReport(reports.Reader, "ready:/main.html");
                     Console.WriteLine("Native file drag: composition document ready");
                     window.WebView.FileDrag += change => events.Writer.TryWrite(change);
                     if (!(await window.WebView.GetInputCapabilitiesAsync()).HasFlag(WebViewInputCapabilities.NativeFileDrop))
@@ -99,12 +101,12 @@ internal static partial class Program
                     await NativeDragFixture.OnSourceThread(() => NativeDragFixture.Drag(handle, paths, expectedEffect: 0));
                     await navigated.Task.WaitAsync(TimeSpan.FromSeconds(5));
                     window.WebView.FileDrag -= RevokeNavigation;
-                    await ReadInputReport(reports.Reader, "ready");
+                    await ReadInputReport(reports.Reader, "ready:/next.html");
                     while (events.Reader.TryRead(out FileDragEvent? change))
                         if (change.Kind == FileDragKind.Dropped) throw new InvalidOperationException("Navigation admitted an old native drag.");
 
-                    DesktopWebView child = await window.CreateWebViewAsync("drop-child", NativeFileOptions(), new LogicalRect(200, 20, 300, 300));
-                    await ReadInputReport(reports.Reader, "ready");
+                    DesktopWebView child = await window.CreateWebViewAsync("drop-child", NativeFileOptions("child.html"), new LogicalRect(200, 20, 300, 300));
+                    await ReadInputReport(reports.Reader, "ready:/child.html");
                     var childEvents = Channel.CreateUnbounded<FileDragEvent>();
                     var parentDrops = 0;
                     void Observe(DesktopWebView view, FileDragEvent change)
@@ -122,8 +124,8 @@ internal static partial class Program
                     await AssertNativeDrop(childEvents.Reader, paths, FileDragKind.Dropped);
                     DesktopWindow destination = await session.CreateWindowAsync(new WindowOptions
                     { Id = "drop-destination", Width = 650, Height = 420, Position = new PhysicalPoint(160, 160) },
-                        NativeFileOptions() with { ExternalDrop = ExternalDropMode.Disabled });
-                    await ReadInputReport(reports.Reader, "ready");
+                        NativeFileOptions("destination.html") with { ExternalDrop = ExternalDropMode.Disabled });
+                    await ReadInputReport(reports.Reader, "ready:/destination.html");
                     await child.ReparentAsync(destination, new LogicalRect(200, 20, 300, 300));
                     if (parentDrops != 1) throw new InvalidOperationException("Initial parent missed or duplicated a drop.");
                     window.FileDrag += (view, _) => { if (view == child) throw new InvalidOperationException("Stale parent received drag."); };
@@ -176,8 +178,9 @@ internal static partial class Program
         finally { Directory.Delete(directory, true); }
     }
 
-    private static WebViewOptions NativeFileOptions() => new()
+    private static WebViewOptions DragPage(Uri source) => new()
     {
+        Source = source,
         ExternalDrop = ExternalDropMode.NativeFiles,
         ResourceHandler = (request, _) =>
         {
@@ -192,7 +195,9 @@ internal static partial class Program
                 window.domDrops=0;document.addEventListener('dragover',event=>event.preventDefault());
                 document.addEventListener('drop',event=>{event.preventDefault();window.domDrops++;report('browser:'+event.dataTransfer.files.length);});
                 document.addEventListener('pointerdown',event=>{if(event.pointerType!=='mouse')report('pointer:'+event.pointerType);});
-                document.querySelector('#click').onclick=()=>report('click');await report('ready');</script>
+                document.querySelector('#click').onclick=()=>report('click');
+                if(document.readyState!=='complete')await new Promise(resolve=>window.addEventListener('load',resolve,{once:true}));
+                await report('ready:'+location.pathname);</script>
                 """)));
         }
     };

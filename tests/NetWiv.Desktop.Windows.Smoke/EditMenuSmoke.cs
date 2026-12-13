@@ -65,6 +65,13 @@ internal static partial class EditMenuSmoke
         var menus = services.Menus;
         var fallback = await session.Dispatcher.InvokeAsync(() =>
         {
+            foreach (var action in new[] { MenuAction.HideOthers, MenuAction.ShowAll, MenuAction.Services })
+            {
+                if (menus.SupportedActions.Contains(action)) throw new InvalidOperationException($"Windows advertised {action}.");
+                try { menus.CreateItem(new() { Text = action.ToString(), Action = action }); }
+                catch (NotSupportedException) { continue; }
+                throw new InvalidOperationException($"Windows accepted {action}.");
+            }
             if (!menus.SupportsApplicationMenu) throw new InvalidOperationException("Windows dispatcher did not advertise application menus.");
             var menu = menus.CreateMenu();
             menu.SetItems(menus.CreateItem(new() { Text = "Fullscreen", Action = MenuAction.Fullscreen }),

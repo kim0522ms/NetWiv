@@ -40,6 +40,17 @@ app.Run(async session =>
         Check(await session.Dispatcher.InvokeAsync(() =>
                 services.Menus.SupportedActions.Contains(MenuAction.BringAllToFront) == (services.DisplayBackend == "GdkX11Display")),
             "BringAllToFront availability follows the selected X11 backend");
+        await session.Dispatcher.InvokeAsync(() =>
+        {
+            foreach (var action in new[] { MenuAction.HideOthers, MenuAction.ShowAll, MenuAction.Services })
+            {
+                Check(!services.Menus.SupportedActions.Contains(action), $"Linux excludes {action}");
+                try { services.Menus.CreateItem(new() { Text = action.ToString(), Action = action }); }
+                catch (NotSupportedException) { continue; }
+                throw new InvalidOperationException($"Linux accepted {action}.");
+            }
+            return true;
+        });
         PortalResultOwnershipChecks.Verify(Check);
         if (protocolFixture is not null) await protocolFixture.VerifyAsync(session, services, ProbePublicCallback);
         var image = new PixelBuffer(2, 1, new byte[] { 255, 0, 0, 255, 0, 128, 255, 64 });
@@ -148,6 +159,21 @@ app.Run(async session =>
         await LinuxAboutChecks.VerifyAsync(session, services, Check);
         await LinuxHideChecks.VerifyAsync(session, services, first, second, Check);
 
+        var openPath = Path.GetTempFileName();
+        try
+        {
+            IOpenWithDialog openWith = services;
+            var pending = openWith.ShowOpenWithDialogAsync(openPath, (INativeWindowHandle)first.Host).AsTask();
+            var chooser = await FindDialog(session, "Open With");
+            await session.Dispatcher.InvokeAsync(() =>
+            {
+                Check(TestNative.g_type_check_instance_is_a(chooser, TestNative.gtk_app_chooser_dialog_get_type()) != 0, "GTK Open With uses the native application chooser");
+                TestNative.gtk_dialog_response(chooser, -6);
+                return true;
+            });
+            await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally { File.Delete(openPath); }
         var message = services.ShowMessageDialogAsync(new MessageDialogOptions { Title = "Synthetic message", Message = "Synthetic content", Buttons = MessageDialogButtons.YesNoCancel, YesLabel = "Continue", NoLabel = "Stop", CancelLabel = "Leave" }, (INativeWindowHandle)first.Host).AsTask();
         var dialog = await FindDialog(session, "Synthetic message");
         await session.Dispatcher.InvokeAsync(() =>
@@ -371,6 +397,7 @@ internal static partial class TestNative
     [LibraryImport("libgtk-3.so.0")] internal static partial void gtk_widget_show(nint widget);
     [LibraryImport("libgtk-3.so.0")] internal static partial nint gtk_window_list_toplevels();
     [LibraryImport("libgtk-3.so.0")] internal static partial nint gtk_window_get_title(nint widget);
+    [LibraryImport("libgtk-3.so.0")] internal static partial nuint gtk_app_chooser_dialog_get_type();
     [LibraryImport("libgtk-3.so.0")] internal static partial void gtk_dialog_response(nint widget, int response);
     [LibraryImport("libglib-2.0.so.0")] internal static partial void g_list_free(nint list);
     [LibraryImport("libX11.so.6")] private static partial nint XOpenDisplay(nint name);

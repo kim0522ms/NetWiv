@@ -18,6 +18,14 @@ if (args.Contains("--images"))
     Console.WriteLine($"PASS: {count} Windows image decoding checks");
     return;
 }
+Check.Throws<ArgumentException>(() => OpenWithFile.Validate("relative.txt"));
+Check.Throws<ArgumentException>(() => OpenWithFile.Validate("https://example.invalid/file"));
+Check.Throws<ArgumentException>(() => OpenWithFile.Validate(Path.GetTempPath() + "\0.txt"));
+Check.Throws<FileNotFoundException>(() => OpenWithFile.Validate(Path.GetTempPath()));
+Check.Throws<FileNotFoundException>(() => OpenWithFile.Validate(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())));
+var existing = Path.GetTempFileName();
+try { Check.That(OpenWithFile.Validate(existing) == Path.GetFullPath(existing), "Open With preserves an existing file."); }
+finally { File.Delete(existing); }
 GraphTests.Run(dispatcher);
 var standalone = new QueuedUiDispatcher(static () => { });
 foreach (var driver in new IMenuDriver[] { new WindowsMenuDriver(dispatcher: standalone), new LinuxMenuDriver(standalone, x11: true) })

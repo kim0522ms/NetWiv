@@ -96,7 +96,9 @@ supports button, tracking and coordinate events plus all three policies.
 Keyboard activation of the AppKit status button emits `KeyboardActivate` at
 the icon center. The primary-and-context policy opens the current menu.
 Linux AppIndicator uses the desktop's default policy. The opt-in X11 backend
-offers button events and click policy on XEmbed panels.
+offers button events and click policy on XEmbed panels. It also reports pointer
+entry, motion and exit on the icon and distinguishes key activation when the
+panel gives the icon focus. Check the [interaction flags](../../docs/desktop-linux-integration.md).
 Tray title text is unsupported. Window-bound menu roles cannot be
 attached to a tray. Global shortcut reservation is atomic per batch. A bounded
 `WH_KEYBOARD_LL` handler reports press and matching key release, ignores repeats,
@@ -150,6 +152,24 @@ and 32768 pixels per dimension. Windows and macOS also validate decompressed
 PNG row lengths, filter values and Adam7 pass extents before OS decoding;
 this is not a CRC/chunk-order validator or full PNG conformance check. Exact
 synthetic tests cover untagged samples, not every embedded color profile.
+
+The .NET host can present **Open With** on Windows and Linux. Given an
+`IDesktopServices services`, a desktop window and a trusted absolute file path:
+
+```csharp
+if (services is IOpenWithDialog chooser)
+    await chooser.ShowOpenWithDialogAsync(filePath, (INativeWindowHandle)window.Host);
+```
+
+Pass one existing file. Relative paths, directories and URLs are rejected.
+The parent is optional. `beforeAdmission` cancels a queued request. Once the OS
+takes over, use the dialog's Cancel button. A normal return includes dismissal
+and does not prove that another app opened the file. Windows uses
+[SHOpenWithDialog](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shopenwithdialog)
+with `OAIF_EXEC`. GTK uses [GtkAppChooserDialog](https://docs.gtk.org/gtk3/ctor.AppChooserDialog.new.html)
+and [GAppInfo.launch](https://docs.gtk.org/gio/method.AppInfo.launch.html) on confirmation.
+The SDK does not register a default handler or expose a guest endpoint.
+Windows and Linux reject `MenuAction.Services`, `HideOthers` and `ShowAll`.
 
 Windows file dialogs support single/multiple files and folders, and save paths;
 message dialogs return typed button roles and accept optional role-specific

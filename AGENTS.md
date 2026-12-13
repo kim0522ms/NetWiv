@@ -79,7 +79,11 @@ and npm identifiers use lowercase `netwiv`.
   packaged assets or native execution remain explicit blockers.
 - macOS x64 is excluded from official CI and distribution. Do not restore Intel
   acceptance without a user scope change.
-- Mobile, updater runtime and expanded distribution notarization are excluded.
+- The signed desktop updater is in scope for the independent .NET product.
+  Apps opt in through `DesktopApplicationBuilder.Updater`. Support automatic and
+  manual updates with `DesktopUpdater` and signed feeds from `netwiv update-feed`.
+  Follow the [platform installation and recovery rules](docs/desktop-update-lifecycle.md).
+- Mobile and expanded distribution notarization are excluded.
   Do not schedule them as deferred milestones or release blockers.
 - Managed publishing is the default; `--aot` selects NativeAOT and cannot combine
   with `--framework-dependent`. Publish and execute AOT on the affected OS.

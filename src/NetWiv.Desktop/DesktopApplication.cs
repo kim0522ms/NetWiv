@@ -12,6 +12,8 @@ public sealed class DesktopApplicationBuilder
     public bool ExitOnLastWindowClose { get; set; } = true;
     public IList<IDesktopLifecycle> Lifecycles { get; } = new List<IDesktopLifecycle>();
     public IDesktopRestartHandler? RestartHandler { get; set; }
+    /// <summary>Optional signed update feed, checked on the configured schedule.</summary>
+    public DesktopUpdater? Updater { get; set; }
 
     public DesktopApplication Build()
     {
@@ -23,12 +25,14 @@ public sealed class DesktopApplicationBuilder
             throw new InvalidOperationException("Lifecycle participants must be non-null and registered exactly once.");
         Endpoints.Freeze();
         Permissions.Freeze();
-        return new DesktopApplication(backend, Endpoints, Permissions, ExitOnLastWindowClose, lifecycleSnapshot, RestartHandler);
+        return new DesktopApplication(backend, Endpoints, Permissions, ExitOnLastWindowClose, lifecycleSnapshot, RestartHandler)
+            { Updater = Updater };
     }
 }
 
 public sealed class DesktopApplication : IDisposable
 {
+    internal DesktopUpdater? Updater { get; init; }
     private readonly IDesktopBackend backend;
     private readonly EndpointRegistry endpoints;
     private readonly EndpointPermissions permissions;
@@ -58,10 +62,20 @@ public sealed class DesktopApplication : IDisposable
         session = new DesktopSession(backend, endpoints, permissions, exitOnLastWindowClose, lifecycles);
         session.CanRestart = restartHandler is not null;
         var context = new DesktopBackendContext(session, startup);
+        session.Updater = Updater;
+        using var updates = CancellationTokenSource.CreateLinkedTokenSource(session.StoppingToken);
+        var polling = Updater?.CheckInterval is { } interval
+            ? Task.Run(() => Updater.RunAsync(interval, updates.Token)) : Task.CompletedTask;
         try { backend.Run(context); }
-        finally { context.Stopped(); }
+        finally
+        {
+            context.Stopped();
+            updates.Cancel();
+            polling.GetAwaiter().GetResult();
+        }
         if (session.Failure is { } error) throw new InvalidOperationException("The desktop session failed.", error);
         if (session.RestartPlan is { } plan) restartHandler!.Restart(plan);
+        else Updater?.InstallOnExit();
     }
 
     public void Dispose()
@@ -166,6 +180,7 @@ public sealed class DesktopBackendContext
 
 public sealed partial class DesktopSession
 {
+    internal DesktopUpdater? Updater { get; set; }
     private readonly object gate = new();
     private readonly IDesktopBackend backend;
     private readonly EndpointRegistry endpoints;

@@ -2,7 +2,7 @@
 
 Generated from [the maintained inventory](desktop-replacement-coverage.json) by `node scripts/desktop-replacement-coverage.mjs --write`. Validate with `--check`; run its integrity regressions with `node --test tests/desktop-coverage/inventory.test.mjs`.
 
-The fixed baseline is `c9ca245`. The denominator contains **106 adopted use cases**, not declarations, crate names or source lines. API/configuration/storage redesign is allowed. A retired behavior remains visible and receives no replacement credit. Mobile, updater runtime, notarization expansion and official macOS x64 are outside scope.
+The fixed baseline is `c9ca245`. The denominator contains **106 adopted use cases**, not declarations, crate names or source lines. API/configuration/storage redesign is allowed. A retired behavior remains visible and receives no replacement credit. Application updates are tracked separately from this baseline. Mobile, notarization expansion and official macOS x64 are outside scope.
 
 **Replacement rate** = fully implemented / applicable adopted cases. Partial/unsupported/retired cases receive zero credit. **Behavior-validation rate** = fully implemented cases whose component-appropriate target-OS execution modes passed / the same denominator. Each case declares native UI, native ABI, managed runtime or build tooling acceptance. Managed/AOT consumer execution can validate generated codecs or headless logic; fake native drivers cannot validate a native UI case. Native UI validation is also reported separately. These are maintained capability classifications, not retained per-run reports.
 

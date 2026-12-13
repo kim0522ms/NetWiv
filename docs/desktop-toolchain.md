@@ -14,6 +14,58 @@
 기존 API·설정·프로필·Stronghold 파일 형식과 호환되지 않는다. 이전 데이터를
 자동으로 열거나 변환하지 않는다. 미구현 기능을 기존 Rust 코드로 우회하지 않는다.
 
+## P0 자동·수동 업데이트
+
+앱별로 서명된 피드를 발행합니다. 설치 파일을 최종 서명한 뒤 피드를 생성하고,
+설치 파일을 먼저 배포합니다. 개인 키는 배포 환경에만 보관하고 앱에는 공개 키만
+포함합니다. 다음 키 생성은 최초 한 번만 실행합니다.
+
+```sh
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out private.pem
+openssl pkey -in private.pem -pubout -out public.pem
+netwiv update-feed MyApp.msi --app org.example.myapp --rid win-x64 --version 1.2.0 --url https://downloads.example.org/1.2.0/MyApp.msi --key private.pem --output latest.json
+```
+
+출력은 새 파일이어야 합니다. 버전은 앱과 피드에 동일한 자리수의 숫자 버전
+(`System.Version`)을 사용합니다. 시험판은 피드와 앱 ID를 분리합니다.
+피드와 설치 파일은 HTTPS로 제공합니다. 피드 서명은 OS 코드 서명과 별개입니다.
+
+```csharp
+var updater = new DesktopUpdater("org.example.myapp", new Version(1, 1, 0),
+    new Uri("https://downloads.example.org/latest.json"), publicKeyPem)
+{
+    CheckInterval = TimeSpan.FromHours(4),
+    AutoDownload = true,
+    AutoInstallOnQuit = true
+};
+builder.Updater = updater; // Build 이전
+updater.StatusChanged += status => Console.WriteLine(status.State);
+```
+
+앱 실행 시 즉시 확인한 후 지정한 간격으로 반복합니다. 자동 확인에 실패하면
+다음 주기에 재시도합니다. 이벤트는 작업 스레드에서도 발생하므로 UI 변경은
+디스패처에 전달합니다. 상태 콜백 안에서 다른 업데이트 작업을 동기 대기하지 마세요.
+진행률은 `BytesReceived`와 `Release.Size`로 계산합니다.
+
+수동 모드는 위 설정에서 `CheckInterval = null`, `AutoDownload = false`,
+`AutoInstallOnQuit = false`로 지정합니다. 아래 호출은 각각 확인, 다운로드,
+종료 후 설치 버튼에서 실행합니다. 수동 호출의 실패와 취소는 호출자에게 전달됩니다.
+
+```csharp
+var release = await updater.CheckForUpdatesAsync(session.StoppingToken);
+if (release is null) return;
+await updater.DownloadUpdateAsync(session.StoppingToken);
+updater.QuitAndInstall(session);
+```
+
+등록한 앱의 이벤트 루프가 정상 종료되면 검증한 파일을 다시 검사한 뒤 실행합니다.
+앱 재시작 요청이 있으면 재시작이 우선합니다. Windows x64에서는 EXE 또는 MSI를
+실행하고 Linux x64에서는 DEB/RPM을 xdg-open으로, macOS arm64에서는 DMG를
+open으로 엽니다. OS 설치 UI, 권한 승인, DMG의 앱 복사는 사용자 작업이 남을 수
+있습니다. `Installing`은 설치 시작을 뜻합니다. 설치 완료 감지, 자동 재실행,
+AppImage 자체 교체는 제공하지 않습니다. 업데이트 제어는 C# 호스트에서 수행하며
+게스트에 자동으로 권한을 부여하지 않습니다.
+
 ## 앱 생성과 개발
 
 `netwiv init Demo --framework net10.0`은 WinExe 앱을 만든다. `net8.0`,

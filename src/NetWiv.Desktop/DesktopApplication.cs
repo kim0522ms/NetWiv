@@ -254,6 +254,8 @@ public sealed partial class DesktopSession
         CancellationToken beforeAdmission = default)
     {
         ArgumentNullException.ThrowIfNull(window);
+        if (window.EnableCursorConfinement && !backend.SupportsCursorConfinement)
+            throw new NotSupportedException("This backend does not support asynchronous cursor confinement.");
         if ((!window.InitiallyFocused || !window.Focusable) && !backend.SupportsWindowFocusPolicy)
             throw new NotSupportedException("The backend does not support initial activation or focusability policies.");
         ArgumentException.ThrowIfNullOrWhiteSpace(window.Id);

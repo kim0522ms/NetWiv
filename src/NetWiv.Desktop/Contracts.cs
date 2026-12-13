@@ -26,6 +26,8 @@ public interface IDesktopBackend
 {
     /// <summary>Whether nondefault initial activation and focusability policies are supported.</summary>
     bool SupportsWindowFocusPolicy => false;
+    /// <summary>Whether this backend can reserve a window for asynchronous pointer confinement.</summary>
+    bool SupportsCursorConfinement => false;
     void Run(DesktopBackendContext context);
     void RequestStop();
     ValueTask<IWindowHost> CreateWindowAsync(WindowOptions window, WebViewOptions webView,
@@ -52,6 +54,9 @@ public sealed record WindowOptions
     /// Enabled and authorization; changing this does not force blur or suppress mouse interaction.
     /// Does not control DOM activeElement/document.hasFocus or engine logical-focus events.</summary>
     public bool Focusable { get; init; } = true;
+    /// <summary>Reserve this window for RequestCursorConfinementAsync. On native Wayland, WebKit
+    /// pointer lock is denied for all views of this window. Does not confine the pointer at creation.</summary>
+    public bool EnableCursorConfinement { get; init; }
     public PhysicalPoint? Position { get; init; }
     public WindowState State { get; init; } = WindowState.Normal;
     public WindowSizeConstraints? SizeConstraints { get; init; }

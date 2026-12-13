@@ -56,6 +56,8 @@ internal sealed partial class LinuxWindow
         {
             if (parent is not LinuxWindow target || target._closed || target._parent is not null || target._owner != state._owner)
                 throw new ArgumentException("A live top-level GTK window from this session is required.", nameof(parent));
+            if (target._reservePointer != state._reservePointer)
+                throw new NotSupportedException("A child WebView cannot move between windows with different pointer lock policies.");
             ValidateChildBounds(bounds);
             state.RevokeFileDrop();
             state._callbacks.InvalidateDocument();

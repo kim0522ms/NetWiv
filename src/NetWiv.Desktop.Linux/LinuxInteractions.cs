@@ -13,6 +13,7 @@ internal sealed partial class LinuxWindow : IWindowInteractionHost, IWebViewAppe
     private int gestureRootX, gestureRootY;
     WindowInteractionCapabilities IWindowInteractionHost.Capabilities => WindowInteractionCapabilities.CursorIcon | WindowInteractionCapabilities.CursorVisibility
         | WindowInteractionCapabilities.HitTest | WindowInteractionCapabilities.MoveDrag | WindowInteractionCapabilities.ResizeDrag | WindowInteractionCapabilities.TitleBar
+        | (CanConfinePointer ? WindowInteractionCapabilities.CursorConfinementRequest : 0)
         | WindowInteractionCapabilities.Owner | (IsWayland ? 0 : WindowInteractionCapabilities.CursorPosition | WindowInteractionCapabilities.CursorGrab | WindowInteractionCapabilities.Attention | WindowInteractionCapabilities.Workspaces);
     WebViewAppearanceCapabilities IWebViewAppearanceHost.Capabilities => WebViewAppearanceCapabilities.UserAgent | WebViewAppearanceCapabilities.BackgroundColor;
     WebViewPrintCapabilities IWebViewPrintHost.Capabilities => WebViewPrintCapabilities.SystemDialog;
@@ -60,6 +61,7 @@ internal sealed partial class LinuxWindow : IWindowInteractionHost, IWebViewAppe
     });
     private void ReleasePointerGrab()
     {
+        _confinement?.Release();
         if (!ReferenceEquals(pointerGrabOwner, this)) return;
         pointerGrabOwner = null;
         InteractionNative.gdk_pointer_ungrab(0);
@@ -129,6 +131,7 @@ internal sealed partial class LinuxWindow : IWindowInteractionHost, IWebViewAppe
         {
             Signal(_window, "grab-broken-event", (nint)(delegate* unmanaged[Cdecl]<nint, nint, nint, int>)&PointerGrabBroken);
             Signal(_window, "unmap", (nint)(delegate* unmanaged[Cdecl]<nint, nint, void>)&PointerUnmapped);
+            if (_reservePointer) Signal(_window, "unrealize", (nint)(delegate* unmanaged[Cdecl]<nint, nint, void>)&PointerUnmapped);
             Signal(_window, "unmap-event", (nint)(delegate* unmanaged[Cdecl]<nint, nint, nint, int>)&PointerUnmapEvent);
             Signal(_window, "focus-out-event", (nint)(delegate* unmanaged[Cdecl]<nint, nint, nint, int>)&PointerGrabLost);
         }

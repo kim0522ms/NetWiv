@@ -51,6 +51,9 @@ internal sealed partial class LinuxWindow : IWindowHost, IWebViewHost, IGuardedU
         _callbacks = callbacks;
         _options = options;
         _parent = parent;
+        _reservePointer = parent?._reservePointer ?? window.EnableCursorConfinement;
+        if (_reservePointer && !owner.SupportsCursorConfinement)
+            throw new NotSupportedException("The compositor does not offer pointer constraints.");
         var execution = UiExecutionContext.Capture();
         _root = CreateRoot(this);
         try
@@ -62,6 +65,8 @@ internal sealed partial class LinuxWindow : IWindowHost, IWebViewHost, IGuardedU
             InitializeFocusPolicy(window);
             _view = Native.g_object_ref_sink(Native.webkit_web_view_new_with_context(_context));
             if (_window == 0 || _view == 0) throw new InvalidOperationException("GTK could not create a window and WebView.");
+            if (_reservePointer)
+                Signal(_view, "permission-request", (nint)(delegate* unmanaged[Cdecl]<nint, nint, nint, int>)&DenyPointerLock);
             InitializeFocusGuard();
             _browser.Add(_view, this);
             ApplyBrowserPolicies(options);

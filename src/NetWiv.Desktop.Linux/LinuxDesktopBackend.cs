@@ -22,7 +22,7 @@ public sealed partial class LinuxDesktopBackend : IDesktopBackend
     private volatile bool _finishNativeStopPending;
     public bool SupportsWindowFocusPolicy { get; private set; }
     internal QueuedUiDispatcher Dispatcher { get; private set; } = null!;
-    internal bool IsNativeStateReleased => _root == 0 && _loop == 0 && _source == 0 && _windows.Count == 0 && _contexts.Count == 0 && _nativeOperations == 0;
+    internal bool IsNativeStateReleased => _root == 0 && _loop == 0 && _source == 0 && _windows.Count == 0 && _contexts.Count == 0 && _nativeOperations == 0 && PointerConstraints is null;
 
     public void Run(DesktopBackendContext context)
     {
@@ -44,6 +44,8 @@ public sealed partial class LinuxDesktopBackend : IDesktopBackend
         _running = true;
         try
         {
+            if (Native.Utf8(FeatureNative.g_type_name_from_instance(FeatureNative.gdk_display_get_default())) == "GdkWaylandDisplay")
+                PointerConstraints = WaylandPointerConstraints.Connect(this);
             context.Start(Dispatcher, new Uri("netwiv://app/"));
             Native.g_main_loop_run(_loop);
         }
@@ -52,6 +54,8 @@ public sealed partial class LinuxDesktopBackend : IDesktopBackend
             _running = false;
             context.Stopping();
             foreach (var window in _windows.ToArray()) window.CloseOnUi();
+            PointerConstraints?.Dispose();
+            PointerConstraints = null;
             Dispatcher.Stop();
             lock (_wakeLock)
             {
@@ -196,6 +200,8 @@ public sealed partial class LinuxDesktopBackend : IDesktopBackend
                 Native.g_source_unref(owner._source);
                 owner._source = 0;
             }
+            if (Interlocked.Exchange(ref owner._releasePending, 0) != 0)
+                foreach (var window in owner._windows) window.ReleaseConfinement(cancelledOnly: true);
             if (owner._finishNativeStopPending) owner.FinishStopOnUi();
             else
             {

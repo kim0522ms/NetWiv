@@ -1,4 +1,4 @@
-# 독립 .NET 엔진의 남은 구현 우선순위
+# 독립 .NET 엔진 구현 우선순위와 결과
 
 NetWiv 0.4.0의 최초 점검 기준은 `main` 커밋 `554279c`다. 아래 표에는
 후속 구현 결과도 반영한다. P0의 이전 WebView 저장소 이관은 대상에서 제외한다.
@@ -7,16 +7,16 @@ NetWiv 0.4.0의 최초 점검 기준은 `main` 커밋 `554279c`다. 아래 표�
 | --- | --- | --- | --- |
 | 1 | P0 | SQLite 마이그레이션 중복 실행 방지 | 수정, Windows 관리형·NativeAOT 검증 |
 | 2 | P0 | 화이트라벨 전환 시 저장소·단일 인스턴스·OS 등록 연속성 | 수정, Windows에서 전환 검증 |
-| 3 | P1 | 업데이트 설치 결과 확인·실패 복구·재실행 | 설치 프로그램 실행까지 구현 |
-| 4 | P1 | 설치·업그레이드·복구·제거 | 플랫폼별 검증 범위가 다름 |
-| 5 | P1 | 대용량 WebView 리소스 직접 스트리밍 | 버퍼 응답과 파일 범위 요청 지원 |
-| 6 | P2 | DTO와 TypeScript 계약 자동 생성 확대 | 일부 형식은 수동 계약 필요 |
-| 7 | P2 | 업로드와 응답 스트리밍을 같은 호출에서 사용 | 현재 조합 미지원 |
-| 8 | P2 | 창 외형·제어 옵션 확대 | 백엔드별 부분 지원 |
-| 9 | P2 | 메뉴·트레이 상호작용 보완 | 플랫폼별 제약과 실사용 검증 잔여 |
-| 10 | P2 | WebView 정책·개발자 도구 제어 확대 | 백엔드별 부분 지원 |
-| 11 | P2 | CLI 플러그인 설치 시 중앙 패키지 관리 지원 | 현재 자동 편집 거부 |
-| 12 | P3 | Wayland 등 플랫폼별 지원 계약 결정 | 지원 제외 여부 미확정 |
+| 3 | P1 | 업데이트 결과·실패 복구·재실행 | 설치 상태와 다음 기동 확인, 형식별 복구 |
+| 4 | P1 | 설치·업그레이드·복구·제거 | MSI·NSIS 두 설치 범위, DEB·RPM·AppImage·DMG별 검증 |
+| 5 | P1 | 대용량 WebView 리소스 | 응답 직접 스트리밍, WKWebView의 대용량 요청 본문 |
+| 6 | P2 | DTO와 TypeScript | 제네릭 초기화, 중첩 다형성, 임의 JSON, 명시적 변환기 |
+| 7 | P2 | 업로드와 응답 동시 스트리밍 | 문서·백엔드·생성기·프런트엔드 구현 |
+| 8 | P2 | 창 외형·제어 | OS별 오버레이와 지원 환경의 배경 효과·앱 표시기 |
+| 9 | P2 | 메뉴·트레이 | 앱 메뉴와 역할 확대, 선택형 X11 트레이, AppKit 키보드 활성화 |
+| 10 | P2 | WebView 정책·개발자 도구 | 스크립트·확대, Windows 로컬 확장, Safari 검사 허용, 선택 파일 경로 |
+| 11 | P2 | CLI 중앙 패키지 관리 | 기존 선언 보존, 앱 프로젝트에만 새 버전 추가·제거 |
+| 12 | P3 | 플랫폼별 지원 계약 | Wayland 비동기 커서 가두기, 기능 조회·거부 및 조사 항목 구분 |
 
 ## 고정 기능 목록의 해석
 
@@ -75,57 +75,56 @@ Windows VM에서 일반 빌드를 두 번 실행하면 행 수는 1, 1이다. �
 
 ### 3. 업데이트 설치 결과와 복구
 
-[자동·수동 업데이트](../desktop-toolchain.md#p0-자동수동-업데이트)의 첫 구현은
-서명 검증, 주기적·수동 확인, 다운로드, 해시 검사, 진행률·취소, 종료 시 설치 요청을
-지원한다. [InstallOnExit](../../src/NetWiv.Desktop/DesktopUpdater.cs)는 설치 파일을
-다시 검증하고 실행한 뒤 다운로드 상태를 지운다. 이후 설치 성공·실패를 판정하거나
-실패 시 복구하고 새 버전을 자동 실행하는 경로는 없다.
-
-[허용 형식](../../src/NetWiv.Desktop/UpdateRelease.cs)은 Windows EXE·MSI,
-Linux DEB·RPM, macOS DMG다. Linux는 `xdg-open`, macOS는 `open`으로 넘긴다.
-DMG 내 앱 복사와 AppImage 자체 교체는 자동화되지 않았다.
-완료 기준은 새 버전의 실제 기동 확인, 취소·실패 시 이전 버전의 실행 가능 여부,
-사용자 데이터와 OS 등록 보존이다.
+[설치와 복구](../desktop-update-lifecycle.md)의 `LastInstallation`으로 설치 시도,
+완료, 재부팅 필요, 수동 설치, 취소, 실패, 복구를 구분한다. 대상 버전에서 업데이터를
+등록하고 시작 콜백까지 마치면 `Started`가 된다. `QuitAndInstall`로 지금 설치를
+선택한 경우에만 다시 실행한다. 일반 종료로 설치하면 종료 상태를 유지한다.
+외부 설치 프로그램이 남긴 OS 변경 전체를 되돌릴 수 없다. 실행 요청이 있고 기존
+앱이 남아 있으면 실패 후에도 해당 앱을 다시 시작한다. 재부팅·수동 설치는 예외다.
 
 ### 4. 설치·업그레이드·복구·제거 — `PACKAGE-LIFECYCLE`
 
-| 대상 | 이미 있는 경로 | 남은 실행 검증 |
+| 대상 | 구현·검증 범위 | 남은 검증 |
 | --- | --- | --- |
-| Windows | [전체 사용자 설치 분기](../../src/NetWiv.Toolchain/DesktopBundler.Windows.cs), [현재 사용자 MSI·NSIS 업그레이드 및 복구 검사](../../tests/NetWiv.Toolchain.Windows.Integration.Tests/UpgradeRecoveryTests.cs) | 전체 사용자 설치·제거, 여러 사용자의 데이터 보존, 설치 중단 후 복구와 OS 통합 유지 |
-| Linux | [격리된 DEB·RPM 수명주기와 AppImage 교체 검사](../../tests/NetWiv.Toolchain.Tests/LinuxPackageLifecycleTests.cs) | 일반 설치 환경의 의존성, 전역 등록·제거, X11과 Wayland 각각의 GUI 기동 |
-| macOS | [APP·DMG 생성](../../src/NetWiv.Toolchain/DesktopBundler.MacOS.cs) | 실제 사용자 설치·교체·복구·제거와 데이터 보존 |
+| [Windows](../../tests/NetWiv.Toolchain.Windows.Integration.Tests/UpgradeRecoveryTests.cs) | 현재·전체 사용자 MSI와 NSIS 설치, 업그레이드, 실행, 복구, 제거, 비소유 파일 보존. MSI는 Windows Installer 트랜잭션을 사용한다. NSIS는 복구 설치본 한 개의 경로와 버전·해시를 확인한다. | 서로 다른 로그인 계정 사이의 데이터 보존, 실제 전원 중단 |
+| [Linux](../../src/NetWiv.Desktop/DesktopUpdateInstaller.cs) | DEB·RPM은 `pkexec`로 apt·dnf를 호출하고 실행 파일의 소유 패키지·버전을 재확인한다. 직전 성공 패키지 한 개와 서명된 피드를 보관한다. 이전 파일이 없으면 자체 패키지에 한해 OS 재설치를 요청한다. 실제 AppImage 교체, 명시적 재실행, 일반 종료, 실행 실패 복구를 확인했다. | Ubuntu에서 패키지 DB와 설치 도구를 사용했다. Fedora 및 일반 사용자 인증 UI는 미확인이다. |
+| [macOS](../../src/NetWiv.Desktop/DesktopUpdateInstaller.MacOS.cs) | DMG의 서명·번들 ID·실행 파일명·버전을 확인하고 복사 후 교체한다. 교체·기동 요청 실패 시 원본을 복구한다. 쓰기 권한이 없으면 DMG를 열어 수동 설치로 넘긴다. ARM64에서 관리형·NativeAOT 앱 교체와 재실행을 확인했다. | 임시 서명으로 검증했다. 배포 공증은 범위 밖이다. |
 
 ### 5. WebView 리소스 직접 스트리밍
 
-[파일 자산](../../src/NetWiv.Desktop.Assets/FileAssetRegistry.cs)은 Range 요청을
-지원한다. 일반 리소스 응답은 메모리 버퍼를 사용하며 [macOS 스킴 처리](../../src/NetWiv.Desktop.MacOS/MacOSWindowHost.cs)는
-스트림 요청 본문과 16 MiB를 넘는 요청·응답 본문을 거부한다. 엔드포인트 바이너리
-스트리밍과 별개인 경로다. 큰 파일을 전부 메모리에 올리지 않고 전달하고, 탐색 취소와
-창 종료 시 읽기 중단·자원 해제까지 검증하는 것이 목표다.
+`ResourceResponse.FromStream`은 지정한 길이만 전송하고 종료·실패·취소 시 스트림을
+닫는다. [파일 자산](../../src/NetWiv.Desktop.Assets/README.md)의 `HandleStreamAsync`는
+기존 문서·오리진 권한과 Range·HEAD 및 동시 요청 제한을 적용한다. 한 파일 전체의
+기본 허용량은 16 MiB다. 더 큰 전체 파일은 `maximumWholeFileBytes`를 명시한다.
+[Apple ABI 9](../../native/netwiv-apple/README.md)는 16 MiB 초과 요청도
+`ResourceRequest.BodyStream`으로 전달한다. 핸들러가 반환하기 전에 읽어야 한다.
+Windows, X11, Wayland, macOS의 관리형·NativeAOT에서 대용량 응답과 취소를
+검사했다. macOS에서는 17 MiB가 넘는 요청 본문과 응답 바이트도 대조했다.
 
 ## P2 — SDK 및 데스크톱 기능
 
 ### 6. DTO와 TypeScript 계약 — `GEN-TYPESCRIPT`
 
-선택적 `constructor` 속성과 프리셋 없는 `UnmappedMemberHandling`은 구현됐다.
-생성자가 받지 않는 제네릭 `init` 속성은 최상위 `partial` 클래스에 생성자를
-추가할 수 없는 경우 최대 4개까지 생성 분기로 처리한다. 이 경로에서 5개 이상이거나
-`init` 확장 데이터가 있으면 생성자 바인딩이나 명시적인 정적 계약이 필요하다.
-중첩 다형성, 임의의 사용자 정의 변환기와 `object` 자동 매핑에도 제약이 있다.
-지원 범위를 늘릴 때 C# 직렬화 결과, TypeScript 타입, 스키마가 같은 입력을
-허용하는지 관리형 및 NativeAOT 소비 앱에서 비교한다.
+[생성기](../../src/NetWiv.Desktop.Generators/README.md)의 독립 코덱은 생성자가
+받지 않는 제네릭 `init` 속성 5개 이상과 `init` 확장 데이터도 처리한다. 생략한 값은
+초기값을 유지한다. [다형성](../../src/NetWiv.Desktop.Generators/TaggedContracts.cs)은
+단계별로 다른 키를 사용한다. 예를 들어 `{"종류":"새","세부종류":"참새"}`로
+한 객체 안에 경로를 표현한다. 모호한 경로 및 중복되거나 누락된 태그는 거부한다.
 
-근거: [생성기 계약](../../src/NetWiv.Desktop.Generators/README.md),
-[방향별 매핑](../../src/NetWiv.Desktop.Generators/DirectionalContracts.cs),
-[다형성](../../src/NetWiv.Desktop.Generators/TaggedContracts.cs),
-[JSON 정책](../../src/NetWiv.Desktop.Generators/JsonPolicy.cs).
+`object` 입력은 `JsonElement`로 보관하고 TypeScript는 `unknown`으로 노출한다.
+독립 코덱에서 사용자 변환기는 `DesktopWireConverter`로 JSON 자료형과 정적
+`FromWire`·`ToWire`를 명시한다. 선언하지 않은 임의 CLR 객체의 직렬화 형태를
+추측하지 않는다. 생성 TypeScript와 스키마, 관리형·NativeAOT 소비 앱을 확인했다.
 
 ### 7. 업로드와 응답 스트리밍 조합
 
-문서와 [백엔드 호출](../../src/NetWiv.Desktop/BackendInvocation.cs) 모두 업로드,
-바이너리 응답, 비동기 항목 응답을 지원한다. [생성기](../../src/NetWiv.Desktop.Generators/DesktopEndpointGenerator.cs)는
-업로드와 스트림 응답을 결합한 시그니처를 거부한다. 이 조합을 추가할 때는 양방향
-흐름 제어와 한쪽의 취소·조기 종료 시 스트림 및 DI 범위가 한 번만 해제되는지 확인한다.
+[엔드포인트](../../src/NetWiv.Desktop/Endpoints.cs)는 스트림 입력에
+`AddUploadStream`·`AddUploadBinary`, 제한된 버퍼 입력에 `AddBodyStream`·`AddBodyBinary`를
+제공한다. [클라이언트](../../packages/desktop-api/README.md)는 `uploadStream`과
+`uploadBinary`, [백엔드](../../src/NetWiv.Desktop/BackendInvocation.cs)는
+`InvokeUploadItemsAsync`와 `InvokeUploadBinaryAsync`를 사용한다. 업로드가 끝나기 전에
+응답을 받을 수 있다. 응답 처리까지 호출 범위를 유지하고 취소·조기 종료 시 정리한다.
+백엔드 호출자가 넘긴 입출력 스트림의 소유권은 호출자에게 있다.
 
 | 전송 방식 | [현재 한도](../../src/NetWiv.Desktop/Endpoints.cs) |
 | --- | --- |
@@ -136,54 +135,87 @@ DMG 내 앱 복사와 AppImage 자체 교체는 자동화되지 않았다.
 
 ### 8. 창 외형과 제어 — `WIN-PLATFORM-OPTIONS`, `WIN-EFFECTS`
 
-| 대상 | 사용 가능한 기능 | 제약과 검증할 동작 |
-| --- | --- | --- |
-| [Windows](../../src/NetWiv.Desktop.Windows/WindowsWindow.Interaction.cs) | Windows 10 2004 이상에서 캡처 제외 요청, [UTF-16 세 단위까지의 배지](../../src/NetWiv.Desktop.Windows/WindowsBadge.cs), 지원 OS의 [Mica·Acrylic](../../src/NetWiv.Desktop.Windows/WindowsWindow.State.cs) | 오버레이 제목 표시줄과 모든 가상 데스크톱 고정은 미지원이다. 실제 캡처 결과와 배지 표시·해제를 확인한다. |
-| [Linux](../../src/NetWiv.Desktop.Linux/LinuxInteractions.cs) | 기본·숨김 제목 표시줄, 창 이동·크기 조절 드래그 | 오버레이 제목 표시줄, 작업 표시줄 진행률·배지, [배경 효과](../../src/NetWiv.Desktop.Linux/LinuxFeatures.cs)는 미지원이다. |
-| [macOS](../../src/NetWiv.Desktop.MacOS/MacOSInteraction.cs) | 배지, 오버레이 제목 표시줄, [Blur](../../src/NetWiv.Desktop.MacOS/MacOSWindowFeatures.cs) | 창별 작업 표시줄 진행률, 커서를 창 영역에 가두기, 선택한 모서리에서 크기 조절 시작은 미지원이다. |
+| 대상 | 지원과 제약 |
+| --- | --- |
+| [Windows](../../src/NetWiv.Desktop.Windows/README.md) | 오버레이는 기본 제목 버튼을 숨기고 웹 콘텐츠를 제목 영역까지 확장한다. 앱이 HTML로 버튼과 드래그 영역을 배치하고 SDK의 창 제어를 호출한다. 기본 모드 복귀도 지원한다. 모든 가상 데스크톱 고정은 사용자가 Win+Tab에서 직접 선택한다. |
+| [Linux](../desktop-linux-integration.md) | GTK 오버레이는 클라이언트 위에 창 컨트롤을 제공한다. X11에서 RGBA와 KDE 흐림 속성을 제공하는 컴포지터에 한해 Blur를 지원한다. Unity LauncherEntry를 제공하는 셸에는 앱 ID별 진행률과 배지를 보낸다. |
+| [macOS](../../src/NetWiv.Desktop.Services/README.md) | `SetDockProgress`는 앱 전체의 Dock 아이콘을 사용한다. 창별 진행률, 커서 강제 가두기와 지정 모서리 크기 조절 요청은 거부한다. 사용자는 OS 창 테두리에서 크기를 조절할 수 있다. |
 
-### 9. 메뉴·트레이 — `MENU-NATIVE-ROLES`, `TRAY-INTERACTION`
+Windows VM에서 배지 표시, GDI 화면 복사 시 창 제외와 제목 표시줄 복귀를 확인했다.
+다른 캡처 방식의 동작은 별도다. Linux의 흐림 속성 설정·해제와 앱 표시기 메시지는
+테스트 수신자로 확인했다. 실제 KDE 효과와 런처 표시, macOS Dock 화면은 미확인이다.
 
-- [Windows](../../src/NetWiv.Desktop.Services/WindowsMenus.cs)는 창 메뉴 중심이며
-  [GTK](../../src/NetWiv.Desktop.Services/LinuxMenus.cs)와 지원 역할이 다르다.
-  예를 들어 GTK 메뉴의 기본 역할에는 `Quit`이 없다. 앱은 `SupportedActions`를 확인한다.
-- [Linux AppIndicator](../../src/NetWiv.Desktop.Services/LinuxTray.cs)는 원시 클릭,
-  툴팁, 정확한 영역 조회, 기존 메뉴 제거와 기본값 이외의 클릭 정책을 거부한다.
-- [macOS](../../src/NetWiv.Desktop.Services/MacDesktopServices.cs)는 포인터 이벤트를
-  제공하지만 키보드 활성화는 지원하지 않는다. 메뉴 교체와 트레이 복구 검증은 아래에 구분했다.
+### 9. 메뉴와 트레이 — `MENU-NATIVE-ROLES`, `TRAY-INTERACTION`
+
+- [Windows](../../src/NetWiv.Desktop.Services/WindowsMenus.cs)에서도 기존·신규 창의
+  앱 메뉴 상속과 창별 재정의를 제공한다. Windows와 GTK는 전체 화면 역할을,
+  GTK는 정상 종료 역할을 지원한다. Windows와 X11의 `BringAllToFront`는 같은
+  앱 소유의 표시 중인 최상위 창만 올리며 최소화한 창은 그대로 둔다.
+- [Linux](../desktop-linux-integration.md)는 기본 AppIndicator에서 메뉴를 분리할 수 있다.
+  X11에서 `IsX11TrayAvailable`을 확인하고 `CreateX11TrayIcon`을 선택하면 XEmbed
+  패널의 버튼 이벤트, 툴팁, 영역과 클릭 정책을 사용할 수 있다.
+- [AppKit](../../native/netwiv-apple/netwiv_apple_services.m) 상태 항목은 키보드
+  활성화를 구분한다. 합성 키 입력과 상태 항목 재생성 후 콜백을 검사했다.
 
 ### 10. WebView 정책과 개발자 도구 — `WEB-ENGINE-OPTIONS`, `WEB-DEVTOOLS`
 
-| 대상 | 현재 지원과 남은 범위 |
-| --- | --- |
-| [Windows](../../src/NetWiv.Desktop.Windows/WindowsWindow.cs) | 브라우저 확장 허용·Fluent 스크롤바·JavaScript 정책을 적용한다. 실제 확장 로드와 스크롤바 표시를 확인해야 한다. [DevTools](../../src/NetWiv.Desktop.Windows/WindowsWindow.WebViewFeatures.cs)는 열기만 지원한다. |
-| [WebKitGTK](../../src/NetWiv.Desktop.Linux/LinuxDesktopBackend.cs) | [개발자 도구](../../src/NetWiv.Desktop.Linux/LinuxFeatures.cs)를 열고 닫을 수 있다. [언어](../../src/NetWiv.Desktop.Linux/LinuxBrowserContext.cs)는 프로세스 단위이며 컨텍스트별 임의 실행 인수를 거부한다. |
-| [WKWebView](../../src/NetWiv.Desktop.MacOS/MacBrowserContext.cs) | macOS 14 이상에서 HTTP(S) CONNECT·SOCKS5 프록시를 지원한다. 실제 경유 여부를 검증해야 한다. 언어 재정의, 임의 저장 경로·실행 인수, [Inspector 직접 제어](../../src/NetWiv.Desktop.MacOS/MacOSWindowFeatures.cs)는 미지원이다. |
+[WebView 정책](../desktop-toolchain.md#webview별-브라우저-정책)은 주 창과 자식 뷰별로
+스크립트와 확대 단축키를 설정한다. Windows와 Linux는 Ctrl, macOS는 Command를
+조합한다. Windows·X11 및 AppKit에서 합성 키 입력으로 정책을 검사했다.
+Linux는 파싱 단계의 스크립트 마크업을 제어한다. 호스트의 스크립트 평가와
+브리지 권한은 별개다. 임의 웹 콘텐츠를 격리하는 수단으로 사용하지 않는다.
 
-JavaScript 활성화·자동 완성·확대 단축키 정책과 브라우저 [File 객체의 실제 경로 조회](../../src/NetWiv.Desktop.Windows/WindowsWindow.FileDrop.cs)는
-현재 Windows에서만 지원한다. 파일 드롭 이벤트와 File 객체 경로 조회는 별도 기능이다.
+| 대상 | 지원과 확인 범위 |
+| --- | --- |
+| [Windows](../../src/NetWiv.Desktop.Windows/WindowsBrowserExtensions.cs) | 확장을 허용한 프로필에서 .NET 호스트만 `AddBrowserExtensionAsync`로 신뢰하는 로컬 폴더를 지정한다. 콘텐츠 스크립트 실행과 비허용 프로필의 거부, Fluent 스크롤바 표시를 확인했다. 개발자 도구는 열기만 제공한다. 자동 완성 정책 설정을 검사했으며 실제 제안 UI는 확인하지 않았다. |
+| [WebKitGTK](../../src/NetWiv.Desktop.Linux/LinuxBrowserPolicies.cs) | 개발자 도구 열기·닫기를 지원한다. 선호 언어는 프로세스 단위다. |
+| [WKWebView](../../src/NetWiv.Desktop.MacOS/MacBrowserContext.cs) | macOS 13.3 이상은 검사를 허용한 뒤 Safari 개발자 메뉴를 사용한다. macOS 14 이상에서 영속 프로필 ID를 제공한다. 임의 저장 경로와 언어 재정의는 거부한다. HTTP CONNECT·SOCKS5는 실제 페이지 로드, HTTPS 프록시는 TLS 연결 시작까지 확인했다. |
+
+Linux·macOS에서 실제 경로가 필요하면 네이티브 선택기 `api.dialog.selectFiles`의
+결과를 같은 클라이언트의 `api.getFilePath`에 넘긴다. 임의의 브라우저 File로는
+경로를 얻을 수 없다. 선택 권한은 파일 자체에 대한 읽기·쓰기 권한과 별개다.
 
 ### 11. CLI 플러그인 설치
 
-[플러그인 편집기](../../src/NetWiv.Toolchain/PluginCommands.cs)는 중앙 패키지 관리,
-MSBuild 표현식이 포함된 프로젝트 참조, UTF-8 이외의 프로젝트 파일 자동 편집에
-제약이 있다. 중앙 버전 관리 지원 시 기존 `Directory.Packages.props`의 버전과
-조건을 보존하고 반복 설치로 참조가 중복되지 않는지 확인한다.
+[플러그인 편집기](../../src/NetWiv.Toolchain/PluginCommands.cs)는 중앙 패키지 관리에서
+기존 버전과 조건이 있으면 `--version`을 생략해 사용한다. 새 버전은 해당 앱의
+프로젝트에만 `PackageVersion`으로 추가하고 제거 시 CLI가 소유한 항목만 지운다.
+공용 파일은 변경하지 않는다. UTF-8 및 BOM이 있는 UTF-16, 리터럴 경로와
+`$(MSBuildProjectDirectory)`·`$(MSBuildThisFileDirectory)`를 처리한다.
+임의 MSBuild 표현식은 실행하지 않는다. 조건부 기존 버전과 새 버전을 함께 설치하고
+.NET 10에서 복원·제거한 뒤 공용 파일의 바이트가 유지되는 것을 확인했다.
 
 ## P3 — 플랫폼 지원 계약
 
 ### 12. Wayland와 플랫폼별 지원 범위
 
-[Wayland 창 기능](../../src/NetWiv.Desktop.Linux/LinuxFeatures.cs)은 전역 이동·중앙 배치
-(`WIN-POSITION`), 항상 위 표시(`WIN-FLAGS`)를 거부한다. 전역 좌표가 필요한
-[위치 지정](../../src/NetWiv.Desktop.Extensions/WindowPositioner.cs)(`EXT-POSITIONER`),
-[비기본 포커스 정책](../../src/NetWiv.Desktop.Linux/LinuxWindow.Focus.cs),
-워크스페이스 지정도 제약이 있다. X11에서 동작한 결과를 Wayland에 적용하지 않는다.
+[플랫폼 계약](../desktop-platform-contracts.ko.md)에 따라 `GetCapabilitiesAsync`,
+`GetInteractionCapabilitiesAsync`, `SupportedActions`를 확인한다. Wayland에서
+전역 이동·중앙 배치(`WIN-POSITION`), 항상 위(`WIN-FLAGS`), 기본과 다른 포커스 정책,
+커서 강제 이동, 주의 요청은 지원하지 않으며 명시적으로 거부한다.
+[위치 지정 확장](../../src/NetWiv.Desktop.Extensions/WindowPositioner.cs)(`EXT-POSITIONER`)도
+같은 제한을 따른다. X11 실행 결과를 Wayland에 적용하지 않는다.
 
-플랫폼별로 지원하는 동작, 명시적으로 거부할 요청, 앱에서 선택할 대안과 검증 방법을
-결정한다. [기존 범위 검토안](11-remaining-scope-assessment.ko.md)의 권고는 확정된
-제외 사항이 아니다. 공식 관리형 렌더러를 사용하는 [Blazor](../../src/NetWiv.Desktop.Blazor/README.md)의
-NativeAOT와 트리밍은 이미 명시적 미지원이며 구현 순위에 포함하지 않는다.
+Wayland의 [비동기 커서 가두기](../../src/NetWiv.Desktop/CursorConfinement.cs)는
+`SupportsCursorConfinement`가 참일 때 호스트가 창 생성 시 `EnableCursorConfinement`를
+켠 경우에만 제공한다. 이 창에서만 WebKit 포인터 잠금을 차단한다. 호스트의
+`RequestCursorConfinementAsync`와 [SDK](../../packages/desktop-api/README.md#wayland-cursor-confinement)의
+`requestCursorConfinement`는 대기·활성·해제를 구분한다. 승인을 받기 전에 취소될 수 있다.
+게스트는 별도의 `desktop.window.cursorConfinement` 권한을 받아야 한다.
+취소·문서 교체·창 종료 시 해당 요청을 해제한다. 기존 즉시 가두기 요청은 거부한다.
+Weston에서 직접 호출과 WebKitGTK 페이지를 통한 요청·취소·재요청·해제를 확인했다.
+물리 포인터 분리나 실행 중 프로토콜 제거는 재현하지 않았다.
+
+### 별도 조사로 남긴 항목
+
+- Windows WebView2 개발자 도구 닫기·열림 상태 조회
+- Linux·macOS 브라우저 임의 실행 인수와 일반 자동 완성 정책
+- Wayland의 특정 데스크톱 워크스페이스 지정, 전역 좌표가 필요한 트레이 팝업
+- Windows·Linux 메뉴의 다른 앱 숨기기, 모두 다시 보기, OS 서비스 대안
+- Linux 트레이의 키보드 활성화와 연속 포인터 추적을 위한 다른 백엔드
+
+이 항목은 지원으로 계산하지 않는다. [Blazor](../../src/NetWiv.Desktop.Blazor/README.md)의
+NativeAOT와 트리밍은 명시적 미지원이며 이번 구현 범위에 포함하지 않는다.
 
 ## 구현이 확인된 항목과 남은 실행 검증
 
@@ -249,7 +281,7 @@ AppKit 상태 항목은 실행 중인 앱 목록에서 SystemUIServer 또는 Con
 
 ### 검증 범위
 
-이번 점검에서는 고정 목록 무결성 검사와 관련 회귀 테스트 4건을 통과했고,
-Windows VM에서 NativeAOT 앱으로 SQLite 중복 실행을 재현했다. 나머지 항목은
-코드와 기존 테스트 범위를 대조했다. 전체 플랫폼의 관리형·NativeAOT 앱을 다시
-검증하지 않았다. 실행 판정은 [플랫폼별 검증 기준](../desktop-replacement-coverage.json)을 따른다.
+관리형과 NativeAOT의 기능별 검증 범위는 위 항목에 구분했다. Linux X11은 전용 창
+관리자에서, 네이티브 Wayland는 Weston에서 검사했다. AppKit 트레이 호스트 교체는
+합성 이벤트 기반으로 검사했으며 실제 SystemUIServer 재시작은 확인하지 않았다.
+[고정 실행 판정](../desktop-replacement-coverage.json)은 전체 기준을 충족한 경우에만 변경한다.

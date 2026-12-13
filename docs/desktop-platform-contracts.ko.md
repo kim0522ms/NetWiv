@@ -77,6 +77,12 @@ if (capabilities.HasFlag(WindowInteractionCapabilities.CursorConfinementRequest)
 거부한다. 일반 창의 기본 동작은 유지한다. 두 정책이 다른 창 사이에서 기존
 WebView를 이동할 수 없다. 프런트엔드 사용 시 [별도 권한](../src/NetWiv.Desktop.Bindings/README.md)이 필요하다.
 
+[프런트엔드 SDK](../packages/desktop-api/README.md#wayland-cursor-confinement)에서는
+호스트가 허용한 창에 한해 `api.window().requestCursorConfinement()`를 호출한다.
+`desktop.window.interactionCapabilities`와 `desktop.window.cursorConfinement` 권한은
+별도로 부여한다. 기존 `desktop.window.cursorGrab` 권한은 이 요청을 허용하지 않는다.
+구독을 중단하면 해당 문서의 요청도 해제한다.
+
 ## Linux 트레이 입력
 
 [StatusNotifierItem](https://specifications.freedesktop.org/status-notifier-item/latest/status-notifier-item.html)은

@@ -50,8 +50,12 @@ clang nor Cargo. Cross-platform managed source builds can run without the shim.
 The backend supports shared ephemeral website data stores and named persistent
 OS-managed stores on macOS 14 or later. Persistent stores require an application
 identity; the profile identifier is scoped to that identity. Custom profile
-directories, language/proxy/extra-browser-argument overrides, and opening or
-closing developer inspection through private WebKit APIs are unsupported.
+directories, language overrides and additional browser arguments are unsupported.
+On macOS 14 or later, a context can use an HTTP CONNECT, HTTPS CONNECT or
+SOCKS5 proxy. Run `--proxy-routing` to check HTTP CONNECT and SOCKS5 page
+loads and the start of a TLS handshake to an HTTPS proxy. On macOS 13.3 or
+later, enable `DevTools` to permit inspection from Safari's Develop menu.
+There is no direct inspector control through private WebKit APIs.
 The managed adapters expose window state and geometry, child webviews with
 reparenting, monitors and activation, browsing-data removal, public cursor and
 window interaction APIs, webview appearance and the AppKit print dialog.

@@ -8,7 +8,9 @@
 보존한다. 기존 Core/Platform/CLI, Rust 소스와 이전 frontend는 참조 자료이며 새
 제품의 fallback이 아니다. 전환은 개발 preview이며 전체 플랫폼 acceptance 선언이 아니다.
 
-남은 작업 순서는 [구현 우선순위](dotnet-toolchain-design/12-implementation-priorities.ko.md)를 따른다.
+[구현 우선순위와 결과](dotnet-toolchain-design/12-implementation-priorities.ko.md)에서
+항목별 동작과 남은 검증을 확인한다. [플랫폼 계약](desktop-platform-contracts.ko.md)은
+창·메뉴의 지원 범위와 Wayland 비동기 커서 가두기의 사용 조건을 설명한다.
 
 이것은 [대체 설계](dotnet-toolchain-design/README.md)를 구현하는 독립 개발 경로다.
 기존 API·설정·프로필·Stronghold 파일 형식과 호환되지 않는다. 이전 데이터를
@@ -58,13 +60,16 @@ await updater.DownloadUpdateAsync(session.StoppingToken);
 updater.QuitAndInstall(session);
 ```
 
-등록한 앱의 이벤트 루프가 정상 종료되면 검증한 파일을 다시 검사한 뒤 실행합니다.
-앱 재시작 요청이 있으면 재시작이 우선합니다. Windows x64에서는 EXE 또는 MSI를
-실행하고 Linux x64에서는 DEB/RPM을 xdg-open으로, macOS arm64에서는 DMG를
-open으로 엽니다. OS 설치 UI, 권한 승인, DMG의 앱 복사는 사용자 작업이 남을 수
-있습니다. `Installing`은 설치 시작을 뜻합니다. 설치 완료 감지, 자동 재실행,
-AppImage 자체 교체는 제공하지 않습니다. 업데이트 제어는 C# 호스트에서 수행하며
-게스트에 자동으로 권한을 부여하지 않습니다.
+종료 시 서명된 피드와 대조한 설치 파일을 다시 검사합니다. `QuitAndInstall`로
+지금 설치를 선택하면 설치 후 다시 실행하고, 일반 종료 시 자동 설치하면 종료 상태를
+유지합니다. 재시작 요청은 설치보다 우선합니다. `Installing`은 시도 단계입니다.
+다음 기동에서 `updater.LastInstallation`으로 설치 결과를 확인합니다.
+`Installed`는 설치 도구의 성공 또는 파일 교체를, `Started`는 대상 버전의
+앱 시작 콜백 완료를 뜻합니다.
+
+Windows EXE·MSI, Linux DEB·RPM·AppImage, macOS DMG의 설치·복구 방식과
+인증 취소·재부팅·수동 설치 시의 동작은 [업데이트 수명주기](desktop-update-lifecycle.md)를
+참고합니다. 업데이트 제어는 C# 호스트가 수행하며 게스트에 자동으로 권한을 부여하지 않습니다.
 
 ## 앱 생성과 개발
 
@@ -266,6 +271,11 @@ Linux·macOS에서 파일 경로가 필요하면 `desktop.dialog.file` 권한으
 같은 클라이언트의 `api.getFilePath`에 전달한다. 브라우저에서 임의 생성한
 `File`은 허용하지 않는다. 파일 자체에 대한 읽기·쓰기 권한은 별도로 필요하다.
 
+Windows에서 확장 로드를 허용하려면 컨텍스트에 `BrowserExtensionsEnabled = true`를
+설정하고 .NET 호스트에서 `await view.AddBrowserExtensionAsync(folder)`를 호출한다.
+`manifest.json`이 있는 신뢰하는 로컬 절대 경로만 지정한다. 영속 프로필은 설치한
+확장을 유지한다. [Windows 창과 WebView 설정](../src/NetWiv.Desktop.Windows/README.md)을 참고한다.
+
 ## 배포 폴더 화이트라벨
 
 앱의 `netwiv.conf.json`에서 기존 설정을 유지한 채 아래 항목을 추가하거나 변경한다.
@@ -412,6 +422,14 @@ TypeScript client는 비동기 bridge 준비를 기다린 뒤 사용한다. canc
 [generator](../src/NetWiv.Desktop.Generators/README.md)로 C# 등록과 TypeScript 계약을
 함께 생성할 수 있다. wire 크기와 buffering 제한은 SDK·protocol 테스트에서 확인한다.
 
+### WebView 리소스 스트리밍
+
+`ResourceResponse.FromStream`에는 읽을 수 있는 스트림과 남은 바이트 수를 전달한다.
+백엔드가 완료·실패·취소 시 스트림을 닫는다. `HEAD`는 본문을 읽지 않는다.
+[파일 자산](../src/NetWiv.Desktop.Assets/README.md)은 `HandleStreamAsync`를 사용하고
+전체 파일 허용량을 `maximumWholeFileBytes`로 지정한다. macOS에서 큰 요청 본문이나
+스트림 본문은 `ResourceRequest.BodyStream`으로 전달된다. 핸들러가 반환하기 전에 읽는다.
+
 ### 대용량 명령과 백엔드 호출
 
 생성된 명령을 등록한 뒤 앱을 빌드하기 전에
@@ -427,7 +445,10 @@ HTTP·WebSocket 서버는 창이나 메시지 루프 없이 `EndpointDispatcher`
 
 큰 본문은 `InvokeUploadAsync`, 바이너리 응답은 `InvokeBinaryAsync`, JSON 항목은
 `InvokeItemsAsync`를 사용한다. 전송량과 시간 제한은 호스트가 관리한다.
-DI 범위는 응답 스트림이나 열거자가 해제될 때까지 유지된다.
+업로드 도중 응답을 받으려면 `AddUploadBinary` 또는 `AddUploadStream`으로 등록한다.
+백엔드는 각각 `InvokeUploadBinaryAsync`, `InvokeUploadItemsAsync`를 호출한다.
+프런트엔드는 [SDK](../packages/desktop-api/README.md)의 `uploadBinary`, `uploadStream`을
+사용한다. DI 범위는 응답 스트림이나 열거자가 해제될 때까지 유지된다.
 [등록 예제와 소유권 규칙](../src/NetWiv.Desktop.Generators/README.md#managed-callers)을 참고한다.
 
 사용자의 창 닫기는 `DesktopWindow.Closing`에서 취소하거나 deferral로 보류할 수 있다.
@@ -546,7 +567,8 @@ Toolchain 테스트의 `--headless-consumers-only`는 선택한 `--permissions-c
 Windows의 `dotnet run --project tests/NetWiv.Toolchain.Windows.Integration.Tests -c Release -- --upgrade-recovery`는
 managed self-contained·NativeAOT 앱을 각각 게시하고, 현재 사용자 범위의 MSI 업그레이드·파일 복구·다운그레이드 거부와
 NSIS 업그레이드·동일 버전 재설치 복구를 검사한다. 설치한 앱의 실제 IPC와 런타임 모드, 사용자 파일 보존 및 제거를 확인한다.
-WiX와 NSIS가 필요하며 per-machine 설치나 서명 검증을 대신하지 않는다.
+관리자 권한을 허용한 격리 환경에서 `--machine-upgrade-recovery`로 전체 사용자 설치도 검사한다.
+두 검사에는 WiX와 NSIS가 필요하다. 별도 계정 간 데이터 보존과 배포 서명 검증은 포함하지 않는다.
 새 package feed를 소비하려면 같은 명령에 `--package-feed <새-feed> --package-version <정확한-version>`을 추가한다.
 이 경우 프로젝트 참조 없이 fixture 전용 NuGet cache에서 해당 버전의 desktop·SDK·generator 패키지를 복원했는지도 확인한다.
 

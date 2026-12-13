@@ -47,7 +47,7 @@ block copy/dispose와 ABI 표현을 안전하게 고정하기 위해서다.
 9. [전환·검증·구현 패키지](09-migration-validation.md): 의존 순서, 실패 기준, 계약별 검증.
 10. [고정 소스와 1차 자료](10-sources.md): 버전·패키지 해시·알고리즘 위치·OS 문서.
 11. [남은 기능의 지원 범위 평가](11-remaining-scope-assessment.ko.md): 유지·재설계·미지원 후보와 사용자 영향. 제외가 확정된 목록은 아니다.
-12. [남은 구현 우선순위](12-implementation-priorities.ko.md): 현재 코드의 구현 공백, 지원 계약 결정과 별도 실행 검증의 작업 순서.
+12. [구현 우선순위와 결과](12-implementation-priorities.ko.md)에서 항목별 지원 계약과 남은 검증을 확인한다.
 
 ## 중요한 설계 제약
 
@@ -73,7 +73,7 @@ Windows x64, Linux x64 X11/Wayland, macOS 12+ arm64의 기존 범위를 따른�
 macOS x64 공식 지원, 모바일, 배포 notarization 범위 확장은 포함하지 않는다.
 이 항목들은 향후 과제나 교체 완료의 blocker로 추가하지 않는다.
 이미 있는 signing/packaging 기능은 유지한다.
-자동·수동 업데이트의 설치 실행 이후 남은 작업과 화이트라벨 전환 시 데이터 보존은
+자동·수동 업데이트의 설치 확인과 복구, 화이트라벨 전환 시 데이터 보존은
 [구현 우선순위](12-implementation-priorities.ko.md)에서 다룬다.
 
 이 설계가 다루는 “모든 Tauri 툴체인”은 NetWiv 제품·빌드·SDK·참조 구현으로

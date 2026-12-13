@@ -33,7 +33,10 @@ public static partial class DesktopBundler
             shortcuts.AppendLine(notification.Install);
         }
         // Only remove package-owned files; a selected directory can contain unrelated user data.
-        var longestSuffix = Math.Max(binary.Length, "uninstall.exe".Length);
+        const string recovery = ".app-recovery.exe";
+        if (File.Exists(Path.Combine(payload, recovery)) || Directory.Exists(Path.Combine(payload, recovery)))
+            throw new InvalidDataException("A payload entry collides with the reserved recovery installer.");
+        var longestSuffix = Math.Max(binary.Length, recovery.Length);
         if (config.Application.Integration.WindowsNotificationShortcut) longestSuffix = Math.Max(longestSuffix, NotificationShortcutReceipt(config).Length);
         longestSuffix = Math.Max(longestSuffix, options.WorkingDirectory == "." ? 0 : options.WorkingDirectory.Length);
         var removal = new StringBuilder();
@@ -113,6 +116,15 @@ Section
 path_length_ok:
   SetShellVarContext {context}
   SetRegView 64
+  ; Hash the signed installer before changing an existing installation.
+  System::Call 'kernel32::SetEnvironmentVariableW(w "UPDATE_INSTALL_SOURCE", w "$EXEPATH") i.r0'
+  StrCmp $0 0 upgrade_failed
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "[Console]::Write((Get-FileHash -LiteralPath $$env:UPDATE_INSTALL_SOURCE -Algorithm SHA256).Hash)"'
+  Pop $0
+  Pop $R9
+  StrCmp $0 0 0 upgrade_failed
+  StrLen $0 $R9
+  IntCmp $0 64 0 upgrade_failed upgrade_failed
   ; A file-scoped uninstaller knows the previous payload, including files removed in this release.
   ReadRegStr $0 {hive} "{key}" "InstallLocation"
   StrCmp $0 "" links_clean
@@ -135,11 +147,17 @@ upgrade_failed:
 links_clean:
 {integration.Preflight}
 {notification.Preflight}
+  IfFileExists "$INSTDIR\{recovery}" upgrade_failed
+  ClearErrors
   SetOutPath "$INSTDIR"
   File /r "{EscapeNsisFilePath(payload)}\*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
+  CopyFiles /SILENT "$EXEPATH" "$INSTDIR\{recovery}"
+  IfErrors upgrade_failed
+  IfFileExists "$INSTDIR\{recovery}" 0 upgrade_failed
 {shortcuts}
   WriteRegDWORD {hive} "{key}" "FileScopedUninstall" 1
+  WriteRegStr {hive} "{key}" "RecoverySha256" "$R9"
   WriteRegStr {hive} "{key}" "ShortcutName" "{name}"
   WriteRegStr {hive} "{key}" "DisplayName" "{product}"
   WriteRegStr {hive} "{key}" "DisplayVersion" "{EscapeNsis(Version(config))}"
@@ -156,6 +174,9 @@ Section "Uninstall"
   SetRegView 64
   ; Keep registration, links and the ownership list if a payload file is locked.
 {removal}
+  ClearErrors
+  Delete "$INSTDIR\{recovery}"
+  IfErrors uninstall_failed
 {integration.Uninstall}
   {(options.Desktop ?? true ? $"Delete \"$DESKTOP\\{name}.lnk\"" : "")}
   {(config.Application.Integration.WindowsNotificationShortcut ? notification.Uninstall : options.StartMenu ? $"Delete \"$SMPROGRAMS\\{destination}\\{name}.lnk\"" : "")}
@@ -221,7 +242,7 @@ SectionEnd
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*" Name="{WixXml(product)}" Language="1033" Codepage="65001" Version="{Version(config)}" Manufacturer="{WixXml(Publisher(config))}" UpgradeCode="{upgradeCode}">
     <Package InstallerVersion="500" Compressed="yes" SummaryCodepage="1252" InstallScope="{(options.PerMachine ? "perMachine" : "perUser")}" />
-    <MajorUpgrade DowngradeErrorMessage="A newer version is already installed." />
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version is already installed." />
     <MediaTemplate EmbedCab="yes" />
     <Condition Message="This package has a fixed {(options.PerMachine ? "per-machine" : "current-user")} installation scope.">Installed OR {(options.PerMachine ? "ALLUSERS = 1" : "NOT ALLUSERS")}</Condition>
     {(options.PerMachine ? "" : $"<Property Id=\"WEBVIEW2_USER\"><RegistrySearch Id=\"WebView2User\" Root=\"HKCU\" Key=\"Software\\Microsoft\\EdgeUpdate\\Clients\\{WebView2Client}\" Name=\"pv\" Type=\"raw\" Win64=\"no\" /></Property>")}
@@ -230,7 +251,9 @@ SectionEnd
     {(options.Arguments.Length == 0 ? "" : $"<Property Id=\"{argumentsProperty}\" Value=\"{WixXml(options.CommandLine)}\" />")}
     <Property Id="INSTALLDIR" Secure="yes" />
     <Property Id="EXISTINGINSTALLDIR" Secure="yes"><RegistrySearch Id="PreviousInstallPath" Root="{options.RegistryHive}" Key="{WixXml(registryKey)}" Name="InstallLocation" Type="raw" Win64="{(options.PerMachine ? "yes" : "no")}" /></Property>
-    <SetProperty Id="INSTALLDIR" Value="[EXISTINGINSTALLDIR]" Before="CostInitialize" Sequence="both">NOT INSTALLDIR AND EXISTINGINSTALLDIR</SetProperty>
+    <Property Id="ALTERNATEINSTALLDIR" Secure="yes"><RegistrySearch Id="AlternateInstallPath" Root="{options.RegistryHive}" Key="{WixXml((config.Deployment.WhiteLabel ? @"Software\NetWiv\" : @"Software\AppWeb\") + upgradeCode)}" Name="InstallLocation" Type="raw" Win64="{(options.PerMachine ? "yes" : "no")}" /></Property>
+    <SetProperty Id="INSTALLDIR" Value="[EXISTINGINSTALLDIR][ALTERNATEINSTALLDIR]" Before="CostInitialize" Sequence="both">NOT INSTALLDIR AND ((EXISTINGINSTALLDIR AND NOT ALTERNATEINSTALLDIR) OR (ALTERNATEINSTALLDIR AND NOT EXISTINGINSTALLDIR))</SetProperty>
+    <Condition Message="Conflicting installation locations.">Installed OR NOT EXISTINGINSTALLDIR OR NOT ALTERNATEINSTALLDIR</Condition>
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLDIR]" After="CostFinalize" Sequence="execute" />
     <SetProperty Id="{targetProperty}" Value="[INSTALLDIR]{WixXml(MsiLiteral(binary))}" After="CostFinalize" Sequence="both" />
     <SetProperty Id="{workProperty}" Value="[INSTALLDIR]{WixXml(workDir)}" After="CostFinalize" Sequence="both" />

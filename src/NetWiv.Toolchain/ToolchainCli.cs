@@ -23,7 +23,7 @@ public static class ToolchainCli
                     "netwiv mcp [--directory <app>]\n" +
                     "netwiv update-feed <installer> --app <id> --rid <rid> --version <version> --url <https-url> --key <private.pem> --output <feed.json>\n" +
                     "netwiv icon <source.png> [--output <directory>]\n" +
-                    "netwiv dev [--directory <app>] [--config <file>] [--aot] [--no-watch | --hot-reload]");
+                    "netwiv dev [--directory <app>] [--config <file>] [--aot] [--no-watch | --hot-reload | --no-hot-reload]");
                 return 0;
             }
             if (args is ["--version"]) { Console.WriteLine(CurrentPackageVersion); return 0; }
@@ -165,13 +165,13 @@ public static class ToolchainCli
                     Console.WriteLine("From the application root, run 'dotnet tool restore' then 'dotnet tool run netwiv -- dev'.");
                 return 0;
             }
-            RequireOptions(options, args[0] switch { "info" => ["directory", "config", "rid"], "dev" => ["directory", "config", "aot", "no-watch", "hot-reload"], "bundle" => ["directory", "config", "rid", "aot", "framework-dependent", "output", "formats", "publish-directory", "no-sign"], _ => ["directory", "config", "rid", "aot", "framework-dependent", "output"] });
+            RequireOptions(options, args[0] switch { "info" => ["directory", "config", "rid"], "dev" => ["directory", "config", "aot", "no-watch", "hot-reload", "no-hot-reload"], "bundle" => ["directory", "config", "rid", "aot", "framework-dependent", "output", "formats", "publish-directory", "no-sign"], _ => ["directory", "config", "rid", "aot", "framework-dependent", "output"] });
             if (options.Positionals.Count != 0) throw new ArgumentException("Unexpected positional arguments.");
             var directory = Path.GetFullPath(options.Value("directory") ?? Environment.CurrentDirectory);
             if (args[0] == "info") DeveloperCommands.Info(directory, await ProjectConfiguration.LoadAsync(directory, options.Value("rid") ?? HostRid(), options.Value("config"), cancellationToken).ConfigureAwait(false));
             else if (args[0] == "build") await BuildAsync(directory, options.Value("rid") ?? HostRid(),
                 options.Has("aot"), options.Has("framework-dependent"), options.Value("output"), cancellationToken, options.Value("config")).ConfigureAwait(false);
-            else if (args[0] == "dev") await DevelopmentLoop.RunAsync(directory, !options.Has("no-watch"), cancellationToken, options.Has("aot"), options.Value("config"), options.Has("hot-reload")).ConfigureAwait(false);
+            else if (args[0] == "dev") await DevelopmentLoop.RunAsync(directory, !options.Has("no-watch"), cancellationToken, options.Has("aot"), options.Value("config"), options.Has("hot-reload"), options.Has("no-hot-reload")).ConfigureAwait(false);
             else if (args[0] == "bundle")
             {
                 var rid = options.Value("rid") ?? HostRid();
@@ -310,7 +310,7 @@ public static class ToolchainCli
             if (!argument.StartsWith("--", StringComparison.Ordinal)) { result.Positionals.Add(argument); continue; }
             var key = argument[2..];
             string? value = null;
-            if (key is not ("aot" or "framework-dependent" or "no-watch" or "no-sign" or "integrate" or "yes" or "blazor" or "hot-reload"))
+            if (key is not ("aot" or "framework-dependent" or "no-watch" or "no-sign" or "integrate" or "yes" or "blazor" or "hot-reload" or "no-hot-reload"))
             {
                 if (++index == args.Length || args[index].StartsWith("--", StringComparison.Ordinal))
                     throw new ArgumentException($"--{key} requires a value.");

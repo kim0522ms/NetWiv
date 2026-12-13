@@ -14,12 +14,12 @@ public sealed record AssetBundleOptions
     public string ContentSecurityPolicy { get; init; } = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 }
 
-/// <summary>An immutable, bounded snapshot of trusted application build output.</summary>
+/// <summary>Serves bounded snapshots of trusted application build output.</summary>
 /// <remarks>Directory loading is for trusted build output, not an adversarial writable filesystem.
 /// No filesystem access occurs while handling browser requests.</remarks>
-public sealed class AssetBundle
+public sealed partial class AssetBundle : IDevelopmentAssets
 {
-    private readonly FrozenDictionary<string, AssetFile> _files;
+    private volatile FrozenDictionary<string, AssetFile> _files;
     private readonly KeyValuePair<string, string>[] _headers;
 
     private AssetBundle(Dictionary<string, AssetFile> files, AssetBundleOptions options)
@@ -64,10 +64,23 @@ public sealed class AssetBundle
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         options ??= new();
         Validate(options);
-        string root = Path.GetFullPath(directory);
-        // Check every parent too: the selected root must not itself traverse a link.
-        for (DirectoryInfo? ancestor = new(root); ancestor is not null; ancestor = ancestor.Parent)
+        string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        var development = DevelopmentSource.TryCreate(root, options);
+        if (development is null) return ReadDirectory(root, options);
+        var bundle = development.Read();
+        bundle.development = development;
+        return bundle;
+    }
+
+    private static void CheckDirectory(string directory)
+    {
+        for (DirectoryInfo? ancestor = new(directory); ancestor is not null; ancestor = ancestor.Parent)
             RejectLink(ancestor.FullName);
+    }
+
+    private static AssetBundle ReadDirectory(string root, AssetBundleOptions options, string? generatedStyle = null)
+    {
+        CheckDirectory(root);
         var files = new List<AssetFile>();
         // Keep the original module URLs and bytes, including dynamic imports and integrity hashes.
         var whiteLabel = Path.GetFileName(Path.TrimEndingDirectorySeparator(root)) == "wwwroot" &&
@@ -79,11 +92,14 @@ public sealed class AssetBundle
         int visitedDirectories = 0;
         while (pending.TryPop(out string? current))
         {
-            foreach (string path in Directory.EnumerateFileSystemEntries(current))
+            var entries = Directory.EnumerateFileSystemEntries(current);
+            if (current == root && generatedStyle is not null) entries = entries.Append(generatedStyle);
+            foreach (string path in entries)
             {
                 FileAttributes attributes = RejectLink(path);
                 if ((attributes & FileAttributes.Directory) != 0)
                 {
+                    if (path == generatedStyle) throw new InvalidDataException("The scoped stylesheet must be a file.");
                     // Bound empty directory trees as well as file contents.
                     if (++visitedDirectories > options.MaximumFileCount)
                         throw new InvalidDataException("The asset directory contains too many directories.");
@@ -101,7 +117,8 @@ public sealed class AssetBundle
                 if (stream.ReadByte() != -1)
                     throw new IOException("An asset changed while being loaded.");
                 total += length;
-                var key = Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/');
+                var key = path == generatedStyle ? Path.GetFileName(path) :
+                    Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/');
                 if (whiteLabel && (key == "_desktop-bridge.js" || key.StartsWith("_desktop-bridge/", StringComparison.Ordinal)))
                     key = "netwiv-desktop" + key["_desktop-bridge".Length..];
                 files.Add(new(key, bytes));

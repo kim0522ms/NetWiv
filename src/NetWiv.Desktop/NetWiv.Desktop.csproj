@@ -7,6 +7,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="NetWiv.Desktop.Tests" />
     <InternalsVisibleTo Include="NetWiv.Desktop.Protocol.Tests" />
+    <InternalsVisibleTo Include="NetWiv.Desktop.Assets" />
+    <InternalsVisibleTo Include="NetWiv.Desktop.Blazor" />
     <InternalsVisibleTo Include="NetWiv.Desktop.Linux.Smoke" />
     <InternalsVisibleTo Include="NetWiv.Desktop.Linux" />
     <InternalsVisibleTo Include="NetWiv.Desktop.MacOS" />

@@ -95,10 +95,72 @@ NetWiv 패키지 버전을 정한다.
 관리형 앱을 만든다. 별도 템플릿 설치가 필요 없다. Blazor는 NativeAOT
 게시와 기존 프런트엔드 통합 모드(`--integrate`)를 지원하지 않는다.
 
-`netwiv dev --directory Demo --hot-reload`는 관리형 앱에서
-`dotnet watch`로 지원되는 C# 및 Razor 변경을 실행 중에 적용한다.
-지원되지 않는 편집이나 설정 변경은 앱을 다시 시작할 수 있다.
-`--no-watch` 및 `--aot`와 함께 사용할 수 없다.
+## 개발 중 핫 리로드
+
+`netwiv dev --directory Demo`는 관리형 Debug 앱에서 핫 리로드를 기본으로 켠다.
+기존 `--hot-reload`도 같은 동작을 선택한다. 루프를 끝낼 때는 Ctrl+C를 누른다.
+
+| 저장한 내용 | 적용 방식과 상태 유지 범위 |
+| --- | --- |
+| C# 메서드 본문, Blazor Hybrid의 Razor 마크업 | `dotnet watch`가 지원하는 편집은 실행 중에 반영한다. Razor 문법 오류를 고쳐 저장하면 기존 컴포넌트에서 계속 작업할 수 있다. |
+| React 컴포넌트, TSX, CSS 등 개발 서버의 소스 | 개발 서버가 HMR을 처리한다. NetWiv는 창과 서버를 유지한다. React 상태 보존 여부는 Fast Refresh가 해당 변경을 처리할 수 있는지에 달려 있다. |
+| 로컬 CSS, 기존 `.razor.css` | 로컬 문서의 스타일시트 링크를 갱신한다. 격리 CSS는 먼저 Razor SDK로 번들을 갱신한다. 입력값과 컴포넌트 인스턴스가 유지된다. |
+| 로컬 HTML, JS 등 다른 자산 | 바뀐 자산을 사용하는 로컬 번들의 문서를 다시 연다. 호스트는 유지되고 문서 상태는 초기화된다. |
+| IPC 엔드포인트 ID나 직렬화 형식 변경 | 호스트를 재시작해 엔드포인트를 다시 등록한다. SDK가 `endpoints.ts`와 `endpoints.schema.json`을 갱신한다. |
+| 프로젝트·앱 설정, 격리 CSS 파일 추가·삭제, CLR에서 적용할 수 없는 편집 | 재빌드하고 앱을 재시작한다. 격리 CSS 파일 구성이 바뀌면 Razor가 요소의 범위 속성도 다시 생성해야 한다. |
+
+로컬 문서는 기본 템플릿처럼 `AssetBundle.FromDirectory`에 실행 파일 옆
+`wwwroot`를 전달한다. 개발 중에는 소스의 `assetsDirectory`를 읽는다.
+`FromFiles`로 직접 만든 번들은 고정된 상태를 유지한다. Blazor 앱은
+[격리 CSS 번들 연결 방법](../src/NetWiv.Desktop.Blazor/README.md#development-and-hot-reload)을 참고한다.
+
+`[dev]` 로그는 호스트 시작, .NET 변경 적용, 스타일 갱신 또는 문서 새로고침
+요청까지 걸린 시간과 재시작 이유를 구분한다. 화면 그리기 완료 시간은 측정하지 않는다.
+개발 서버의 HMR 결과는 해당 서버 로그에서 확인한다.
+
+### React와 Vite
+
+기존 앱에 Vite와 React 플러그인이 설치돼 있으면 `netwiv.conf.json`에 다음
+설정을 병합한다. 기존 `project`와 `assetsDirectory`는 유지한다.
+
+```json
+{
+  "schemaVersion": 1,
+  "frontendContractDirectory": "src/generated",
+  "devServer": {
+    "command": {
+      "fileName": "node",
+      "arguments": ["node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--port", "5173", "--strictPort"]
+    },
+    "readyUrl": "http://127.0.0.1:5173/"
+  }
+}
+```
+
+템플릿의 Debug 전용 개발 URL 검사 안에서 필요한 엔드포인트에만
+`builder.Permissions.AllowOrigin("greet", new Uri("http://127.0.0.1:5173/"));`
+처럼 정확한 오리진 권한을 부여한다. 계약 생성만으로는 권한이 생기지 않는다.
+에디터나 생성기가 짧은 간격으로 파일을 교체해 마지막 저장을 놓칠 때는
+`vite.config.ts`에서 파일 쓰기가 끝날 때까지 기다리도록 설정할 수 있다.
+
+```ts
+import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+
+export default defineConfig({
+  plugins: [react()],
+  server: { watch: { awaitWriteFinish: { stabilityThreshold: 80, pollInterval: 15 } } }
+})
+```
+
+개발 서버 없이 `beforeBuild`를 쓰면 프런트엔드 소스 변경 시 빌드 명령을
+다시 실행하고 결과물의 변경에 따라 스타일을 갱신하거나 문서를 다시 연다.
+`frontendContractDirectory`가 있으면 초기 빌드와 계약 변경 시 타입을 먼저 생성한다.
+
+`--no-hot-reload`는 변경마다 재빌드와 재시작을 수행한다.
+`--no-watch`는 한 번만 실행한다. `--aot`는 NativeAOT로 다시 게시한 후
+실행하며 Blazor Hybrid에는 사용할 수 없다. 이 세 옵션은 각각
+`--hot-reload`와 함께 사용할 수 없다.
 
 ## 읽기 전용 MCP
 
@@ -154,7 +216,7 @@ WebKitGTK는 선호 언어를 전역 상태와 모든 network process에 적용�
 ```sh
 dotnet build NetWiv.sln -c Release
 dotnet run --project src/NetWiv.Toolchain -- init artifacts/DesktopDemo --framework-source .
-dotnet run --project src/NetWiv.Toolchain -- dev --directory artifacts/DesktopDemo --no-watch
+dotnet run --project src/NetWiv.Toolchain -- dev --directory artifacts/DesktopDemo
 dotnet run --project src/NetWiv.Toolchain -- build --directory artifacts/DesktopDemo --aot
 ```
 
@@ -370,13 +432,11 @@ existing frontend to bundle. Integration does not rewrite arbitrary application
 source. Configure the frontend build command or a loopback dev server explicitly.
 
 `netwiv dev --directory <application> --aot` publishes Debug NativeAOT and runs
-the native executable. Managed development remains the default. Both modes use
-the same restart, readiness and child-process cleanup path. A failed build waits
-for a repair in watch mode; it does not launch a previous successful build.
-Generated frontend-contract output and declared frontend build/dev-server assets
-are excluded from restart inputs, along with `.netwiv`, `obj`, `bin` and
-`artifacts`. Frontend source changes remain inputs; the frontend server owns its
-own browser refresh behavior.
+the native executable. NativeAOT and managed `--no-hot-reload` use a full
+rebuild and restart on input changes. If the build fails, the watcher waits for
+a correction. Managed Hot Reload keeps supported edits in the running app.
+All modes wait for a configured development server and stop their child
+processes when cancelled.
 
 ## Platform configuration through MSBuild
 

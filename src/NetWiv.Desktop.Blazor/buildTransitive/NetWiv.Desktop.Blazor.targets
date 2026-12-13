@@ -3,6 +3,34 @@
     <Error Condition="'$(PublishAot)' == 'true'" Text="NetWiv.Desktop.Blazor uses Microsoft's managed WebView renderer, which requires runtime reflection and is not supported with NativeAOT. Publish this Blazor application with PublishAot=false." />
     <Error Condition="'$(PublishTrimmed)' == 'true'" Text="NetWiv.Desktop.Blazor does not support trimmed publishing. Publish this Blazor application with PublishTrimmed=false." />
   </Target>
+  <!-- dotnet watch 10 also handles *new* CSS files outside its Watch list.
+       Exclude them only from its project graph. Keep the inputs for design-time
+       Razor generation so a markup edit preserves the component's CSS scope. -->
+  <PropertyGroup Condition="'$(NETWIV_DESKTOP_WATCH)' == '1' and '$(DotNetWatchBuild)' == 'true' and '$(DesignTimeBuild)' == 'true'">
+    <_NetWivOriginalExcludes>$(DefaultItemExcludes)</_NetWivOriginalExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);**/*.razor.css;**/*.cshtml.css</DefaultItemExcludes>
+  </PropertyGroup>
+  <Target Name="NetWivRestoreScopedCssInputs" BeforeTargets="ResolveScopedCssInputs"
+          Condition="'$(NETWIV_DESKTOP_WATCH)' == '1' and '$(DotNetWatchBuild)' == 'true' and '$(DesignTimeBuild)' == 'true' and '$(EnableDefaultNoneItems)' == 'true'">
+    <ItemGroup>
+      <None Include="**/*.razor.css;**/*.cshtml.css" Watch="false"
+            Exclude="$(_NetWivOriginalExcludes);$(DefaultExcludesInProjectFolder);$(BaseIntermediateOutputPath)**;$(BaseOutputPath)**;@(None);@(Content)" />
+    </ItemGroup>
+  </Target>
+  <!-- The Razor SDK leaves old bundles under obj when the last scoped stylesheet is
+       removed. Use the inputs of this build rather than testing file existence. -->
+  <Target Name="NetWivResolveScopedCss" BeforeTargets="NetWivStageDesktopBuildAssets;NetWivStageDesktopPublishAssets"
+          Condition="'$(UsingMicrosoftNETSdkRazor)' == 'true' and '$(ScopedCssEnabled)' == 'true' and '$(DisableScopedCssBundling)' != 'true'"
+          DependsOnTargets="BundleScopedCssFiles">
+    <PropertyGroup Condition="'@(_ScopedCss)' != '' or '@(_ScopedCssProjectBundles)' != ''">
+      <NetWivScopedCssBundle>$(_ScopedCssOutputPath)</NetWivScopedCssBundle>
+      <NetWivScopedCssName>$(AssemblyName).styles.css</NetWivScopedCssName>
+    </PropertyGroup>
+  </Target>
+  <Target Name="NetWivRefreshScopedCss" DependsOnTargets="NetWivResolveScopedCss">
+    <NetWiv.Desktop.Sdk.StageDesktopAssets SourceDirectory="$(NetWivAssetsDirectory)" DestinationDirectory="$(TargetDir)wwwroot"
+        ScopedCssBundle="$(NetWivScopedCssBundle)" ScopedCssName="$(NetWivScopedCssName)" />
+  </Target>
   <ItemGroup Condition="Exists('$(MSBuildThisFileDirectory)../licenses/dotnet-runtime-MIT.txt')">
     <None Include="$(MSBuildThisFileDirectory)../licenses/dotnet-runtime-MIT.txt" Link="NetWiv.Desktop.Blazor.MIT.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="$(MSBuildThisFileDirectory)../licenses/THIRD-PARTY-NOTICES.txt" Link="NetWiv.Desktop.Blazor.THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

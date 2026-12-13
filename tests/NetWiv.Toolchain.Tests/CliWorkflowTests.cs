@@ -49,6 +49,7 @@ internal static class CliWorkflowTests
                     && project.Contains("Microsoft.NET.Sdk.Razor") && File.Exists(Path.Combine(blazor, "Counter.razor")));
                 Check(await ToolchainCli.RunAsync(["dev", "--hot-reload", "--no-watch"]) == 1);
                 Check(await ToolchainCli.RunAsync(["dev", "--hot-reload", "--aot"]) == 1);
+                Check(await ToolchainCli.RunAsync(["dev", "--hot-reload", "--no-hot-reload"]) == 1);
                 Passed("managed Blazor starter, target framework, WinExe and conflicting hot reload flags");
                 Check(ProjectTools.ReadProject(temporary, "razor starter", "netwiv_project_info").Contains("App.csproj"));
                 Throws<InvalidDataException>(() => ProjectTools.ReadProject(blazor, "..", "netwiv_project_info"));
@@ -128,7 +129,12 @@ internal static class CliWorkflowTests
                 await ThrowsAsync<InvalidDataException>(() => ProjectConfiguration.LoadAsync(root, "win-x64", explicitFile));
                 Passed("invalid or escaping selected files never fall back to the default configuration");
             }
-            if (args.Contains("--hot-reload")) await HotReloadAsync();
+            if (args.Contains("--hot-reload"))
+            {
+                await HotReloadAsync();
+                await ContractHotReloadTests.RunAsync(temporary, RepositoryRoot());
+                Passed("IPC update exports frontend contracts and re-registers changed endpoints");
+            }
             if (args.Contains("--workflow-consumer") || args.Contains("--workflow-managed"))
             {
                 var app = Path.Combine(temporary, "integrated consumer"); Directory.CreateDirectory(Path.Combine(app, "dist"));
@@ -205,7 +211,16 @@ internal static class CliWorkflowTests
                 var app = Path.Combine(temporary, "live edit");
                 Directory.CreateDirectory(Path.Combine(app, "wwwroot"));
                 Directory.CreateDirectory(Path.Combine(app, ".netwiv"));
-                File.WriteAllText(Path.Combine(app, "netwiv.conf.json"), """{"schemaVersion":1}""");
+                var reserved = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+                reserved.Start();
+                var url = "http://127.0.0.1:" + ((System.Net.IPEndPoint)reserved.LocalEndpoint).Port + "/";
+                reserved.Stop();
+                var serverPid = Path.Combine(temporary, "hmr-server.pid");
+                File.WriteAllText(Path.Combine(app, "netwiv.conf.json"), JsonSerializer.Serialize(new
+                {
+                    schemaVersion = 1,
+                    devServer = new { command = new { fileName = "dotnet", arguments = new[] { typeof(Program).Assembly.Location, "--child", "server", url, serverPid, serverPid + ".child" } }, readyUrl = url }
+                }));
                 File.WriteAllText(Path.Combine(app, "App.csproj"), """
                     <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework>
                     <OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings></PropertyGroup></Project>
@@ -220,10 +235,17 @@ internal static class CliWorkflowTests
                 var source = Path.Combine(app, "State.cs");
                 File.WriteAllText(source, """static class State { public static string Value() => "first"; }""");
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-                var running = ToolchainCli.RunAsync(["dev", "--directory", app, "--hot-reload"], timeout.Token);
+                var running = ToolchainCli.RunAsync(["dev", "--directory", app], timeout.Token);
                 try
                 {
                     var first = await Read("first");
+                    var server = File.ReadAllText(serverPid);
+                    // Repeat an unchanged config notification, including the macOS startup case.
+                    var config = Path.Combine(app, "netwiv.conf.json");
+                    File.WriteAllText(config, File.ReadAllText(config));
+                    File.WriteAllText(Path.Combine(app, "View.tsx"), "export default () => <p>live</p>");
+                    File.WriteAllText(Path.Combine(app, "View.css"), "p { color: red; }");
+                    await Task.Delay(500, timeout.Token);
                     // The app can start before dotnet watch has loaded its workspace.
                     for (var edit = 0; ; edit++)
                     {
@@ -233,9 +255,10 @@ internal static class CliWorkflowTests
                         if (running.IsCompleted) throw new InvalidOperationException("Hot Reload exited before applying an edit.");
                     }
                     Check(await Read("second") == first);
+                    Check(File.ReadAllText(serverPid) == server);
                 }
                 finally { timeout.Cancel(); Check(await running == 130); }
-                Passed("managed edit changes method output while retaining process state");
+                Passed("frontend and managed edits preserve both host state and development server");
 
                 async Task<string> Read(string name)
                 {
@@ -289,7 +312,7 @@ internal static class CliWorkflowTests
                     "File.AppendAllText(" + literal + ", \"" + generation + " \" + Environment.ProcessId + \"\\n\"); await Task.Delay(Timeout.Infinite); return 0;";
                 File.WriteAllText(source, Program(1));
                 using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
-                var command = new List<string> { "dev", "--directory", app }; if (aot) command.Add("--aot");
+                var command = new List<string> { "dev", "--directory", app, aot ? "--aot" : "--no-hot-reload" };
                 var originalError = Console.Error;
                 using var errors = new BuildFailureWriter(originalError);
                 Console.SetError(errors);

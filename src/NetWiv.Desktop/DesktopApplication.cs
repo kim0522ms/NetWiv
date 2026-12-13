@@ -281,6 +281,7 @@ public sealed partial class DesktopSession
                 await owned.CloseAsync().ConfigureAwait(false);
                 throw new InvalidOperationException("The session stopped during window creation.");
             }
+            owned.WebView.ObserveAssets(view);
             return owned;
         }
         catch (Exception error)

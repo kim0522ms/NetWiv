@@ -35,6 +35,16 @@ if (args.Length > 0 && args[0] == "--child")
         return 0;
     }
     if (args[1] == "exit") return 17;
+    if (args[1] == "hot-frontend")
+    {
+        using var contract = JsonDocument.Parse(File.ReadAllText(Path.Combine("generated", "endpoints.schema.json")));
+        File.WriteAllText(Path.Combine(".netwiv", "frontend-id"), contract.RootElement.GetProperty("endpoints")[0].GetProperty("id").GetString());
+        var text = File.Exists("theme.txt") ? File.ReadAllText("theme.txt") : "initial";
+        File.WriteAllText(Path.Combine("wwwroot", "test.txt"), text);
+        if (text != "incomplete") return 0;
+        File.WriteAllText(Path.Combine(".netwiv", "build-failed"), Guid.NewGuid().ToString("N"));
+        return 17;
+    }
     if (args[1] == "frontend")
     {
         using var contract = JsonDocument.Parse(File.ReadAllText(args[2]));
@@ -288,6 +298,18 @@ try
             var manifestBytes = File.ReadAllBytes(manifestPath);
             AssetPipeline.Stage(source, output);
             Assert(manifestBytes.SequenceEqual(File.ReadAllBytes(manifestPath)));
+            var scoped = Path.Combine(directory, "bundle.css");
+            File.WriteAllText(scoped, ".scope { color: red }");
+            AssetPipeline.Stage(source, output, false, scoped, "App.styles.css");
+            Assert(File.ReadAllText(Path.Combine(output, "App.styles.css")) == File.ReadAllText(scoped));
+            Assert(File.ReadAllText(manifestPath).Contains("App.styles.css", StringComparison.Ordinal));
+            Throws<InvalidDataException>(() => AssetPipeline.Stage(source, output, false, scoped, @"..\App.styles.css"));
+            Throws<InvalidDataException>(() => AssetPipeline.Stage(source, output, true, scoped, "NetWiv.styles.css"));
+            File.WriteAllText(Path.Combine(source, "app.styles.css"), "collision");
+            Throws<InvalidDataException>(() => AssetPipeline.Stage(source, output, false, scoped, "App.styles.css"));
+            File.Delete(Path.Combine(source, "app.styles.css"));
+            AssetPipeline.Stage(source, output);
+            Assert(!File.Exists(Path.Combine(output, "App.styles.css")) && manifestBytes.SequenceEqual(File.ReadAllBytes(manifestPath)));
             var timestamp = File.GetLastWriteTimeUtc(Path.Combine(source, "z.js"));
             File.WriteAllText(Path.Combine(source, "z.js"), "other");
             File.SetLastWriteTimeUtc(Path.Combine(source, "z.js"), timestamp);
@@ -870,7 +892,7 @@ try
             var sdk = Path.Combine(RepositoryRoot(), "src", "NetWiv.Desktop.Sdk");
             if (desktop)
             {
-                PrepareDesktopPackageFixture(app);
+                PrepareDesktopPackageFixture(app, verifyBundleIdentity: OperatingSystem.IsMacOS());
                 if (args.Contains("--linux-upgrade-recovery")) LinuxPackageLifecycleTests.Prepare(app);
             }
             else
@@ -1029,7 +1051,7 @@ static void WriteSyntheticIcon(string path)
     for (var pixel = 0; pixel < 256; pixel++) writer.Write(0xff884422u);
     writer.Write(new byte[64]);
 }
-static void PrepareDesktopPackageFixture(string application, string? host = null, string? assets = null)
+static void PrepareDesktopPackageFixture(string application, string? host = null, string? assets = null, bool verifyBundleIdentity = false)
 {
     var path = Path.Combine(host ?? application, "Program.cs");
     var profile = JsonSerializer.Serialize(Path.Combine(application, "webview-profile"));
@@ -1042,7 +1064,8 @@ static void PrepareDesktopPackageFixture(string application, string? host = null
     if (!source.Contains(creation, StringComparison.Ordinal)) throw new InvalidOperationException("The generated starter changed; update its real desktop package fixture.");
     source = source.Replace(creation, creation + "\n            try\n            {\n                var receipt = await Completion.Task.WaitAsync(TimeSpan.FromSeconds(30));\n                if (receipt != \"Hello World\") throw new InvalidOperationException(\"Packaged frontend IPC failed.\");\n            }\n            finally { await session.StopAsync(); }", StringComparison.Ordinal);
     source += "\ninternal static class PackageProbe\n{\n    [DesktopEndpoint(\"package.ack\")]\n    public static string Acknowledge(string value) { Program.Completion.TrySetResult(value); return value; }\n}\n";
-    if (OperatingSystem.IsMacOS())
+    // Only the .app launcher test needs the branded native library and probe argument.
+    if (verifyBundleIdentity)
     {
         source = source.Replace("var builder = DesktopApplication.CreateBuilder(backend);", "PackageBundleProbe.Verify();\n        var builder = DesktopApplication.CreateBuilder(backend);", StringComparison.Ordinal)
             .Replace("finally { installedPlugins?.DisposeAsync().AsTask().GetAwaiter().GetResult(); }", "finally { installedPlugins?.DisposeAsync().AsTask().GetAwaiter().GetResult(); }\n        PackageBundleProbe.Complete();", StringComparison.Ordinal);

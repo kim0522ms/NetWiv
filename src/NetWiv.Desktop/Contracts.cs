@@ -93,6 +93,8 @@ public sealed record WebViewOptions
     public ExternalDropMode ExternalDrop { get; init; } = ExternalDropMode.Browser;
     /// <summary>Serves local requests. Assign AssetBundle.HandleAsync when using a trusted asset snapshot.</summary>
     public Func<ResourceRequest, CancellationToken, ValueTask<ResourceResponse>>? ResourceHandler { get; init; }
+    // A framework handler such as Blazor can wrap its application bundle.
+    internal IDevelopmentAssets? DevelopmentAssets { get; init; }
 }
 
 public interface IWindowHost

@@ -47,7 +47,8 @@ public static class AssetPipeline
 
     public static void Stage(string source, string destination) => Stage(source, destination, false);
 
-    internal static void Stage(string source, string destination, bool whiteLabel)
+    internal static void Stage(string source, string destination, bool whiteLabel,
+        string? scopedCssBundle = null, string? scopedCssName = null)
     {
         var manifest = Inspect(source);
         Dictionary<string, string>? sourceKeys = null;
@@ -72,6 +73,23 @@ public static class AssetPipeline
                 mapped.Add(asset with { Key = key });
             }
             manifest = new(1, mapped.OrderBy(asset => asset.Key, StringComparer.Ordinal).ToArray());
+        }
+        if (!string.IsNullOrEmpty(scopedCssBundle))
+        {
+            if (string.IsNullOrEmpty(scopedCssName) || scopedCssName.Contains('/') ||
+                !scopedCssName.EndsWith(".styles.css", StringComparison.Ordinal) ||
+                manifest.Assets.Any(a => a.Key.Equals(scopedCssName, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("The scoped CSS bundle needs a unique .styles.css filename.");
+            ResolveAsset(Path.GetFullPath(source), scopedCssName);
+            if (whiteLabel && scopedCssName.Contains("netwiv", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Rename the application assembly before white-label publishing.");
+            scopedCssBundle = Path.GetFullPath(scopedCssBundle);
+            ValidateAncestors(Path.GetDirectoryName(scopedCssBundle)!);
+            if ((File.GetAttributes(scopedCssBundle) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("The scoped CSS bundle cannot be a symbolic link.");
+            using var css = File.OpenRead(scopedCssBundle);
+            var entry = new AssetEntry(scopedCssName, Convert.ToHexString(SHA256.HashData(css)).ToLowerInvariant(), css.Length, Mime(scopedCssName));
+            manifest = new(1, manifest.Assets.Append(entry).OrderBy(a => a.Key, StringComparer.Ordinal).ToArray());
         }
         var sourceRoot = Path.GetFullPath(source).TrimEnd(Path.DirectorySeparatorChar);
         var targetRoot = Path.GetFullPath(destination).TrimEnd(Path.DirectorySeparatorChar);
@@ -106,7 +124,9 @@ public static class AssetPipeline
         {
             var target = ResolveAsset(targetRoot, entry.Key);
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(ResolveAsset(sourceRoot, sourceKeys?[entry.Key] ?? entry.Key), target, overwrite: true);
+            var input = !string.IsNullOrEmpty(scopedCssBundle) && entry.Key == scopedCssName
+                ? scopedCssBundle : ResolveAsset(sourceRoot, sourceKeys?[entry.Key] ?? entry.Key);
+            File.Copy(input, target, overwrite: true);
             using (var copied = File.OpenRead(target))
                 if (!Convert.ToHexString(SHA256.HashData(copied)).Equals(entry.Sha256, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("An asset changed while staging. Run the build again.");

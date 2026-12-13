@@ -4,6 +4,7 @@
     <NetWivAssetsDirectory Condition="'$(NetWivAssetsDirectory)' == ''">$(NetWivApplicationRoot)/wwwroot</NetWivAssetsDirectory>
     <NetWivConfigPath Condition="'$(NetWivConfigPath)' == ''">$(NetWivApplicationRoot)/netwiv.conf.json</NetWivConfigPath>
     <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+    <DefineConstants Condition="'$(NETWIV_DESKTOP_WATCH)' == '1' and '$(Configuration)' == 'Debug' and '$(PublishAot)' != 'true' and ('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe')">$(DefineConstants);NETWIV_DEVELOPMENT_HOT_RELOAD</DefineConstants>
     <CompilerGeneratedFilesOutputPath>$(BaseIntermediateOutputPath)$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/netwiv-generated</CompilerGeneratedFilesOutputPath>
     <NetWivDesktopFrontendOutput Condition="'$(NetWivDesktopFrontendOutput)' == ''">$(BaseIntermediateOutputPath)$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/netwiv-frontend</NetWivDesktopFrontendOutput>
     <_NetWivDesktopTaskAssembly>$(MSBuildThisFileDirectory)../tools/net8.0/NetWiv.Desktop.Sdk.dll</_NetWivDesktopTaskAssembly>
@@ -38,7 +39,7 @@
   <Target Name="NetWivResolveDesktopFrontendContract">
     <ItemGroup><_NetWivDesktopContract Include="$(CompilerGeneratedFilesOutputPath)/**/NetWivDesktopFrontendContract.g.cs" /></ItemGroup>
   </Target>
-  <Target Name="NetWivGenerateInstalledPlugins" BeforeTargets="CoreCompile" DependsOnTargets="NetWivExcludeEmittedDesktopSources" Condition="'$(DesignTimeBuild)' != 'true'">
+  <Target Name="NetWivGenerateInstalledPlugins" BeforeTargets="CoreCompile" DependsOnTargets="NetWivExcludeEmittedDesktopSources" Condition="'$(DesignTimeBuild)' != 'true' or '$(NETWIV_DESKTOP_WATCH)' == '1'">
     <PropertyGroup>
       <_NetWivInstalledPluginsDirectory>$(IntermediateOutputPath)netwiv-plugins</_NetWivInstalledPluginsDirectory>
       <_NetWivInstalledPluginsRelative>$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)', '$(_NetWivInstalledPluginsDirectory)'))</_NetWivInstalledPluginsRelative>
@@ -74,7 +75,7 @@
     </PropertyGroup>
   </Target>
   <Target Name="NetWivStageDesktopBuildAssets" AfterTargets="CopyFilesToOutputDirectory" Condition="'$(DesignTimeBuild)' != 'true' and '$(IsCrossTargetingBuild)' != 'true' and '$(NetWivGenerateFrontendOnly)' != 'true'">
-    <NetWiv.Desktop.Sdk.StageDesktopAssets SourceDirectory="$(NetWivAssetsDirectory)" DestinationDirectory="$(TargetDir)wwwroot" Condition="'$(Configuration)' != 'Debug' or '$(NetWivSkipLocalAssets)' != 'true'" />
+    <NetWiv.Desktop.Sdk.StageDesktopAssets ScopedCssBundle="$(NetWivScopedCssBundle)" ScopedCssName="$(NetWivScopedCssName)" SourceDirectory="$(NetWivAssetsDirectory)" DestinationDirectory="$(TargetDir)wwwroot" Condition="'$(Configuration)' != 'Debug' or '$(NetWivSkipLocalAssets)' != 'true'" />
   </Target>
   <Target Name="NetWivWhiteLabelBundle" AfterTargets="PrepareForBundle" Condition="'$(_NetWivWhiteLabel)' == 'true' and '$(PublishSingleFile)' == 'true'">
     <NetWiv.Desktop.Sdk.PrepareWhiteLabelAssemblies Inputs="@(FilesToBundle)" Bundle="true" OutputDirectory="$(IntermediateOutputPath)white-label-bundle">
@@ -138,11 +139,25 @@
       <_NetWivExecutable Condition="'$(PublishAot)' == 'true'">$(TargetName)$(NativeBinaryExt)</_NetWivExecutable>
       <_NetWivExecutable Condition="'$(PublishSingleFile)' == 'true'">$(PublishedSingleFileName)</_NetWivExecutable>
     </PropertyGroup>
-    <NetWiv.Desktop.Sdk.StageDesktopAssets SourceDirectory="$(NetWivAssetsDirectory)" DestinationDirectory="$(PublishDir)wwwroot" WhiteLabel="$(_NetWivWhiteLabel)" Condition="'$(Configuration)' != 'Debug' or '$(NetWivSkipLocalAssets)' != 'true'" />
+    <NetWiv.Desktop.Sdk.StageDesktopAssets ScopedCssBundle="$(NetWivScopedCssBundle)" ScopedCssName="$(NetWivScopedCssName)" SourceDirectory="$(NetWivAssetsDirectory)" DestinationDirectory="$(PublishDir)wwwroot" WhiteLabel="$(_NetWivWhiteLabel)" Condition="'$(Configuration)' != 'Debug' or '$(NetWivSkipLocalAssets)' != 'true'" />
     <NetWiv.Desktop.Sdk.StageDesktopResources ConfigurationPath="$(NetWivConfigPath)" ApplicationDirectory="$(NetWivApplicationRoot)" DestinationDirectory="$(PublishDir)" />
     <NetWiv.Desktop.Sdk.WriteDesktopDeploymentManifest PublishDirectory="$(PublishDir)" RuntimeIdentifier="$(RuntimeIdentifier)" HostRuntimeIdentifier="$(NETCoreSdkRuntimeIdentifier)" RuntimeReferences="@(ReferencePath)" WhiteLabel="$(_NetWivWhiteLabel)" Executable="$(_NetWivExecutable)" />
   </Target>
-  <ItemGroup>
+  <ItemGroup Condition="'$(NETWIV_DESKTOP_WATCH)' != '1'">
     <Watch Include="$(NetWivAssetsDirectory)/**/*" />
+  </ItemGroup>
+  <!-- NetWiv owns local documents and the frontend server owns HMR. Keep CLR/Razor deltas in dotnet watch. -->
+  <PropertyGroup Condition="'$(NETWIV_DESKTOP_WATCH)' == '1'">
+    <DotNetWatchContentFiles>false</DotNetWatchContentFiles>
+  </PropertyGroup>
+  <!-- SDK watch can treat newly created files as static assets even with Watch=false.
+       Exclude the asset root in the watcher workspace only, never in the actual build. -->
+  <PropertyGroup Condition="'$(NETWIV_DESKTOP_WATCH)' == '1' and '$(DotNetWatchBuild)' == 'true' and '$(DesignTimeBuild)' == 'true'">
+    <_NetWivWatchAssets>$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)', '$(NetWivAssetsDirectory)'))</_NetWivWatchAssets>
+    <DefaultItemExcludes Condition="!$([System.String]::Copy('$(_NetWivWatchAssets)').StartsWith('..'))">$(DefaultItemExcludes);$(_NetWivWatchAssets)/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(NETWIV_DESKTOP_WATCH)' == '1' and '$(Configuration)' == 'Debug' and '$(PublishAot)' != 'true' and '$(NETWIV_DEV_ASSET_SIGNAL)' != ''">
+    <RuntimeHostConfigurationOption Include="NetWiv.DevelopmentAssets" Value="true" />
+    <None Update="**/*.razor.css;**/*.cshtml.css" Watch="false" />
   </ItemGroup>
 </Project>

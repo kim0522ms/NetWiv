@@ -1,8 +1,19 @@
 # Desktop assets
 
-`AssetBundle` serves an immutable snapshot of trusted application build output.
+`AssetBundle` serves snapshots of trusted application build output.
 Its local origin, CSP and size limits belong to the application. Single byte
-ranges use slices of that snapshot; `HEAD` has no response body.
+ranges use slices of that snapshot. `HEAD` has no response body.
+
+For managed `netwiv dev`, load `AssetBundle.FromDirectory(Path.Combine(AppContext.BaseDirectory, "wwwroot"))`
+and assign `ResourceHandler = assets.HandleAsync`. The Blazor host also registers
+its application bundle. The CLI and SDK together enable updates from the
+configured local asset directory, including the generated scoped stylesheet.
+A valid snapshot replaces the previous one atomically. Local stylesheet links
+refresh in place on CSS-only edits. Other changes reload local documents.
+Unchanged bytes, external documents, and unrelated resource handlers receive no
+refresh. A custom handler wrapping the delegate needs its own update mechanism.
+`FromFiles`, non-development runs, deployments and NativeAOT retain their original
+snapshots. Browser requests never open source files.
 
 `FileAssetRegistry` serves files selected by trusted host code, such as native
 file-picker results. Compose one registry per WebView resource handler. Call

@@ -13,6 +13,7 @@ internal static partial class Program
     {
         try
         {
+            if (args is ["--development-assets"]) return DevelopmentAssetChecks.Run(new WindowsDesktopBackend());
             if (args is ["--script-evaluation"]) return ScriptEvaluationSmoke.Run(new WindowsDesktopBackend());
             if (args is ["--browser-file"]) { RunBrowserFileScenario(); return 0; }
             if (args is ["--ipc"]) { RunScenario(); Console.WriteLine("PASS Windows desktop IPC and binary bodies"); return 0; }

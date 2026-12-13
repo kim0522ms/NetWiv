@@ -254,14 +254,20 @@ public static partial class Starter
         File.WriteAllText(Path.Combine(root, "Counter.razor"), """
             @namespace Starter
             @using Microsoft.AspNetCore.Components.Web
+            <link rel="stylesheet" href="@Stylesheet" />
             <main>
               <h1>NetWiv Blazor</h1>
               <button @onclick="Increment">Count: @count</button>
             </main>
             @code {
+                private static string Stylesheet => $"{typeof(Counter).Assembly.GetName().Name}.styles.css";
                 private int count;
                 private void Increment() => count++;
             }
+            """ + "\n");
+        File.WriteAllText(Path.Combine(root, "Counter.razor.css"), """
+            main { max-width: 36rem; margin: 4rem auto; font-family: system-ui, sans-serif; }
+            button { padding: .5rem 1rem; font: inherit; }
             """ + "\n");
         File.WriteAllText(Path.Combine(root, "wwwroot", "index.html"), """
             <!doctype html>

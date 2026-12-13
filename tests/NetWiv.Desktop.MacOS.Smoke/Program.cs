@@ -8,6 +8,7 @@ if (!OperatingSystem.IsMacOS() || System.Runtime.InteropServices.RuntimeInformat
     Console.Error.WriteLine("UNAVAILABLE: this smoke requires an interactive macOS arm64 session.");
     return 2;
 }
+if (args is ["--development-assets"]) return DevelopmentAssetChecks.Run(new MacOSDesktopBackend());
 if (args is ["--script-evaluation"]) return ScriptEvaluationSmoke.Run(new MacOSDesktopBackend());
 if (args is ["--webview-policies"]) return ScriptEvaluationSmoke.RunPolicies(new MacOSDesktopBackend());
 if (args is ["--proxy-routing"]) return MacProxyChecks.Run();

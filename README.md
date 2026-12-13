@@ -56,9 +56,13 @@ From this source checkout:
 ```sh
 dotnet build NetWiv.sln -c Release
 dotnet run --project src/NetWiv.Toolchain -- init MyApp --framework-source .
-dotnet run --project src/NetWiv.Toolchain -- dev --directory MyApp --no-watch
+dotnet run --project src/NetWiv.Toolchain -- dev --directory MyApp
 dotnet run --project src/NetWiv.Toolchain -- build --directory MyApp --aot
 ```
+
+Managed `dev` enables [Hot Reload](docs/desktop-toolchain.md#개발-중-핫-리로드)
+by default. Use `--no-hot-reload` for full restarts or `--no-watch` to run once.
+Stop the development session with Ctrl+C before publishing.
 
 The starter contains an explicit C# endpoint, generated JSON/TypeScript contracts
 and local HTML/JavaScript assets. Application restore/build does not execute Node

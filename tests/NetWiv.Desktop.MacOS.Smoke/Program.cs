@@ -10,6 +10,7 @@ if (!OperatingSystem.IsMacOS() || System.Runtime.InteropServices.RuntimeInformat
 }
 if (args is ["--script-evaluation"]) return ScriptEvaluationSmoke.Run(new MacOSDesktopBackend());
 if (args is ["--webview-policies"]) return ScriptEvaluationSmoke.RunPolicies(new MacOSDesktopBackend());
+if (args is ["--proxy-routing"]) return MacProxyChecks.Run();
 if (args.Contains("--activation-startup", StringComparer.Ordinal)) return MacActivationSmoke.Run();
 if (args.Contains("--focus-policy", StringComparer.Ordinal)) return MacFocusSmoke.Run(args.Contains("--active-focus", StringComparer.Ordinal));
 if (args.Contains("--focus-entry", StringComparer.Ordinal)) return MacFocusEntryChecks.Run(args.Contains("--wait-for-activation", StringComparer.Ordinal));

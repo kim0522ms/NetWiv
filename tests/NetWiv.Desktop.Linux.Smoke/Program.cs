@@ -7,6 +7,7 @@ using NetWiv.Desktop.Linux;
 
 if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Run this smoke on Linux with GTK3/WebKitGTK 4.1 and a display.");
 if (args is ["--script-evaluation"]) { ScriptEvaluationSmoke.Run(new LinuxDesktopBackend()); return; }
+if (args.SequenceEqual(new[] { "--appearance" })) { AppearanceChecks.Run(); return; }
 if (args.SequenceEqual(new[] { "--synthetic-dispatcher-pressure" })) { DispatcherPressureChecks.Run(); return; }
 if (args.SequenceEqual(new[] { "--synthetic-focus-policy" })) { FocusChecks.Run(); return; }
 if (args.SequenceEqual(new[] { "--synthetic-events-create" })) { EventChecks.Run(); CreationChecks.Run(); return; }
@@ -23,7 +24,7 @@ if (args.SequenceEqual(new[] { "--guarded-utf8" })) { Utf8Checks.Run(); return; 
 if (args.SequenceEqual(new[] { "--restart-check" })) { RestartChecks.Run(); return; }
 if (args.Length > 0 && args[0] is "--restart-host" or "--restart-child") { RestartChecks.RunProcess(args); return; }
 if (ActivationChecks.TryForward(args)) return;
-if (args.Length != 0) throw new ArgumentException("Expected no arguments, --events, --creation, --app-visibility, --child-views, --devtools, --engine-options, --history-zoom, --navigation-failures, --file-assets, --guarded-utf8, --restart-check, --synthetic-events-create, --synthetic-focus-policy or --synthetic-dispatcher-pressure.");
+if (args.Length != 0) throw new ArgumentException("Expected no arguments, --appearance, --events, --creation, --app-visibility, --child-views, --devtools, --engine-options, --history-zoom, --navigation-failures, --file-assets, --guarded-utf8, --restart-check, --synthetic-events-create, --synthetic-focus-policy or --synthetic-dispatcher-pressure.");
 VerifyResourceOwnerReuse();
 var backend = new LinuxDesktopBackend();
 var builder = DesktopApplication.CreateBuilder(backend);

@@ -99,12 +99,7 @@ internal sealed partial class LinuxWindow : IWindowInteractionHost, IWebViewAppe
         if (IsWayland) throw new NotSupportedException("Wayland compositors own workspace assignment.");
         if (visible) InteractionNative.gtk_window_stick(_window); else InteractionNative.gtk_window_unstick(_window);
     });
-    public ValueTask SetTitleBarStyleAsync(WindowTitleBarStyle style) => Mutate(() =>
-    {
-        if (style == WindowTitleBarStyle.Overlay) throw new NotSupportedException("GTK3 does not expose a portable overlay title bar for WebKit windows.");
-        if (!Enum.IsDefined(style)) throw new ArgumentOutOfRangeException(nameof(style));
-        FeatureNative.gtk_window_set_decorated(_window, style == WindowTitleBarStyle.Default ? 1 : 0);
-    });
+    public ValueTask SetTitleBarStyleAsync(WindowTitleBarStyle style) => Mutate(() => SetTitleBar(style));
     public ValueTask SetOwnerAsync(IWindowHost? owner) => Mutate(() =>
     {
         if (owner is not null && (owner is not LinuxWindow target || target._closed || target._owner != _owner || target._parent is not null || target == this))
@@ -122,6 +117,7 @@ internal sealed partial class LinuxWindow : IWindowInteractionHost, IWebViewAppe
     private static nint PointerDevice() => InteractionNative.gdk_seat_get_pointer(InteractionNative.gdk_display_get_default_seat(FeatureNative.gdk_display_get_default()));
     private unsafe void InitializeInteractions()
     {
+        _parent?.RaiseOverlay();
         foreach (var widget in _parent is null ? new[] { _window, _view } : new[] { _view })
         {
             InteractionNative.gtk_widget_add_events(widget, (1 << 8) | (1 << 9));

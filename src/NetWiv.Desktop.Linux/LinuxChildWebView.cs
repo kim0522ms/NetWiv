@@ -70,6 +70,7 @@ internal sealed partial class LinuxWindow
             {
                 ChildNative.gtk_container_remove(old._container, state._view);
                 ChildNative.gtk_overlay_add_overlay(target._container, state._view);
+                target.RaiseOverlay();
                 old._children.Remove(state); target._children.Add(state);
                 state._parent = target; state._window = target._window;
                 state.ApplyChildBounds(bounds);

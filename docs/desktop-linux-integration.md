@@ -33,3 +33,28 @@ one application ID at a time and clears active indicators on disposal.
 The shell controls rendering. The API confirms dispatch of the LauncherEntry
 signal. It does not establish that a dock displays the indicator. The
 per-window taskbar and badge operations remain unsupported on Linux.
+
+## Window appearance and positioning
+
+`SetTitleBarStyleAsync(WindowTitleBarStyle.Overlay)` displays GTK controls over
+the client area. The desktop title is bound to the header. Use a drag gesture
+on the header to move the window, or its buttons to minimize, maximize and
+close. Reserve space for the controls in the page. Selecting `Hidden` hides
+both bars. Selecting `Default` or enabling decorations restores the system bar.
+
+`WindowEffect.Blur` is opt-in. The GTK backend requires an X11 RGBA visual and
+a compositing manager advertising `_KDE_NET_WM_BLUR_BEHIND_REGION` on the root
+window when creating the window. Check `WindowCapabilities.Effects` and give
+WebKit a translucent background. Opaque page content covers the blur. Selecting
+`None` removes the property. The compositor decides the actual appearance.
+Acrylic, Mica and Wayland blur are unsupported. A synthetic compositor property
+test establishes the protocol request and removal only.
+
+On native Wayland, `GetCapabilitiesAsync` omits `Position`, `AlwaysOnTop` and
+`Focusable`. The interaction capabilities omit `Workspaces` and absolute cursor
+placement. Global movement, centering, forced topmost placement, explicit
+workspace assignment, and nondefault focus policies are rejected. Use the
+compositor's placement, a pointer-initiated move or resize, and size/state
+restoration. A tray popup requiring a global anchor must check the position
+capability first. An X11 session has its own capabilities and can expose global
+positions. The backend never switches display protocols automatically.

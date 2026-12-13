@@ -9,6 +9,7 @@ internal sealed partial class LinuxWindow
     private static bool IsWayland => Native.Utf8(FeatureNative.g_type_name_from_instance(FeatureNative.gdk_display_get_default())) == "GdkWaylandDisplay";
     WindowCapabilities IWindowFeaturesHost.Capabilities => WindowCapabilities.Minimize | WindowCapabilities.Maximize | WindowCapabilities.Fullscreen
         | WindowCapabilities.SizeConstraints | WindowCapabilities.Decorations | WindowCapabilities.Resizable | WindowCapabilities.Enabled | WindowCapabilities.Visibility
+        | (blurVisual ? WindowCapabilities.Effects : 0)
         | WindowCapabilities.Focus | (_owner.SupportsWindowFocusPolicy ? WindowCapabilities.Focusable : 0)
         | (IsWayland ? 0 : WindowCapabilities.Position | WindowCapabilities.AlwaysOnTop);
     WebViewCapabilities IWebViewFeaturesHost.Capabilities => WebViewCapabilities.History | WebViewCapabilities.Zoom
@@ -33,7 +34,7 @@ internal sealed partial class LinuxWindow
     public ValueTask SetSizeConstraintsAsync(WindowSizeConstraints constraints) => Mutate(() => Constraints(constraints));
     public ValueTask SetStateAsync(WindowState state) => Mutate(() => ApplyState(state));
     public ValueTask SetVisibleAsync(bool visible) => Mutate(() => { if (visible) FeatureNative.gtk_widget_show(_window); else Native.gtk_widget_hide(_window); });
-    public ValueTask SetDecorationsAsync(bool decorated) => Mutate(() => FeatureNative.gtk_window_set_decorated(_window, decorated ? 1 : 0));
+    public ValueTask SetDecorationsAsync(bool decorated) => Mutate(() => SetTitleBar(decorated ? WindowTitleBarStyle.Default : WindowTitleBarStyle.Hidden));
     public ValueTask SetResizableAsync(bool resizable) => Mutate(() => FeatureNative.gtk_window_set_resizable(_window, resizable ? 1 : 0));
     public ValueTask SetAlwaysOnTopAsync(bool alwaysOnTop) => Mutate(() =>
     {
@@ -46,10 +47,7 @@ internal sealed partial class LinuxWindow
         if (IsWayland) throw new NotSupportedException("Wayland assigns global window positions.");
         FeatureNative.gtk_window_set_position(_window, 1);
     });
-    public ValueTask SetEffectsAsync(WindowEffect effect) => Mutate(() =>
-    {
-        if (effect != WindowEffect.None) throw new NotSupportedException("Linux compositors do not expose a portable desktop backdrop effect.");
-    });
+    public ValueTask SetEffectsAsync(WindowEffect effect) => Mutate(() => ApplyEffect(effect));
     public ValueTask ReloadAsync() => Mutate(() => FeatureNative.webkit_web_view_reload(_view));
     public ValueTask StopAsync() => Mutate(() =>
     {
@@ -84,7 +82,7 @@ internal sealed partial class LinuxWindow
             if (IsWayland) throw new NotSupportedException("Wayland has no portable always-on-top request.");
             FeatureNative.gtk_window_set_keep_above(_window, 1);
         }
-        if (options.Effect != WindowEffect.None) throw new NotSupportedException("Linux compositor backdrop effects are not portable.");
+        InitializeBlur(options.Effect);
         if (options.SizeConstraints is { } constraints) Constraints(constraints);
         ApplyState(options.State);
         Signal(_window, "configure-event", (nint)(delegate* unmanaged[Cdecl]<nint, nint, nint, int>)&GeometryChanged);

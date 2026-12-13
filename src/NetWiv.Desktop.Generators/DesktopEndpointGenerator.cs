@@ -239,7 +239,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         }
         foreach (var type in codec.Types.Where(t => t.Kind == "union"))
             if (reading ? type.InputUsed : type.OutputUsed) source.Append("export type ").Append(codec.Alias(type, reading)).Append(" = ")
-                .Append(string.Join(" | ", type.Variants.Select(variant => "(" + codec.Alias(variant.Type, reading) + " & { " + Json(type.Discriminator!) + ": " + variant.JsonTag + " })")))
+                .Append(string.Join(" | ", type.Variants.Select(variant => "(" + codec.Alias(variant.Type, reading) + " & { " + string.Join("; ", variant.Tags.Select(tag => Json(tag.Name) + ": " + tag.JsonTag)) + " })")))
                 .AppendLine(";\n");
         }
         }
@@ -351,7 +351,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         public List<Property> Properties { get; } = new();
         public IMethodSymbol? Constructor { get; set; }
         public ITypeSymbol? Element { get; set; }
-        public string? Discriminator { get; set; }
+        public INamedTypeSymbol? Converter { get; set; }
         public List<Variant> Variants { get; } = new();
         public bool InputUsed { get; set; }
         public bool OutputUsed { get; set; }
@@ -469,6 +469,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
                     error = "dictionary keys must be strings or integers";
             }
             else if (kind == "union") error = AddUnion(model);
+            else if (kind == "converted") error = BindConverter(model);
             else if (kind == "object") error = BuildObject(model);
             if (error is null) error = RequireDirection(model, reading);
             if (error is null) return true;
@@ -485,6 +486,8 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
 
         private static string Kind(ITypeSymbol type)
         {
+            if (type.SpecialType == SpecialType.System_Object && type.TypeKind != TypeKind.Dynamic) return "json";
+            if (type.GetAttributes().Any(IsWireConverter)) return "converted";
             if (type is INamedTypeSymbol root && root.GetAttributes().Any(IsPolymorphicAttribute)) return "union";
             if (type is IArrayTypeSymbol array) return array.Rank == 1 ? "array" : "unsupported";
             if (type is INamedTypeSymbol named && named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T) return "nullable";
@@ -539,6 +542,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
                 "array" or "list" or "set" => "ReadonlyArray<" + Ts(model.Element!, reading, model.Numbers, model.StringEnum) + ">",
                 "dictionary" => "Readonly<Record<string, " + Ts(model.Element!, reading, model.Numbers, model.StringEnum) + ">>",
                 "object" or "union" => Alias(model, reading),
+                "converted" => Ts(model.Element!, reading),
                 "json" => "unknown",
                 "enum" => string.Join(" | ", EnumFields(model).Select(f => Json(f.Name))),
                 _ => "number"
@@ -556,6 +560,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
                 "nullable" => "{\"anyOf\":[" + Schema(model.Element!, reading, model.Numbers, model.StringEnum) + ",{\"type\":\"null\"}]}",
                 "array" or "list" or "set" => "{\"type\":\"array\",\"items\":" + Schema(model.Element!, reading, model.Numbers, model.StringEnum) + "}",
                 "dictionary" => "{\"type\":\"object\",\"additionalProperties\":" + Schema(model.Element!, reading, model.Numbers, model.StringEnum) + "}",
+                "converted" => Schema(model.Element!, reading),
                 "json" => "{}",
                 "long" or "ulong" or "decimal" => "{\"type\":\"string\",\"format\":" + Json(model.Kind + "-decimal") + "}",
                 "enum" => "{\"type\":\"string\",\"enum\":[" + string.Join(",", EnumFields(model).Select(f => Json(f.Name))) + "]}",
@@ -625,11 +630,12 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
             var type = Type(model.Symbol);
             var kind = model.Kind;
             source.Append("    private static ").Append(type).Append(" Read_").Append(model.Index)
-                .Append("(global::System.Text.Json.JsonElement value").Append(kind == "object" ? ", string? metadata = null" : "").AppendLine(")\n    {");
+                .Append("(global::System.Text.Json.JsonElement value").Append(kind == "object" ? ", string[]? metadata = null" : "").AppendLine(")\n    {");
             if (!model.InputUsed) { source.AppendLine("        throw new global::System.Text.Json.JsonException(\"This type has no generated input contract.\");\n    }"); return; }
             if (model.Symbol.IsReferenceType && model.Symbol.NullableAnnotation == NullableAnnotation.Annotated)
                 source.AppendLine("        if (value.ValueKind == global::System.Text.Json.JsonValueKind.Null) return null;");
             if (ConfiguredScalar(model)) source.Append("        return global::System.Text.Json.JsonSerializer.Deserialize(value, ScalarInfo_").Append(model.Index).AppendLine(")!;");
+            else if (kind == "converted") source.Append("        return ").Append(Type(model.Converter!)).Append(".FromWire(").Append(Read(model.Element!, "value")).AppendLine(");");
             else if (kind == "object") EmitObjectRead(source, model);
             else if (kind == "union") EmitUnionRead(source, model);
             else if (kind == "dictionary")
@@ -703,7 +709,8 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
                 "        if (value is null) { writer.WriteNullValue(); return; }" :
                 "        if (value is null) throw new global::System.Text.Json.JsonException(\"Null is not allowed.\");");
             if (ConfiguredScalar(model)) source.Append("        global::System.Text.Json.JsonSerializer.Serialize(writer, value, ScalarInfo_").Append(model.Index).AppendLine(");");
-            else if (kind == "object") EmitObjectWrite(source, model, "value", null, null, "        ");
+            else if (kind == "converted") source.Append("        Write_").Append(Index(model.Element!)).Append("(writer, ").Append(Type(model.Converter!)).AppendLine(".ToWire(value));");
+            else if (kind == "object") EmitObjectWrite(source, model, "value", null, "        ");
             else if (kind == "union") EmitUnionWrite(source, model);
             else if (kind == "dictionary")
             {
@@ -734,6 +741,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
                 Write(source, model.Element!, "value.Value", "            ", model.Numbers, model.StringEnum);
             }
             else if (kind == "long" || kind == "ulong" || kind == "decimal") source.AppendLine("        writer.WriteStringValue(value.ToString(global::System.Globalization.CultureInfo.InvariantCulture));");
+            else if (model.Symbol.SpecialType == SpecialType.System_Object) source.AppendLine("        global::NetWiv.Desktop.DesktopJsonValue.Write(writer, value);");
             else if (kind == "json") source.AppendLine("        if (value.ValueKind == global::System.Text.Json.JsonValueKind.Undefined) throw new global::System.Text.Json.JsonException(\"Undefined extension data is unsupported.\");\n        value.WriteTo(writer);");
             else if (kind == "char") source.AppendLine("        if (char.IsSurrogate(value)) throw new global::System.Text.Json.JsonException(\"A surrogate is not a standalone character.\");\n        writer.WriteStringValue(value.ToString());");
             else if (kind is "DateOnly" or "TimeOnly" or "TimeSpan" or "Uri") EmitScalarWrite(source, kind);

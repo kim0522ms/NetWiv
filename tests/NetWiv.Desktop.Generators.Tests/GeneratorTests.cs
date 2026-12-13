@@ -14,7 +14,6 @@ public sealed partial class GeneratorTests
     [InlineData("public static int Run([Body, FromServices] System.ReadOnlyMemory<byte> body) => 1;", "NWD001")]
     [InlineData("public static T Run<T>(T args) => args;", "NWD001")]
     [InlineData("public static int Run(int args = 1) => args;", "NWD001")]
-    [InlineData("public static object Run(object args) => args;", "NWD003")]
     [InlineData("public static System.IO.Stream Run(System.IO.Stream args) => args;", "NWD001")]
     [InlineData("public static int Run([Body] byte[] body) => 0;", "NWD001")]
     [InlineData("public static int Run([Body] System.ReadOnlyMemory<byte> a, [Body] System.ReadOnlyMemory<byte> b) => 0;", "NWD001")]

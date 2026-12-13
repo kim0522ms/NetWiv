@@ -232,9 +232,10 @@ For generic setters, a top-level source `partial` class can use an internal
 tagged constructor that preserves the original constructor and constraints.
 Other shapes, including nested types and inherited generic properties, use
 object initializers for each presence combination of up to four unbound
-optional init setters. Larger sets and init extension data need constructor
-binding, a suitable partial class or explicit metadata. This limit bounds
-generated code to at most sixteen initializer variants per DTO.
+optional init setters. Larger sets and init extension data bind a typed
+delegate for each known public setter. The generated code supplies a constant
+declaring type and method name for trimming and NativeAOT. The number of
+delegates grows linearly and missing properties keep their initial values.
 
 This construction path also supports non-generic record classes and explicit or
 implicit default constructors. The selected original constructor and its base
@@ -381,7 +382,26 @@ duplicate input keys and undefined `JsonElement` output fail. The enclosing
 transport's byte/depth bounds still apply to arbitrary JSON subtrees. This does
 not map arbitrary CLR `object` or converters to `any`.
 
-Unmapped polymorphic/custom serialization, arbitrary `object` and unsupported
+An `object` parameter receives a cloned `JsonElement`. Its TypeScript type is
+`unknown` and its schema accepts arbitrary JSON. Return JSON elements,
+documents, nodes, primitive values, string-keyed object dictionaries or object
+sequences. Arbitrary CLR instances require an explicit wire contract.
+
+Declare a custom wire shape on the domain type. The independent codec calls the
+two static methods directly and generates TypeScript and schema from the first
+attribute argument. For example, the following code exposes a string.
+
+```csharp
+[DesktopWireConverter(typeof(string), typeof(CodeConverter))]
+public readonly record struct Code(string Text);
+public static class CodeConverter
+{
+    public static Code FromWire(string value) => new(value);
+    public static string ToWire(Code value) => value.Text;
+}
+```
+
+Unmapped polymorphism, undeclared custom serialization and unsupported
 dictionary keys produce diagnostics.
 
 Supported values are strings, booleans, finite numeric primitives, nullable
@@ -472,8 +492,12 @@ An abstract class or interface with `[JsonPolymorphic]` and explicit
 `[JsonDerivedType(typeof(Variant), tag)]` mappings generates a tagged TypeScript
 union and matching closed `oneOf` schema. Tags are exact strings or signed
 32-bit integers; `"1"` and `1` select distinct variants. The discriminator is
-`$type` unless `TypeDiscriminatorPropertyName` names it. Each variant must be
-an accessible sealed concrete object class assignable to the root. Its members
+`$type` unless `TypeDiscriminatorPropertyName` names it. Each leaf must be
+an accessible sealed concrete object class assignable to the root. In the
+independent codec, an intermediate abstract class or interface can declare
+another tagged mapping with a distinct discriminator. A leaf has exactly
+one path from a given root. For example, a sparrow has both
+`{"kind":"bird","species":"sparrow"}` tags in the same object. Its members
 use the same directional requiredness, constructor, omission and naming rules
 as ordinary DTOs.
 Closed generic variants, inherited members, nullable roots, collection elements
@@ -493,8 +517,8 @@ numbers or string-number flags. Direct variant endpoints have the same effective
 member policies and do not acquire the union discriminator. Invalid root flags
 remain diagnosed.
 
-Concrete roots, untagged/duplicate mappings, fallback modes, nested polymorphic
-variants, collection roots/variants, reserved `$id`/`$ref`/`$values` discriminator
+Concrete roots, untagged/duplicate mappings, fallback modes, repeated discriminator
+keys, collection roots/variants, reserved `$id`/`$ref`/`$values` discriminator
 names and discriminator/member collisions are diagnosed. Arbitrary converters and runtime context modifications are not inferred. The
 generator's codecs define this wire contract; this is not general System.Text.Json
 serializer parity. Each JSON policy group allows 2,048 distinct wire types.

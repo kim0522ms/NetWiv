@@ -146,6 +146,8 @@ public sealed partial class DesktopEndpointGenerator
 
         private string? RequireDirection(WireType model, bool reading)
         {
+            if (model.Kind == "converted")
+                return Add(model.Element!, reading) ? null : "the declared converter wire type is unsupported";
             if (model.Element is not null) return Add(model.Element, reading, model.Numbers, model.StringEnum) ? null : "its element type is unsupported";
             if (model.Kind == "union")
                 return model.Variants.All(variant => Add(variant.Type, reading)) ? null : "a tagged variant has an unsupported directional contract";
@@ -158,9 +160,8 @@ public sealed partial class DesktopEndpointGenerator
                     reference.GetSyntax() is TypeDeclarationSyntax declaration && declaration.Modifiers.Any(SyntaxKind.PartialKeyword)))
                 {
                     var setters = model.Properties.Where(NeedsInitSetter).ToArray();
-                    if (setters.Length > 4 || setters.Any(property => property.Extension))
-                        return "more than four unbound generic init setters or init extension data require a constructor or source top-level partial class";
-                    model.InitBranches = true;
+                    // Keep small initializer switches. Larger shapes use one statically typed setter per member.
+                    model.InitBranches = setters.Length <= 4 && !setters.Any(property => property.Extension);
                 }
                 else model.PartialConstructor = true;
             }
@@ -200,6 +201,21 @@ public sealed partial class DesktopEndpointGenerator
             if (!model.InputUsed || model.Kind != "object" || model.PartialConstructor || model.InitBranches) return;
             foreach (var property in model.Properties.Where(NeedsInitSetter))
             {
+                var method = ((IPropertySymbol)property.Symbol).SetMethod!;
+                if (method.ContainingType.IsGenericType || ((INamedTypeSymbol)model.Symbol).IsGenericType)
+                {
+                    // .NET 8 UnsafeAccessor cannot bind generic declaring types. The constant typeof
+                    // and setter name let the trimmer retain just the known public method.
+                    var owner = Type(method.ContainingType.WithNullableAnnotation(NullableAnnotation.NotAnnotated));
+                    var name = "Set_" + model.Index + "_" + model.Properties.IndexOf(property);
+                    source.Append("    private delegate void Setter_").Append(name).Append('(')
+                        .Append(model.Symbol.IsValueType ? "ref " : "").Append(owner).Append(" target, ").Append(Type(property.Type)).AppendLine(" value);");
+                    source.Append("    private static readonly Setter_").Append(name).Append(' ').Append(name)
+                        .Append(" = typeof(").Append(owner).Append(").GetMethod(").Append(Literal(method.MetadataName))
+                        .Append(", global::System.Reflection.BindingFlags.Instance | global::System.Reflection.BindingFlags.Public | global::System.Reflection.BindingFlags.DeclaredOnly)!.CreateDelegate<Setter_")
+                        .Append(name).AppendLine(">();");
+                    continue;
+                }
                 source.Append("    [global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = ")
                     .Append(Literal(((IPropertySymbol)property.Symbol).SetMethod!.MetadataName)).AppendLine(")]");
                 source.Append("    private static extern void Set_").Append(model.Index).Append('_').Append(model.Properties.IndexOf(property)).Append('(')
@@ -215,7 +231,7 @@ public sealed partial class DesktopEndpointGenerator
             var extension = model.Extension is { Input: true } inputExtension ? inputExtension : null;
             if (extension is not null) source.AppendLine("        var extra = new global::System.Collections.Generic.Dictionary<string, global::System.Text.Json.JsonElement>(global::System.StringComparer.Ordinal);");
             source.AppendLine("        foreach (var property in value.EnumerateObject())\n        {");
-            source.AppendLine("            if (!names.Add(property.Name)) throw new global::System.Text.Json.JsonException(\"Duplicate JSON property: \" + property.Name);\n            if (property.Name == metadata) continue;");
+            source.AppendLine("            if (!names.Add(property.Name)) throw new global::System.Text.Json.JsonException(\"Duplicate JSON property: \" + property.Name);\n            if (metadata is not null && global::System.Array.IndexOf(metadata, property.Name) >= 0) continue;");
             var known = model.Properties.Where(property => !property.Extension && property.Ignore != 1).ToArray();
             if (known.Length > 0) source.Append("            if (").Append(string.Join(" || ", known.Select(property => "property.Name == " + Literal(property.JsonName)))).AppendLine(") continue;");
             if (extension is not null) source.AppendLine("            extra.Add(property.Name, property.Value.Clone());");
@@ -278,11 +294,13 @@ public sealed partial class DesktopEndpointGenerator
             source.AppendLine("        return result;");
         }
 
-        private void EmitObjectWrite(StringBuilder source, WireType model, string value, string? discriminator, Variant? variant, string indent)
+        private void EmitObjectWrite(StringBuilder source, WireType model, string value, Variant? variant, string indent)
         {
             source.Append(indent).AppendLine("writer.WriteStartObject();");
-            if (discriminator is not null) source.Append(indent).Append("writer.Write").Append(variant!.StringTag ? "String" : "Number").Append('(')
-                .Append(Literal(discriminator)).Append(", ").Append(variant.CodeTag).AppendLine(");");
+            if (variant is not null)
+                foreach (var tag in variant.Tags)
+                    source.Append(indent).Append("writer.Write").Append(tag.StringTag ? "String" : "Number").Append('(')
+                        .Append(Literal(tag.Name)).Append(", ").Append(tag.CodeTag).AppendLine(");");
             foreach (var property in model.Properties.Where(property => property.Output && !property.Extension))
             {
                 var local = "field_" + model.Properties.IndexOf(property);
@@ -302,7 +320,7 @@ public sealed partial class DesktopEndpointGenerator
                 source.Append(indent).AppendLine("    var keys = new global::System.Collections.Generic.HashSet<string>(global::System.StringComparer.Ordinal);");
                 source.Append(indent).AppendLine("    foreach (var item in bag)\n" + indent + "    {");
                 var reserved = model.Properties.Where(property => !property.Extension && property.Ignore != 1).Select(property => "item.Key == " + Literal(property.JsonName)).ToList();
-                if (discriminator is not null) reserved.Add("item.Key == " + Literal(discriminator));
+                if (variant is not null) reserved.AddRange(variant.Tags.Select(tag => "item.Key == " + Literal(tag.Name)));
                 source.Append(indent).Append("        if (item.Key is null || !keys.Add(item.Key)").Append(reserved.Count == 0 ? "" : " || " + string.Join(" || ", reserved))
                     .AppendLine(") throw new global::System.Text.Json.JsonException(\"Extension data collides with a declared JSON member.\");");
                 source.Append(indent).AppendLine("        if (item.Value.ValueKind == global::System.Text.Json.JsonValueKind.Undefined) throw new global::System.Text.Json.JsonException(\"Undefined extension data is unsupported.\");");

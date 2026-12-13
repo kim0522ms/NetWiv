@@ -61,6 +61,8 @@ var contextPointer = pointerCopy with { Kind = TrayPointerEventKind.ContextMenu,
 if (MacTrayEvents.OpensMenu(TrayMenuPolicy.ContextOnly, pointerCopy) || !MacTrayEvents.OpensMenu(TrayMenuPolicy.ContextOnly, contextPointer) ||
     !MacTrayEvents.OpensMenu(TrayMenuPolicy.PrimaryAndContext, pointerCopy) || !MacTrayEvents.OpensMenu(TrayMenuPolicy.PrimaryAndContext, contextPointer) ||
     MacTrayEvents.OpensMenu(TrayMenuPolicy.None, contextPointer) ||
+    !MacTrayEvents.OpensMenu(TrayMenuPolicy.PrimaryAndContext, pointerCopy with { Kind = TrayPointerEventKind.KeyboardActivate }) ||
+    MacTrayEvents.OpensMenu(TrayMenuPolicy.ContextOnly, pointerCopy with { Kind = TrayPointerEventKind.KeyboardActivate }) ||
     MacTrayEvents.OpensMenu(TrayMenuPolicy.PrimaryAndContext, pointerCopy with { State = TrayPointerButtonState.Pressed }))
     throw new Exception("Tray menu policy did not distinguish primary/context activation from pointer press.");
 try { MacTrayEvents.Copy(nativePointer with { X = double.NaN }); throw new Exception("Invalid status coordinates were accepted."); }
@@ -199,6 +201,14 @@ static int RunNative(string[] args)
             item.Update(item.State with { Checked = true });
             using (var competitor = new MacDesktopServices(session.Dispatcher))
             {
+                services.SetDockProgress(new(TaskbarProgressState.Normal, .25));
+                var conflictingProgress = false;
+                try { competitor.SetDockProgress(new(TaskbarProgressState.Normal, .6)); }
+                catch (InvalidOperationException) { conflictingProgress = true; }
+                if (!conflictingProgress) throw new Exception("Another service replaced the application Dock progress.");
+                foreach (var state in new[] { TaskbarProgressState.Indeterminate, TaskbarProgressState.Paused, TaskbarProgressState.Error, TaskbarProgressState.None })
+                    services.SetDockProgress(new(state, .5));
+                competitor.SetDockProgress(new(TaskbarProgressState.Normal, .1));
                 var competingRoot = competitor.Menus.CreateMenu();
                 competingRoot.SetItems(competitor.Menus.CreateSubmenu("Competing synthetic menu"));
                 var windowConflict = false;
@@ -218,8 +228,10 @@ static int RunNative(string[] args)
             try { submenu.SetItems(item, servicesRole); throw new Exception("An attached tray graph accepted a Services role mutation."); }
             catch (NotSupportedException) { }
             if (submenu.Items.Count != 1 || !ReferenceEquals(submenu.Items[0], item)) throw new Exception("Rejected tray role mutation changed the graph.");
+            services.SetDockProgress(new(TaskbarProgressState.Normal, 1));
+            services.SetDockProgress(new(TaskbarProgressState.None));
             if (tray is not IInteractiveDesktopTrayIcon interactive || interactive.InteractionCapabilities is not
-                { PointerButtons: true, PointerTracking: true, KeyboardActivation: false, ClickMenuPolicy: true, EventCoordinates: true })
+                { PointerButtons: true, PointerTracking: true, KeyboardActivation: true, ClickMenuPolicy: true, EventCoordinates: true })
                 throw new Exception("AppKit tray interaction capabilities are incorrect.");
             interactive.SetMenuPolicy(TrayMenuPolicy.None);
             interactive.SetMenuPolicy(TrayMenuPolicy.PrimaryAndContext);

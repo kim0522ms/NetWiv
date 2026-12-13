@@ -83,9 +83,12 @@ enter/move/leave, keyboard activation and context requests with captured screen
 anchors. Leave tracking polls only while this icon is hovered, with at most one
 pending dispatcher action. Hide, removal and recovery invalidate queued old
 events and tracking. `SetMenuPolicy` selects context-only, primary-and-context
-or event-only behavior; the coarse `Activated` event remains available. The macOS
-adapter now projects button, tracking and coordinate events plus all three policies;
-its Apple native execution remains unverified. Linux rejects nondefault policies.
+or event-only behavior. The coarse `Activated` event remains available. macOS
+supports button, tracking and coordinate events plus all three policies.
+Keyboard activation of the AppKit status button emits `KeyboardActivate` at
+the icon center. The primary-and-context policy opens the current menu.
+Linux AppIndicator uses the desktop's default policy. The opt-in X11 backend
+offers button events and click policy on XEmbed panels.
 Tray title text is unsupported. Window-bound menu roles cannot be
 attached to a tray. Global shortcut reservation is atomic per batch. A bounded
 `WH_KEYBOARD_LL` handler reports press and matching key release, ignores repeats,
@@ -189,10 +192,19 @@ AppIndicator, including replacements and graph changes. The private X11
 exercise actual owned-panel selection and watcher recovery. The adapter uses
 its own AppIndicator subclass to disable legacy GtkStatusIcon/XEmbed fallback,
 which reproduced a passive-to-active recovery critical in the unmodified native
-class. A StatusNotifier host is required; legacy XEmbed-only panels are
-unsupported. The Ayatana 0.5.90 public class ABI is verified before overriding
-the subclass's fallback slot; unknown class layouts are unsupported. Existing
-raw pointer, rectangle and nondefault menu-policy limitations remain explicit.
+class. The Ayatana backend requires a StatusNotifier host and checks the
+0.5.90 public class ABI before overriding the subclass fallback slot.
+For explicit XEmbed interaction, GTK shutdown and Unity launcher indicators,
+see [Linux integration](../../docs/desktop-linux-integration.md).
+
+On AppKit, call `MacDesktopServices.SetDockProgress(new(TaskbarProgressState.Normal, .5))`
+on the UI dispatcher to display progress on the application icon. Indeterminate
+shows a striped track, Paused uses orange and Error uses red. The service
+respects existing Dock tile ownership. Sending None or disposing the owning
+service restores the default icon. Window-scoped progress, selected-edge drag
+and cursor confinement remain unsupported. Use the native window border for
+resizing. Relative pointer locking has separate semantics and must be selected
+explicitly.
 Each platform's test project records its own validation boundary; a Windows
 pass does not establish Linux or macOS GUI acceptance.
 

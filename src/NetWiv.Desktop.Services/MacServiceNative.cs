@@ -15,6 +15,8 @@ internal static unsafe partial class MacServiceNative
     internal static partial nint Create(delegate* unmanaged[Cdecl]<nint, long, int, void> action,
         delegate* unmanaged[Cdecl]<nint, ulong, long, void> completion,
         delegate* unmanaged[Cdecl]<nint, ulong, int, nuint, nint, void> files, nint context);
+    [LibraryImport(Library, EntryPoint = "nw_apple_services_dock_progress")]
+    internal static partial int DockProgress(nint services, int state, double value);
     [LibraryImport(Library, EntryPoint = "nw_apple_services_release")]
     internal static partial void Release(nint services);
     [LibraryImport(Library, EntryPoint = "nw_apple_services_about_set")]

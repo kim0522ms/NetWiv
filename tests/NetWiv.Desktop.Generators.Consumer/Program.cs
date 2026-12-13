@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.DependencyInjection;
 using NetWiv.Desktop;
 using NetWiv.Desktop.Extensions;
 using NetWiv.Desktop.Generated;
@@ -9,7 +10,10 @@ using NetWiv.Desktop.Generated;
 
 var backend = new TestBackend();
 var builder = DesktopApplication.CreateBuilder(backend);
-DesktopEndpoints.Register(builder.Endpoints);
+using var services = new ServiceCollection().AddScoped<ScopedCommands>().BuildServiceProvider(validateScopes: true);
+DesktopEndpoints.Register(builder.Endpoints, services.GetRequiredService<IServiceScopeFactory>());
+foreach (var name in new[] { "scoped.sum", "scoped.clear", "scoped.fail", "scoped.wait", "notify", "no-result" })
+    builder.Permissions.AllowBackend("relay", name);
 var progress = JsonSerializer.Serialize(new ProgressPayload(1, 2), DesktopEndpoints.EventMetadata<ProgressPayload>("progress"));
 Check(progress == """{"completed":1,"total":2}""", "Typed event metadata must match the frontend wire contract.");
 try { DesktopEndpoints.EventMetadata<int>("progress"); throw new Exception("Wrong event type admitted."); }
@@ -34,6 +38,7 @@ using var application = builder.Build();
 application.Run(async session =>
 {
     var relay = session.CreateInvokeAuthorization("relay");
+    await ScopedCommands.Verify(session, relay);
     using var input = JsonDocument.Parse("[41,true]");
     var result = await session.InvokeAsync(relay, "task", input.RootElement[0]);
     Check(result.GetInt32() == 42, "Generated backend JSON dispatch.");

@@ -61,6 +61,14 @@ const endpoint = id => schema.endpoints.find(item => item.id === id);
 typedFixture += `
 declare const client: Desktop.DesktopClient;
 const commands = createCommands(client);
+const sum: Promise<number> = commands['scoped.sum']({ left: 1, right: null });
+const cleared: Promise<null> = commands['scoped.clear']({});
+commands.notify({ message: 'hello' });
+// @ts-expect-error nullable arguments still require a key
+commands['scoped.sum']({left: 1});
+// @ts-expect-error injected parameters are not part of the request
+commands['scoped.sum']({left: 1, right: 2, service: null});
+void sum; void cleared;
 commands.body(7, new Uint8Array([1, 2, 3]));
 commands['body-only']({}, new ArrayBuffer(3));
 // @ts-expect-error the body is required

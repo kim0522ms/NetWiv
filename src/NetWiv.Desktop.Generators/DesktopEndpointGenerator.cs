@@ -30,9 +30,8 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         var endpoints = context.SyntaxProvider.ForAttributeWithMetadataName("NetWiv.Desktop.DesktopEndpointAttribute",
             static (node, _) => node is MethodDeclarationSyntax,
             static (value, _) => (IMethodSymbol)value.TargetSymbol);
-        var events = context.CompilationProvider.Select(static (compilation, _) => compilation.Assembly.GetAttributes()
-            .Where(a => a.AttributeClass?.ToDisplayString() == "NetWiv.Desktop.EventPayloadAttribute").ToImmutableArray());
-        context.RegisterSourceOutput(endpoints.Collect().Combine(events), static (output, pair) => Generate(output, pair.Left, pair.Right));
+        context.RegisterSourceOutput(endpoints.Collect().Combine(context.CompilationProvider),
+            static (output, pair) => Generate(output, pair.Left, pair.Right));
         var plugins = context.SyntaxProvider.ForAttributeWithMetadataName("NetWiv.Desktop.DesktopPluginAttribute",
             static (node, _) => node is MethodDeclarationSyntax, static (value, _) => (IMethodSymbol)value.TargetSymbol);
         context.RegisterSourceOutput(plugins.Collect(), static (output, methods) => GeneratePlugins(output, methods));
@@ -60,8 +59,24 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         public Codecs Codec { get; } = codec;
     }
 
-    private static void Generate(SourceProductionContext output, ImmutableArray<IMethodSymbol> methods, ImmutableArray<AttributeData> events)
+    private static void Generate(SourceProductionContext output, ImmutableArray<IMethodSymbol> methods, Compilation compilation)
     {
+        var events = compilation.Assembly.GetAttributes().Where(IsEvent).ToList();
+        var imports = new HashSet<IAssemblySymbol>(SymbolEqualityComparer.Default);
+        foreach (var attribute in compilation.Assembly.GetAttributes().Where(a =>
+            a.AttributeClass?.ToDisplayString() == "NetWiv.Desktop.ImportDesktopEndpointsAttribute"))
+        {
+            if (attribute.ConstructorArguments.FirstOrDefault().Value is not INamedTypeSymbol marker ||
+                marker.TypeKind == TypeKind.Error || SymbolEqualityComparer.Default.Equals(marker.ContainingAssembly, compilation.Assembly))
+            {
+                output.ReportDiagnostic(Diagnostic.Create(Signature, attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation(),
+                    "ImportDesktopEndpoints", "specify a marker type from a referenced assembly"));
+                continue;
+            }
+            if (!imports.Add(marker.ContainingAssembly)) continue;
+            methods = methods.AddRange(PublicEndpoints(marker.ContainingAssembly.GlobalNamespace));
+            events.AddRange(marker.ContainingAssembly.GetAttributes().Where(IsEvent));
+        }
         var models = new List<Endpoint>();
         var ids = new HashSet<string>(StringComparer.Ordinal);
         var codecs = new List<Codecs>();
@@ -79,21 +94,29 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
                 output.ReportDiagnostic(Diagnostic.Create(Duplicate, method.Locations.FirstOrDefault(), id));
                 continue;
             }
-            else if (!method.IsStatic || method.IsGenericMethod || !Accessible(method) || !Accessible(method.ContainingType)
-                || HasGenericContainer(method.ContainingType))
-                error = "use a non-generic public or internal static method in accessible non-generic types";
+            else if (method.MethodKind != MethodKind.Ordinary || method.IsGenericMethod || !Accessible(method) ||
+                !Accessible(method.ContainingType) || method.IsAbstract || method.ContainingType.IsRefLikeType ||
+                method.ReturnsVoid && (method.IsAsync || method.GetAttributes().Any(a =>
+                    a.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.AsyncStateMachineAttribute")) ||
+                HasGenericContainer(method.ContainingType))
+                error = "use an accessible non-generic method without async void";
             else if (method.Parameters.Any(static p => p.RefKind != RefKind.None || p.IsOptional || p.IsParams))
                 error = "ref, out, in, optional and params parameters are unsupported";
             var bodies = method.Parameters.Where(IsBody).ToArray();
-            var args = method.Parameters.Where(p => !Injected(p.Type) && !IsBody(p)).ToArray();
+            var args = method.Parameters.Where(p => !Injected(p.Type) && !IsBody(p) && !IsService(p)).ToArray();
+            var scoped = !method.IsStatic || method.Parameters.Any(IsService);
+            var named = args.Length != 1 || attribute.NamedArguments.Any(p => p.Key == "NamedArguments" && p.Value.Value is true);
+            if (method.Parameters.Any(p => IsService(p) && (IsBody(p) || Injected(p.Type) || p.Type.IsRefLikeType || p.Type.TypeKind is TypeKind.Pointer or TypeKind.FunctionPointer)))
+                error = "a service parameter cannot also be a body, context, cancellation token or stream";
             if (bodies.Length > 1 || bodies.Length == 1 && (Name(bodies[0].Type) != "System.ReadOnlyMemory<byte>" ||
                 method.Parameters.Any(p => Name(p.Type) == "System.IO.Stream")))
                 error = "use one [Body] ReadOnlyMemory<byte> parameter without a Stream";
-            if (error is null && (args.Length > 1 || args.Length == 0 && bodies.Length == 0 || method.Parameters.Count(p => Name(p.Type) == "System.Threading.CancellationToken") > 1
+            if (error is null && (method.Parameters.Count(p => Name(p.Type) == "System.Threading.CancellationToken") > 1
                 || method.Parameters.Count(p => Name(p.Type) == "NetWiv.Desktop.EndpointContext") > 1 || method.Parameters.Count(p => Name(p.Type) == "System.IO.Stream") > 1))
-                error = "accept exactly one JSON request and at most one EndpointContext, CancellationToken and upload Stream";
+                error = "accept at most one EndpointContext, CancellationToken and upload Stream";
             var result = method.ReturnType;
-            var async = false;
+            var noResult = method.ReturnsVoid || Name(result) is "System.Threading.Tasks.Task" or "System.Threading.Tasks.ValueTask";
+            var async = noResult && !method.ReturnsVoid;
             if (result is INamedTypeSymbol task && task.IsGenericType &&
                 (Name(task.OriginalDefinition) == "System.Threading.Tasks.Task<TResult>" ||
                  Name(task.OriginalDefinition) == "System.Threading.Tasks.ValueTask<TResult>"))
@@ -109,8 +132,10 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
                 kind = "stream";
             }
             else if (Name(result) == "System.IO.Stream") kind = "binary";
-            else if (result.SpecialType == SpecialType.System_Void || Name(result) == "System.Threading.Tasks.Task" ||
-                Name(result) == "System.Threading.Tasks.ValueTask") error = "return a JSON value, IAsyncEnumerable<T>, or Stream";
+            if (scoped && kind is ("stream" or "binary"))
+                error = "streaming responses require static handlers without scoped dependencies";
+            if (scoped && compilation.GetTypeByMetadataName("Microsoft.Extensions.DependencyInjection.IServiceScopeFactory") is null)
+                error = "reference Microsoft.Extensions.DependencyInjection.Abstractions to register scoped handlers";
             if (bodies.Length != 0 || method.Parameters.Any(p => Name(p.Type) == "System.IO.Stream"))
             {
                 if (kind != "invoke") error = "an upload endpoint must return a JSON value, Task<T> or ValueTask<T>";
@@ -121,8 +146,8 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
                 output.ReportDiagnostic(Diagnostic.Create(Signature, method.Locations.FirstOrDefault(), method.Name, error));
                 continue;
             }
-            if (args.Length != 0 && !codec.AddRoot(args[0].Type, true) || (kind != "binary" && !codec.AddRoot(result, false))) continue;
-            models.Add(new Endpoint(id, method, args.FirstOrDefault(), result, async, kind, codec));
+            if (args.Any(p => !codec.AddRoot(p.Type, true)) || (!noResult && kind != "binary" && !codec.AddRoot(result, false))) continue;
+            models.Add(new Endpoint(id, method, args, result, async, kind, codec, named, scoped, noResult));
         }
         var payloads = new List<EventModel>();
         foreach (var attribute in events)
@@ -144,30 +169,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         if (codecs.Any(codec => codec.HasErrors)) return;
         var source = new StringBuilder("// <auto-generated />\n#nullable enable\nnamespace NetWiv.Desktop.Generated;\n\n");
         source.AppendLine("internal static class DesktopEndpoints\n{");
-        source.AppendLine("    public static void Register(global::NetWiv.Desktop.EndpointRegistry endpoints)\n    {");
-        foreach (var endpoint in models)
-        {
-            var codec = endpoint.Codec;
-            var resultType = Type(endpoint.Result);
-            source.Append("        endpoints.").Append(endpoint.Buffered ? "AddBody" : endpoint.Kind == "stream" ? "AddStream" : endpoint.Kind == "binary" ? "AddBinary" : endpoint.Kind == "upload" ? "AddUpload" : "Add")
-                .Append('<');
-            if (endpoint.Args is not null) source.Append(Type(endpoint.Args.Type));
-            if (endpoint.Kind != "binary") source.Append(endpoint.Args is null ? "" : ", ").Append(resultType);
-            source.Append(">(").Append(Literal(endpoint.Id));
-            if (endpoint.Args is not null) source.Append(", Contract_").Append(codec.Group).Append(".Info_").Append(codec.Index(endpoint.Args.Type));
-            if (endpoint.Kind != "binary") source.Append(", Contract_").Append(codec.Group).Append(".Info_").Append(codec.Index(endpoint.Result));
-            source.Append(", ").Append(endpoint.Async ? "static async " : "static ")
-                .Append(endpoint.Args is null ? "(body, context, cancellation) => " : endpoint.Kind == "upload" ? "(args, body, context, cancellation) => " : "(args, context, cancellation) => ");
-            var invocation = Type(endpoint.Method.ContainingType) + ".@" + endpoint.Method.Name + "(" +
-                string.Join(", ", endpoint.Method.Parameters.Select(p => SymbolEqualityComparer.Default.Equals(p, endpoint.Args) ? "args" :
-                    Name(p.Type) == "NetWiv.Desktop.EndpointContext" ? "context" : IsBody(p) || Name(p.Type) == "System.IO.Stream" ? "body" : "cancellation")) + ")";
-            if (endpoint.Async) source.Append("await ").Append(invocation).Append(".ConfigureAwait(false)");
-            else if (endpoint.Kind == "stream") source.Append(invocation);
-            else source.Append("new global::System.Threading.Tasks.ValueTask<").Append(endpoint.Kind == "binary" ? "global::System.IO.Stream" : resultType)
-                    .Append(">(").Append(invocation).Append(')');
-            source.AppendLine(");");
-        }
-        source.AppendLine("    }");
+        EmitRegistration(source, models);
         if (payloads.Count > 0)
         {
             source.AppendLine("    public static global::System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> EventMetadata<T>(string name)")
@@ -247,7 +249,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
             source.Append("  [").Append(Json(endpoint.Id)).Append("]: ")
                 .Append(Descriptor(endpoint.Kind))
                 .Append('<').Append(endpoint.RequestType);
-            if (endpoint.Kind != "binary") source.Append(", ").Append(codec.Ts(endpoint.Result, false));
+            if (endpoint.Kind != "binary") source.Append(", ").Append(endpoint.NoResult ? "null" : codec.Ts(endpoint.Result, false));
             source.Append(">(").Append(Json(endpoint.Id)).AppendLine("),");
         }
         source.AppendLine("} as const);");
@@ -278,9 +280,9 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
     {
         return "{\"version\":1,\"integer64\":\"per-node\",\"defaultInteger64\":\"decimal-string\",\"endpoints\":[" +
             string.Join(",", endpoints.Select(e => "{\"id\":" + Json(e.Id) + ",\"kind\":" + Json(e.Kind) +
-                ",\"request\":" + (e.Args is null ? "{\"type\":\"object\",\"additionalProperties\":false}" : e.Codec.Schema(e.Args.Type)) +
+                ",\"request\":" + e.RequestSchema +
                 (e.Buffered ? ",\"body\":{\"type\":\"binary\",\"maxBytes\":1048576}" : e.Kind == "upload" ? ",\"body\":{\"type\":\"binary\"}" : "") +
-                ",\"result\":" + (e.Kind == "binary" ? "{\"type\":\"binary\"}" : e.Codec.Schema(e.Result, false)) + "}")) +
+                ",\"result\":" + (e.Kind == "binary" ? "{\"type\":\"binary\"}" : e.NoResult ? "{\"type\":\"null\"}" : e.Codec.Schema(e.Result, false)) + "}")) +
             "],\"events\":{" + string.Join(",", payloads.Select(p => Json(p.Name) + ":" + p.Codec.Schema(p.Type, false))) +
             "},\"definitions\":{" + string.Join(",", codecs.SelectMany(codec => new[] { true, false }.SelectMany(reading =>
                 codec.Types.Where(type => type.Kind is "object" or "union" && (reading ? type.InputUsed : type.OutputUsed))
@@ -306,19 +308,6 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         '\\' => "\\\\", '"' => "\\\"", '\n' => "\\n", '\r' => "\\r", '\t' => "\\t",
         _ when c < 32 => "\\u" + ((int)c).ToString("x4", CultureInfo.InvariantCulture), _ => c.ToString()
     })) + "\"";
-
-    private sealed class Endpoint(string id, IMethodSymbol method, IParameterSymbol? args, ITypeSymbol result, bool async, string kind, Codecs codec)
-    {
-        public string Id { get; } = id;
-        public IMethodSymbol Method { get; } = method;
-        public IParameterSymbol? Args { get; } = args;
-        public bool Buffered { get; } = method.Parameters.Any(IsBody);
-        public string RequestType => Args is null ? "Record<string, never>" : Codec.Ts(Args.Type, true);
-        public ITypeSymbol Result { get; } = result;
-        public bool Async { get; } = async;
-        public string Kind { get; } = kind;
-        public Codecs Codec { get; } = codec;
-    }
 
     private sealed class Property(ISymbol symbol, string jsonName)
     {
@@ -383,6 +372,8 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         private bool AllowsNull(ITypeSymbol type, bool member = false) => type.IsReferenceType &&
             (type.NullableAnnotation == NullableAnnotation.Annotated || Policy.Preset is not null &&
                 (!member || !Policy.RespectNullable || type.NullableAnnotation == NullableAnnotation.None));
+        private const int MaxTypes = 2048;
+        private int depth;
         public bool AddRoot(ITypeSymbol type, bool reading)
         {
             if (!Add(type, reading)) return false;
@@ -405,9 +396,23 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
             Qualify(type, ref numbers, ref stringEnum);
             return Types.First(t => SymbolEqualityComparer.IncludeNullability.Equals(t.Symbol, Normalize(type)) && t.Numbers == numbers && t.StringEnum == stringEnum);
         }
-        public string Alias(WireType model, bool reading = true) => "Dto" + (Group * 128 + model.Index).ToString(CultureInfo.InvariantCulture) + (reading ? "Input" : "Output");
+        public string Alias(WireType model, bool reading = true) => "Dto" + (Group * MaxTypes + model.Index).ToString(CultureInfo.InvariantCulture) + (reading ? "Input" : "Output");
         public string Alias(ITypeSymbol type, bool reading = true) => Alias(Model(type), reading);
         public bool Add(ITypeSymbol input, bool reading = true, int? numbers = null, bool? stringEnum = null)
+        {
+            // A large module set may have many independent roots. Bound recursion separately.
+            if (depth >= 128)
+            {
+                failed.Add(input.Name);
+                output.ReportDiagnostic(Diagnostic.Create(Dto, input.Locations.FirstOrDefault(), input.Name,
+                    "a contract may nest at most 128 wire types"));
+                return false;
+            }
+            depth++;
+            try { return AddType(input, reading, numbers, stringEnum); }
+            finally { depth--; }
+        }
+        private bool AddType(ITypeSymbol input, bool reading, int? numbers, bool? stringEnum)
         {
             var type = Normalize(input);
             Qualify(type, ref numbers, ref stringEnum);
@@ -435,11 +440,11 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
                 output.ReportDiagnostic(Diagnostic.Create(Dto, type.Locations.FirstOrDefault(), type.ToDisplayString(), directionError));
                 return false;
             }
-            if (Types.Count >= 128)
+            if (Types.Count >= MaxTypes)
             {
                 failed.Add(Type(type));
                 output.ReportDiagnostic(Diagnostic.Create(Dto, type.Locations.FirstOrDefault(), type.ToDisplayString(),
-                    "a contract may contain at most 128 distinct wire types; expanding generic recursion is unsupported"));
+                    $"a contract may contain at most {MaxTypes} distinct wire types"));
                 return false;
             }
             var kind = Policy.Preset is not null && type is IArrayTypeSymbol { Rank: 1, ElementType.SpecialType: SpecialType.System_Byte } ? "bytes" : Kind(type);

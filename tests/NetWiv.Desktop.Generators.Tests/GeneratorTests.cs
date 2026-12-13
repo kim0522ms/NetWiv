@@ -10,8 +10,8 @@ namespace NetWiv.Desktop.Generators.Tests;
 public sealed partial class GeneratorTests
 {
     [Theory]
-    [InlineData("public bool Run(bool args) => args;", "NWD001")]
-    [InlineData("public static void Run(bool args) { }", "NWD001")]
+    [InlineData("public async void Run(bool args) { await System.Threading.Tasks.Task.Yield(); }", "NWD001")]
+    [InlineData("public static int Run([Body, FromServices] System.ReadOnlyMemory<byte> body) => 1;", "NWD001")]
     [InlineData("public static T Run<T>(T args) => args;", "NWD001")]
     [InlineData("public static int Run(int args = 1) => args;", "NWD001")]
     [InlineData("public static object Run(object args) => args;", "NWD003")]
@@ -281,11 +281,12 @@ public sealed partial class GeneratorTests
         return JsonDocument.Parse(Encoding.UTF8.GetString(Convert.FromBase64String(line[marker.Length..])));
     }
 
-    private static Result Run(string source)
+    private static Result Run(string source, params MetadataReference[] modules)
     {
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Select(path => MetadataReference.CreateFromFile(path)).Cast<MetadataReference>().ToList();
         references.Add(MetadataReference.CreateFromFile(typeof(DesktopEndpointAttribute).Assembly.Location));
+        references.AddRange(modules);
         var compilation = CSharpCompilation.Create("GeneratedConsumer", [CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.CSharp12))], references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new DesktopEndpointGenerator());

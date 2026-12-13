@@ -28,12 +28,63 @@ internal static class Commands
 // builder.Permissions.AllowLocal("greet");
 ```
 
-Methods must be public/internal, static, non-generic, in accessible non-generic
-types, with exactly one JSON request parameter. `EndpointContext` and
+Use public or internal non-generic methods in accessible non-generic types.
+`EndpointContext` and
 `CancellationToken` are optional injected parameters. The supported return forms
 are a JSON value, `Task<T>`, `ValueTask<T>`, `IAsyncEnumerable<T>`, `Stream`,
 `Task<Stream>` and `ValueTask<Stream>`. Stream ownership transfers to the runtime.
-Endpoint registration does not grant permission.
+Handlers returning `void`, `Task` or `ValueTask` reply with JSON `null`.
+The generator rejects `async void`. Registration grants no permissions.
+
+### Named arguments, scoped handlers and modules
+
+Zero JSON parameters take `{}`. A single parameter takes its value directly
+unless the attribute sets `NamedArguments = true`. Multiple parameters take
+one object keyed by exact C# parameter names. All keys are required, including
+nullable arguments. Missing, duplicate and unknown keys fail before dispatch.
+
+```csharp
+// In a referenced library with Microsoft.Extensions.DependencyInjection.Abstractions
+public sealed class Totals
+{
+    [DesktopEndpoint("totals.add")]
+    public int Add(int left, int right, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        return checked(left + right);
+    }
+}
+```
+
+```csharp
+// In the application
+using Microsoft.Extensions.DependencyInjection;
+using NetWiv.Desktop;
+using NetWiv.Desktop.Generated;
+
+[assembly: ImportDesktopEndpoints(typeof(Totals))]
+
+// Keep the provider alive until the desktop session stops.
+using var services = new ServiceCollection().AddScoped<Totals>().BuildServiceProvider();
+DesktopEndpoints.Register(builder.Endpoints, services.GetRequiredService<IServiceScopeFactory>());
+builder.Permissions.AllowLocal("totals.add");
+```
+
+Call `await createCommands(client)['totals.add']({ left: 2, right: 3 })`.
+Register instance handlers and their dependencies in the application's DI
+container. A parameter marked `[FromServices]` is also resolved from the same
+per-call scope and omitted from the wire contract. The generated handler
+awaits disposal on completion, exception and cancellation. Return materialized
+values that remain valid after disposal. Outbound streams require static
+handlers without scoped services. Static-only applications without injected
+services keep the one-argument registration and need no DI package.
+
+Import each referenced assembly explicitly with a marker type. The generator
+collects its public endpoints and assembly-level events at compile time.
+Use public wire types and JSON contexts for imported contracts. Imports do
+not propagate transitively. Duplicate IDs or event names fail the build.
+The Desktop SDK exports the combined `endpoints.ts` and `endpoints.schema.json`
+from the host's generated sources.
 
 ### Managed callers
 
@@ -95,7 +146,7 @@ no endpoint permissions.
 ### Endpoint shapes
 
 For a buffered request, use one `[Body] ReadOnlyMemory<byte> bytes` parameter
-and optionally one JSON argument. The generated command accepts the JSON
+and optional JSON arguments. The generated command accepts the JSON
 argument (use `{}` when absent), a `Uint8Array` or `ArrayBuffer`, and optional
 invoke options including `signal`. The host rejects bodies over 1 MiB before
 calling the handler. Use a `Stream` instead for larger bodies.
@@ -282,10 +333,8 @@ duplicate input keys and undefined `JsonElement` output fail. The enclosing
 transport's byte/depth bounds still apply to arbitrary JSON subtrees. This does
 not map arbitrary CLR `object` or converters to `any`.
 
-Unmapped polymorphic/custom serialization, arbitrary `object`, unsupported
-dictionary keys, runtime service injection and instance handlers are diagnosed
-rather than inferred. Static plugin hooks can construct scoped service owners
-explicitly.
+Unmapped polymorphic/custom serialization, arbitrary `object` and unsupported
+dictionary keys produce diagnostics.
 
 Supported values are strings, booleans, finite numeric primitives, nullable
 values, named enums, one-dimensional arrays, `List<T>`, `IList<T>`,
@@ -328,7 +377,7 @@ a base DTO's attribute does not implicitly become a derived DTO's policy. Numeri
 member overrides apply to a numeric scalar/nullable or an adopted collection of
 numeric elements/string-key numeric dictionary values. Other member types and
 nested collection overrides and byte-array member number overrides are diagnosed. Policies qualify the generated wire
-nodes, including collection elements, and count toward the 128-node bound.
+nodes, including collection elements, and count toward the wire type limit.
 
 Configured numbers use cached, statically closed built-in converter metadata,
 not runtime serializer discovery or a second generator pass. `AllowReadingFromString`
@@ -400,8 +449,8 @@ Concrete roots, untagged/duplicate mappings, fallback modes, nested polymorphic
 variants, collection roots/variants, reserved `$id`/`$ref`/`$values` discriminator
 names and discriminator/member collisions are diagnosed. Arbitrary converters and runtime context modifications are not inferred. The
 generator's codecs define this wire contract; this is not general System.Text.Json
-serializer parity. A contract is limited to 128 distinct wire types, and each
-constructed type to 128 type-argument nodes, so expanding generic recursion fails
+serializer parity. Each JSON policy group allows 2,048 distinct wire types.
+Nesting and constructed type-argument graphs have separate limits of 128, so expanding generic recursion fails
 with a diagnostic instead of unbounded generation.
 Custom collection classes implementing `IEnumerable` or `IAsyncEnumerable<T>`
 also require an explicit object wire DTO; their CLR properties are not inferred

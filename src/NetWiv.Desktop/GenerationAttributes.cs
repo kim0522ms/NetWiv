@@ -1,15 +1,27 @@
 namespace NetWiv.Desktop;
 
-/// <summary>Exports a static method through generated, AOT-safe endpoint registration.</summary>
-/// <remarks>The method accepts one JSON request plus optional context and cancellation parameters.
-/// Registration does not grant guest permission.</remarks>
+/// <summary>Exports a static or scoped service method through generated, AOT-safe endpoint registration.</summary>
+/// <remarks>Registration does not grant guest permission.</remarks>
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
 public sealed class DesktopEndpointAttribute(string id) : Attribute
 {
     public string Id { get; } = id;
     /// <summary>Selects the declared static JSON options for this endpoint's generated wire contract.</summary>
     public Type? JsonContext { get; init; }
+    /// <summary>Wrap even a single argument in a JSON object keyed by its parameter name.</summary>
+    public bool NamedArguments { get; init; }
 }
+
+/// <summary>Include public endpoints and declared events from this type's assembly at compile time.</summary>
+[AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+public sealed class ImportDesktopEndpointsAttribute(Type marker) : Attribute
+{
+    public Type Marker { get; } = marker;
+}
+
+/// <summary>Resolve this parameter from the invocation's DI scope instead of the request.</summary>
+[AttributeUsage(AttributeTargets.Parameter)]
+public sealed class FromServicesAttribute : Attribute;
 
 /// <summary>Marks an accessible static void method taking a DesktopPluginRegistry for static plugin installation.</summary>
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]

@@ -67,6 +67,10 @@ installs a default menu for existing and future top-level windows. An explicit
 window attachment overrides the default. Detaching the override restores the
 current application menu. Popup menus are separate. GTK and Win32 Fullscreen
 act on the menu's own top-level window.
+Windows and X11 expose `BringAllToFront` for application, window, popup and tray
+menus with a backend dispatcher. Only mapped, non-minimized top-level windows
+of this application are raised, with the invoking window last. Wayland
+omits this action. See [platform contracts](../../docs/desktop-platform-contracts.ko.md).
 
 GTK `Hide` hides exactly the attached native window and preserves sibling
 visibility. This is a NetWiv extension beyond the pinned GTK menu baseline;

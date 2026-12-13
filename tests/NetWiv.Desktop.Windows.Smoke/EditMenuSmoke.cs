@@ -67,7 +67,8 @@ internal static partial class EditMenuSmoke
         {
             if (!menus.SupportsApplicationMenu) throw new InvalidOperationException("Windows dispatcher did not advertise application menus.");
             var menu = menus.CreateMenu();
-            menu.SetItems(menus.CreateItem(new() { Text = "Fullscreen", Action = MenuAction.Fullscreen }));
+            menu.SetItems(menus.CreateItem(new() { Text = "Fullscreen", Action = MenuAction.Fullscreen }),
+                menus.CreateItem(new() { Text = "Bring all", Action = MenuAction.BringAllToFront }));
             var lease = menus.AttachApplication(menu);
             if (GetMenu(handle) == 0) throw new InvalidOperationException("Existing window did not inherit the application menu.");
             return lease;
@@ -88,6 +89,22 @@ internal static partial class EditMenuSmoke
             if (GetMenuItemID(GetMenu(handle), 0) != shared) throw new InvalidOperationException("Detaching override did not restore the default.");
             return true;
         });
+        await session.Dispatcher.InvokeAsync(() => SendMessageW(handle, 0x111, GetMenuItemID(GetMenu(handle), 1), 0));
+        if ((await second.GetSnapshotAsync()).Visible) throw new InvalidOperationException("BringAllToFront revealed a hidden window.");
+        await second.SetVisibleAsync(true);
+        await session.Dispatcher.InvokeAsync(() =>
+        {
+            var sibling = ((INativeWindowHandle)second.Host).Handle;
+            foreach (var source in new[] { sibling, handle })
+            {
+                SendMessageW(source, 0x111, GetMenuItemID(GetMenu(source), 1), 0);
+                var other = source == sibling ? handle : sibling;
+                var next = source;
+                for (var i = 0; i < 256 && next != 0 && next != other; i++) next = SmokeNative.GetWindow(next, 2);
+                if (next != other) throw new InvalidOperationException("BringAllToFront did not raise the invoking window last.");
+            }
+            return true;
+        });
         await second.CloseAsync();
         foreach (var fullscreen in new[] { true, false })
         {
@@ -101,7 +118,7 @@ internal static partial class EditMenuSmoke
             if (GetMenu(handle) != 0) throw new InvalidOperationException("Application menu remained after detachment.");
             return true;
         });
-        Console.WriteLine("PASS Windows application menu inheritance, sibling override, fullscreen and detach");
+        Console.WriteLine("PASS Windows application menu inheritance, sibling override, BringAllToFront, fullscreen and detach");
     }
 
     [LibraryImport("user32")] private static partial nint GetMenu(nint window);

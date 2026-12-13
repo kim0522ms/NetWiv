@@ -5,7 +5,7 @@ namespace NetWiv.Desktop;
 public sealed class QueuedUiDispatcher : IUiDispatcher, INativeMessageFilterSource
 {
     internal Action? RequestApplicationStop { get; init; }
-    internal HashSet<INativeWindowHandle> TopLevels { get; } = [];
+    internal HashSet<INativeWindowHandle>? TopLevels { get; init; }
     internal Action<INativeWindowHandle>? TopLevelAdded { get; set; }
     private readonly object gate = new();
     private readonly Queue<Work> queue = new();

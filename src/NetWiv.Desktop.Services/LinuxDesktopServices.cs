@@ -18,7 +18,7 @@ public sealed partial class LinuxDesktopServices : IDesktopServices
         this.dispatcher = dispatcher;
         VerifyAccess();
         if (LinuxNative.gdk_display_get_default() == 0) throw new InvalidOperationException("Initialize the GTK desktop backend first.");
-        menuDriver = new LinuxMenuDriver(dispatcher, ShowMenuAbout);
+        menuDriver = new LinuxMenuDriver(dispatcher, ShowMenuAbout, DisplayBackend == "GdkX11Display");
         Menus = new DesktopMenus(dispatcher, menuDriver);
         menuDriver.ActionFailed = Menus.ReportActionFailure;
     }

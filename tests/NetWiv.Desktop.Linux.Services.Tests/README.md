@@ -68,8 +68,10 @@ unknown class layout is unsupported. A StatusNotifier host is required; the
 adapter does not display an XEmbed icon when that host disappears.
 
 `--x11-panel` exercises the separate opt-in X11 tray backend. Start an owned
-Xvfb session with a private session bus, an XEmbed tray panel (e.g. trayer)
-and `NETWIV_TEST_INTERACTION_SESSION=panel`. The test sends an XTest click
+Xvfb session with a private session bus, an XEmbed tray panel (e.g. trayer),
+a window manager with `_NET_CLIENT_LIST_STACKING` (e.g. Openbox) and
+`NETWIV_TEST_INTERACTION_SESSION=panel`. The test verifies fullscreen and the
+stacking order of two application windows, then sends an XTest click
 at the embedded icon, selects its menu with the keyboard and checks removal.
 Use only an isolated display. The same test checks AppIndicator menu removal.
 If a service owns `com.canonical.Unity`, it requests progress, a numeric badge,

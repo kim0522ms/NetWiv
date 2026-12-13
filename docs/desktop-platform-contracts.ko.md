@@ -1,0 +1,70 @@
+# 창과 메뉴의 플랫폼별 지원 범위
+
+앱은 실행 중인 창의 `GetCapabilitiesAsync()`, `GetInteractionCapabilitiesAsync()`와
+메뉴의 `SupportedActions`를 조회한다. 운영체제 이름만으로 기능을 켜면 Linux에서
+X11과 Wayland를 구분하지 못한다. [GTK 통합 가이드](desktop-linux-integration.md)에
+제목 표시줄, 블러, 앱 진행률과 트레이 선택 방법이 있다.
+
+## 창과 메뉴
+
+- Windows와 X11의 `MenuAction.BringAllToFront`는 같은 데스크톱 디스패처에 등록된
+  앱의 최상위 창만 앞으로 올린다. 숨긴 창과 최소화한 창은 그대로 둔다. 창 메뉴에서
+  호출하면 그 창을 마지막에 올린다. 실제 순서는 운영체제의 최상위 창 정책과 창
+  관리자에 달려 있다. 앱 메뉴와 트레이 메뉴에서도 사용할 수 있다.
+- Windows와 GTK는 `Hide`로 해당 창만 숨긴다. `HideOthers`, `ShowAll`, `Services`는
+  지원 목록에서 빠지며 메뉴 항목 생성 시 거부된다. [Win32 창 열거](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumwindows)나
+  [X11 창 목록](https://specifications.freedesktop.org/wm-spec/latest/ar01s03.html)에는
+  다른 앱의 창까지 포함된다. 두 방식 모두 다른 앱이 이미 숨겨 놓은 창의 복원 의도를
+  알 수 없다. 다른 앱 제어와 [AppKit 서비스 메뉴](https://developer.apple.com/documentation/appkit/nsapplication/servicesmenu)에
+  대응하는 플랫폼별 명령 연결은 별도 검토 대상이다.
+- macOS의 `MacDesktopServices.SetDockProgress(TaskbarProgress)`는 앱의 Dock 아이콘
+  하나를 갱신한다. 창별 진행률, 커서 가두기와 앱이 모서리를 지정해 시작하는 크기
+  조절은 지원하지 않는다. 사용자는 기본 창 테두리로 크기를 조절할 수 있다.
+
+## 네이티브 Wayland
+
+| 요청 | 현재 동작 | 앱에서 사용할 대안 |
+| --- | --- | --- |
+| 전역 이동, 중앙 배치, 항상 위 | `Position`, `AlwaysOnTop` 없음. `WindowPositioner`도 전역 좌표가 없으면 거부한다. | 창 크기와 상태를 복원하고 위치는 컴포지터에 맡긴다. |
+| 포커스 정책 변경 | `Focusable` 없음. `Focusable=false`, `InitiallyFocused=false`, 실행 중 정책 변경을 거부한다. | 기본 정책에서 `FocusAsync()`로 요청한다. |
+| 커서 이동·가두기, 창 주의 요청 | `CursorPosition`, `CursorGrab`, `Attention` 없음. 해당 요청을 거부한다. | 현재 창 안에서 커서 모양과 가시성을 바꾸거나 앱 내 알림을 표시한다. |
+| 모든 작업 공간에 표시, 앱 창 일괄 올리기 | `Workspaces`, `BringAllToFront` 없음. | 사용자에게 데스크톱의 창 관리 기능을 안내한다. |
+| 전역 팝업 좌표 | 명시적 전역 좌표를 거부한다. | 좌표를 생략하고 부모 창 내 포인터 위치를 사용한다. |
+
+[포인터 제약 프로토콜](https://wayland.app/protocols/pointer-constraints-unstable-v1)의
+`confine_pointer`는 컴포지터에 보내는 요청이다. 같은 좌석과 표면의 제약을 중복
+요청하면 프로토콜 오류가 난다. 지원하는 환경에서도 실제 적용과 해제는
+`confined`와 `unconfined` 이벤트로 확인해야 한다. GTK3의 Wayland 접근자로
+표면과 포인터를 얻을 수 있지만 WebKit의 제약과 충돌하지 않게 소유권, 대기,
+취소, 표면 재생성을 처리할 계약이 필요하다. 프로토콜이 보인다는 이유로 기존
+`CursorGrab`을 켜지 않는다.
+
+[ext-workspace](https://wayland.app/protocols/ext-workspace-v1)의 `assign`은 작업
+공간을 그룹에 할당한다. 창을 모든 작업 공간에 고정하는 기능은
+[KDE의 창 관리 확장](https://wayland.app/protocols/kde-plasma-window-management)처럼
+데스크톱별 프로토콜과 권한 확인이 필요하다.
+[xdg-shell](https://wayland.app/protocols/xdg-shell)의 팝업 기준점은 부모 표면에
+상대적이다. 외부 패널의 트레이 아이콘을 전역 좌표로 변환하는 경로는 보류한다.
+
+## Linux 트레이 입력
+
+[StatusNotifierItem](https://specifications.freedesktop.org/status-notifier-item/latest/status-notifier-item.html)은
+활성화, 보조 활성화, 컨텍스트 메뉴와 스크롤 요청을 전달한다. 입력 장치의 종류나
+연속적인 포인터 이동을 알 수 없다. X11의 선택형 `CreateX11TrayIcon`은
+버튼과 이벤트 좌표를 제공한다. [GtkStatusIcon의 활성화 신호](https://docs.gtk.org/gtk3/signal.StatusIcon.activate.html)는
+입력 장치를 구분하지 않으며 포인터 진입·이동·이탈도 제공하지 않는다.
+따라서 `KeyboardActivation`과 `PointerTracking`은 모두 꺼져 있다.
+별도 [XEmbed](https://specifications.freedesktop.org/xembed/latest-single/) 구현은
+자체 아이콘 창에서 직접 입력을 받을 수 있으나 패널이 키보드 포커스를 전달해야 한다.
+패널 교체, 포커스 이동과 버튼 이벤트 중복 처리도 별도 검증해야 한다.
+
+## 확인 방법
+
+- Windows에서 `NetWiv.Desktop.Windows.Smoke --edit-menu`로 창 사이의 순서와
+  숨긴 창 보존, 앱 메뉴의 상속과 분리, 전체 화면 전환을 확인한다.
+- Linux에서 `NetWiv.Desktop.Linux.Smoke --appearance`를 X11과 Wayland로 각각
+  실행한다. Wayland에서 `--synthetic-focus-policy`로 창 생성과 실행 중 거부를 확인한다.
+- X11에서는 [격리된 패널 검사](../tests/NetWiv.Desktop.Linux.Services.Tests/README.md)를
+  사용한다. 창 관리자가 `_NET_CLIENT_LIST_STACKING`을 제공해야 창 순서를 확인할 수 있다.
+  Wayland에서는 `NetWiv.Desktop.Linux.Services.Tests --exclude-clipboard`로 메뉴 지원
+  목록을 확인한다. 이 실행은 클립보드를 검증하지 않는다.

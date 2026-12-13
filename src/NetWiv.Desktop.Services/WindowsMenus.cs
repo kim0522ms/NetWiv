@@ -14,13 +14,14 @@ internal sealed unsafe partial class WindowsMenuDriver : IMenuDriver, IMenuActio
     private static int nextCommandId;
     private readonly QueuedUiDispatcher? dispatcher;
     private MenuSnapshot? applicationMenu;
-    public bool SupportsApplicationMenu => dispatcher is not null;
+    public bool SupportsApplicationMenu => dispatcher?.TopLevels is not null;
     private readonly Action<AboutMetadata?, INativeWindowHandle, Func<bool>, MenuSnapshot, long>? showAbout;
     internal WindowsMenuDriver(Action<AboutMetadata?, INativeWindowHandle, Func<bool>, MenuSnapshot, long>? showAbout = null,
         IUiDispatcher? dispatcher = null)
     {
         this.dispatcher = dispatcher as QueuedUiDispatcher;
         this.showAbout = showAbout;
+        if (SupportsApplicationMenu) ((HashSet<MenuAction>)SupportedActions).Add(MenuAction.BringAllToFront);
         if (showAbout is not null) ((HashSet<MenuAction>)SupportedActions).Add(MenuAction.About);
     }
     public Action<long>? Activate { get; set; }
@@ -84,6 +85,7 @@ internal sealed unsafe partial class WindowsMenuDriver : IMenuDriver, IMenuActio
                 if (action == MenuAction.Fullscreen) target.ToggleFullscreen();
                 else target.ExecuteEdit(Enum.Parse<EditCommand>(action.ToString()));
             }
+            else if (action == MenuAction.BringAllToFront) BringAllToFront(window);
             else if (action == MenuAction.Quit) PostQuitMessage(0);
             else if (action == MenuAction.Hide) ShowWindow(window, 0);
             else
@@ -101,13 +103,27 @@ internal sealed unsafe partial class WindowsMenuDriver : IMenuDriver, IMenuActio
         else Activate?.Invoke(logical);
     }
 
+    private void BringAllToFront(nint source)
+    {
+        // SetWindowPos can synchronously close another window through its message handler.
+        var windows = dispatcher!.TopLevels!;
+        foreach (var target in windows.OrderBy(item => item.Handle == source).ToArray())
+        {
+            if (!windows.Contains(target) || target.Platform != "windows") continue;
+            var handle = target.Handle;
+            if (IsWindowVisible(handle) == 0 || IsIconic(handle) != 0) continue;
+            const uint noSizeMoveOrActivation = 0x0001 | 0x0002 | 0x0010;
+            if (SetWindowPos(handle, 0, 0, 0, 0, 0, noSizeMoveOrActivation) == 0) throw LastError("SetWindowPos");
+        }
+    }
+
     public void Replace(IReadOnlyList<MenuAttachmentSnapshot> attachments)
     {
         var fallback = attachments.SingleOrDefault(a => a.Placement == MenuPlacement.Application)?.Menu;
         var windows = attachments.Where(a => a.Placement == MenuPlacement.Window).ToDictionary(a => a.Window);
         if (fallback is not null)
         {
-            if (dispatcher is null) throw new NotSupportedException("Application menus require the Windows backend dispatcher.");
+            if (dispatcher?.TopLevels is null) throw new NotSupportedException("Application menus require the Windows backend dispatcher.");
             if (applicationMenu is null && dispatcher.TopLevelAdded is not null)
                 throw new InvalidOperationException("An application menu already owns this dispatcher.");
             foreach (var window in dispatcher.TopLevels)
@@ -417,6 +433,9 @@ internal sealed unsafe partial class WindowsMenuDriver : IMenuDriver, IMenuActio
     [LibraryImport("user32")] private static partial int TranslateAcceleratorW(nint window, nint table, ref NativeMessage message);
     [LibraryImport("user32")] private static partial nint GetAncestor(nint window, uint flags);
     [LibraryImport("user32")] private static partial uint GetWindowThreadProcessId(nint window, uint* process);
+    [LibraryImport("user32")] private static partial int IsWindowVisible(nint window);
+    [LibraryImport("user32")] private static partial int IsIconic(nint window);
+    [LibraryImport("user32", SetLastError = true)] private static partial int SetWindowPos(nint window, nint after, int x, int y, int cx, int cy, uint flags);
     [LibraryImport("user32")] private static partial int ShowWindow(nint window, int command);
     [LibraryImport("user32")] private static partial void PostQuitMessage(int code);
     [LibraryImport("user32", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool PostMessageW(nint window, uint message, nuint wParam, nint lParam);

@@ -43,8 +43,16 @@ internal static partial class AppearanceChecks
                 var wayland = !backend.SupportsWindowFocusPolicy;
                 if (wayland)
                 {
-                    if ((features & (WindowCapabilities.Position | WindowCapabilities.AlwaysOnTop | WindowCapabilities.Effects)) != 0)
+                    if ((features & (WindowCapabilities.Position | WindowCapabilities.AlwaysOnTop | WindowCapabilities.Focusable | WindowCapabilities.Effects)) != 0)
                         throw new InvalidOperationException("Wayland advertised an unavailable desktop capability.");
+                    var interactions = await window.GetInteractionCapabilitiesAsync();
+                    if ((interactions & (WindowInteractionCapabilities.CursorPosition | WindowInteractionCapabilities.CursorGrab |
+                        WindowInteractionCapabilities.Workspaces | WindowInteractionCapabilities.Attention)) != 0)
+                        throw new InvalidOperationException("Wayland advertised an unavailable interaction.");
+                    await Reject(() => window.SetFocusableAsync(false));
+                    await Reject(() => window.SetCursorPositionAsync(new(40, 40)));
+                    await Reject(() => window.SetCursorGrabAsync(CursorGrabMode.Confined));
+                    await Reject(() => window.SetAttentionAsync(UserAttentionKind.Informational, true));
                     await Reject(() => window.SetPositionAsync(new(40, 40)));
                     await Reject(() => window.CenterAsync());
                     await Reject(() => window.SetAlwaysOnTopAsync(true));
@@ -58,7 +66,7 @@ internal static partial class AppearanceChecks
                     await VerifyBlur(false);
                 }
                 else await Reject(() => window.SetEffectsAsync(WindowEffect.Blur));
-                Console.WriteLine($"PASS overlay, title binding, restoration and capability enforcement (Wayland={wayland}, blur protocol={features.HasFlag(WindowCapabilities.Effects)})");
+                Console.WriteLine($"PASS overlay, title binding, restoration and window/interaction capability enforcement (Wayland={wayland}, blur protocol={features.HasFlag(WindowCapabilities.Effects)})");
 
                 async Task VerifyBlur(bool expected)
                 {

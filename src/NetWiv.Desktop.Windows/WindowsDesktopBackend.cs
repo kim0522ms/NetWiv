@@ -79,7 +79,7 @@ public sealed partial class WindowsDesktopBackend : IDesktopBackend
             if (_wakeWindow == 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
             Pumps[_wakeWindow] = this;
             lock (_wakeGate) _wakeOpen = true;
-            _dispatcher = new QueuedUiDispatcher(() => NativeMethods.Check(NativeMethods.PostMessage(_wakeWindow, WakeMessage, 0, 0)), nativeMessageFilters: this);
+            _dispatcher = new QueuedUiDispatcher(() => NativeMethods.Check(NativeMethods.PostMessage(_wakeWindow, WakeMessage, 0, 0)), nativeMessageFilters: this) { TopLevels = [] };
             _dispatcher.Faulted += Fail;
             InstallFocusHook();
             SynchronizationContext.SetSynchronizationContext(new UiContext(this));
@@ -143,7 +143,7 @@ public sealed partial class WindowsDesktopBackend : IDesktopBackend
 
     internal void WindowReady(WindowsWindow host)
     {
-        _dispatcher!.TopLevels.Add(host);
+        _dispatcher!.TopLevels!.Add(host);
         _dispatcher.TopLevelAdded?.Invoke(host);
     }
 
@@ -176,7 +176,7 @@ public sealed partial class WindowsDesktopBackend : IDesktopBackend
         finally { _dispatcher!.Stop(_failure); _shutdownComplete = true; NativeMethods.PostQuitMessage(0); }
     }
 
-    internal void WindowClosed(WindowsWindow window) { _dispatcher?.TopLevels.Remove(window); _windows.Remove(window); _hiddenWindows.Remove(window); }
+    internal void WindowClosed(WindowsWindow window) { _dispatcher?.TopLevels!.Remove(window); _windows.Remove(window); _hiddenWindows.Remove(window); }
     internal void TrackCreation(Task creation)
     {
         _creations.Add(creation);

@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace NetWiv.Desktop.Services;
 
-internal sealed class LinuxMenuDriver(IUiDispatcher dispatcher, Action<MenuSnapshot, long, nint>? showAbout = null) : IMenuDriver, IMenuActionDriver, IMenuPopupDriver, IApplicationMenuDriver
+internal sealed class LinuxMenuDriver(IUiDispatcher dispatcher, Action<MenuSnapshot, long, nint>? showAbout = null, bool x11 = false) : IMenuDriver, IMenuActionDriver, IMenuPopupDriver, IApplicationMenuDriver
 {
     private readonly IUiDispatcher ui = dispatcher;
     private readonly Action? requestStop = (dispatcher as QueuedUiDispatcher)?.RequestApplicationStop;
@@ -16,9 +16,11 @@ internal sealed class LinuxMenuDriver(IUiDispatcher dispatcher, Action<MenuSnaps
     private static readonly Dictionary<nint, LinuxMenuDriver> Owners = [];
     private readonly Dictionary<nint, Attachment> live = [];
     private readonly HashSet<Popup> popups = [];
+    public bool SupportsApplicationMenu => ui is QueuedUiDispatcher { TopLevels: not null };
     public IReadOnlySet<MenuAction> SupportedActions { get; } = new HashSet<MenuAction>
     { MenuAction.Undo, MenuAction.Redo, MenuAction.Cut, MenuAction.Copy, MenuAction.Paste, MenuAction.SelectAll, MenuAction.Fullscreen, MenuAction.Hide, MenuAction.Minimize, MenuAction.Maximize, MenuAction.Restore, MenuAction.CloseWindow }
         .Concat(showAbout is null ? Array.Empty<MenuAction>() : new[] { MenuAction.About })
+        .Concat(x11 && dispatcher is QueuedUiDispatcher { TopLevels: not null } ? new[] { MenuAction.BringAllToFront } : [])
         .Concat(dispatcher is QueuedUiDispatcher { RequestApplicationStop: not null } ? new[] { MenuAction.Quit } : []).ToHashSet();
     public Action<long>? Activate { get; set; }
     public Action<nint>? WindowDestroyed { get; set; }
@@ -29,7 +31,7 @@ internal sealed class LinuxMenuDriver(IUiDispatcher dispatcher, Action<MenuSnaps
         var pump = ui as QueuedUiDispatcher;
         if (fallback is not null)
         {
-            if (pump is null) throw new NotSupportedException("Application menus require the GTK backend dispatcher.");
+            if (pump?.TopLevels is null) throw new NotSupportedException("Application menus require the GTK backend dispatcher.");
             if (applicationMenu is null && pump.TopLevelAdded is not null)
                 throw new InvalidOperationException("An application menu already owns this dispatcher.");
             foreach (var window in pump.TopLevels)
@@ -126,7 +128,9 @@ internal sealed class LinuxMenuDriver(IUiDispatcher dispatcher, Action<MenuSnaps
             {
                 foreach (var entry in entries)
                 {
-                    if (entry.Options.Action != MenuAction.None && (!SupportedActions.Contains(entry.Options.Action) || window == 0 && entry.Options.Action != MenuAction.Quit || entry.Submenu || entry.Separator))
+                    var action = entry.Options.Action;
+                    if (action != MenuAction.None && (!SupportedActions.Contains(action) || entry.Submenu || entry.Separator ||
+                        window == 0 && action is not (MenuAction.Quit or MenuAction.BringAllToFront)))
                         throw new NotSupportedException("The GTK menu action requires a supported action on a window menu or popup item.");
                     var enabled = parentEnabled && entry.Options.Enabled;
                     var path = new CommandPath(parentPath, entry.Id);
@@ -303,11 +307,25 @@ internal sealed class LinuxMenuDriver(IUiDispatcher dispatcher, Action<MenuSnaps
             }
         }
     }
+    private void BringAllToFront(nint source)
+    {
+        var windows = ((QueuedUiDispatcher)ui).TopLevels!;
+        foreach (var target in windows.OrderBy(item => item.Handle == source).ToArray())
+        {
+            if (!windows.Contains(target) || target.Platform != "gtk3") continue;
+            var handle = target.Handle;
+            if (LinuxMenuNative.gtk_widget_get_mapped(handle) == 0) continue;
+            var native = LinuxMenuNative.gtk_widget_get_window(handle);
+            if (native != 0 && (LinuxMenuNative.gdk_window_get_state(native) & 2) == 0)
+                LinuxMenuNative.gdk_window_raise(native);
+        }
+    }
     private static void PerformAction(Activation state)
     {
         switch (state.Action)
         {
             case MenuAction.None: return;
+            case MenuAction.BringAllToFront: state.Driver.BringAllToFront(state.Window); return;
             case MenuAction.Quit: state.Driver.requestStop!(); return;
             case MenuAction.About: state.Driver.ShowAbout(state.Snapshot, state.Id, state.Window); return;
             case MenuAction.Fullscreen:
@@ -405,6 +423,8 @@ internal static partial class LinuxMenuNative
     [LibraryImport(LinuxNative.Gtk)] internal static partial nint gtk_image_new_from_pixbuf(nint pixbuf);
     [LibraryImport(LinuxNative.Gtk)] internal static partial void gtk_window_fullscreen(nint window);
     [LibraryImport(LinuxNative.Gtk)] internal static partial void gtk_window_unfullscreen(nint window);
+    [LibraryImport("libgdk-3.so.0")] internal static partial void gdk_window_raise(nint window);
+    [LibraryImport(LinuxNative.Gtk)] internal static partial int gtk_widget_get_mapped(nint widget);
     [LibraryImport("libgdk-3.so.0")] internal static partial uint gdk_window_get_state(nint window);
     [LibraryImport(LinuxNative.Gtk)] internal static partial nint gtk_widget_get_window(nint widget);
     [LibraryImport(LinuxNative.Gtk)] internal static partial int gtk_widget_get_scale_factor(nint widget);

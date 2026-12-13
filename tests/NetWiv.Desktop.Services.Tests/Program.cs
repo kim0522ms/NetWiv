@@ -19,6 +19,16 @@ if (args.Contains("--images"))
     return;
 }
 GraphTests.Run(dispatcher);
+var standalone = new QueuedUiDispatcher(static () => { });
+foreach (var driver in new IMenuDriver[] { new WindowsMenuDriver(dispatcher: standalone), new LinuxMenuDriver(standalone, x11: true) })
+{
+    using var menus = new DesktopMenus(standalone, driver);
+    Check.That(!menus.SupportsApplicationMenu && !menus.SupportedActions.Contains(MenuAction.BringAllToFront),
+        "A standalone dispatcher must not advertise backend-owned windows.");
+    Check.Throws<NotSupportedException>(() => menus.AttachApplication(menus.CreateMenu()));
+    foreach (var action in new[] { MenuAction.BringAllToFront, MenuAction.HideOthers, MenuAction.ShowAll, MenuAction.Services })
+        Check.Throws<NotSupportedException>(() => menus.CreateItem(new() { Text = action.ToString(), Action = action }));
+}
 MenuOccurrenceTests.Run(dispatcher);
 MenuReclamationTests.Run(dispatcher);
 MenuOwnerTests.Run();

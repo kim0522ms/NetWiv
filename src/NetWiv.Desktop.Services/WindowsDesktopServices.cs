@@ -318,7 +318,7 @@ public sealed unsafe partial class WindowsDesktopServices : IDesktopServices
     {
         static void Validate(MenuEntry item)
         {
-            if (item.Options.Action is not (MenuAction.None or MenuAction.Quit))
+            if (item.Options.Action is not (MenuAction.None or MenuAction.Quit or MenuAction.BringAllToFront))
                 throw new NotSupportedException("A tray menu has no owning window for this native action.");
             foreach (var child in item.Children) Validate(child);
         }

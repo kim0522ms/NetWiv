@@ -37,6 +37,9 @@ app.Run(async session =>
     }));
     try
     {
+        Check(await session.Dispatcher.InvokeAsync(() =>
+                services.Menus.SupportedActions.Contains(MenuAction.BringAllToFront) == (services.DisplayBackend == "GdkX11Display")),
+            "BringAllToFront availability follows the selected X11 backend");
         PortalResultOwnershipChecks.Verify(Check);
         if (protocolFixture is not null) await protocolFixture.VerifyAsync(session, services, ProbePublicCallback);
         var image = new PixelBuffer(2, 1, new byte[] { 255, 0, 0, 255, 0, 128, 255, 64 });

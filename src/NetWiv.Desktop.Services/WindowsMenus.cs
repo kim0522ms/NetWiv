@@ -5,16 +5,21 @@ using System.Runtime.InteropServices;
 
 namespace NetWiv.Desktop.Services;
 
-internal sealed unsafe partial class WindowsMenuDriver : IMenuDriver, IMenuActionDriver, IMenuPopupDriver, IMenuReclamationDriver
+internal sealed unsafe partial class WindowsMenuDriver : IMenuDriver, IMenuActionDriver, IMenuPopupDriver, IMenuReclamationDriver, IApplicationMenuDriver
 {
     private const nuint SubclassId = 0x4E57564D;
     private static readonly ConcurrentDictionary<nint, WindowsMenuDriver> Owners = new();
     private readonly Dictionary<nint, Attachment> live = [];
     private readonly Dictionary<CommandPath, uint> commandIds = [];
     private static int nextCommandId;
+    private readonly QueuedUiDispatcher? dispatcher;
+    private MenuSnapshot? applicationMenu;
+    public bool SupportsApplicationMenu => dispatcher is not null;
     private readonly Action<AboutMetadata?, INativeWindowHandle, Func<bool>, MenuSnapshot, long>? showAbout;
-    internal WindowsMenuDriver(Action<AboutMetadata?, INativeWindowHandle, Func<bool>, MenuSnapshot, long>? showAbout = null)
+    internal WindowsMenuDriver(Action<AboutMetadata?, INativeWindowHandle, Func<bool>, MenuSnapshot, long>? showAbout = null,
+        IUiDispatcher? dispatcher = null)
     {
+        this.dispatcher = dispatcher as QueuedUiDispatcher;
         this.showAbout = showAbout;
         if (showAbout is not null) ((HashSet<MenuAction>)SupportedActions).Add(MenuAction.About);
     }
@@ -22,7 +27,7 @@ internal sealed unsafe partial class WindowsMenuDriver : IMenuDriver, IMenuActio
     public Action<nint>? WindowDestroyed { get; set; }
     public IReadOnlySet<MenuAction> SupportedActions { get; } = new HashSet<MenuAction>
     { MenuAction.None, MenuAction.Undo, MenuAction.Redo, MenuAction.Cut, MenuAction.Copy, MenuAction.Paste, MenuAction.SelectAll,
-        MenuAction.Quit, MenuAction.Hide, MenuAction.Minimize, MenuAction.Maximize, MenuAction.Restore, MenuAction.CloseWindow };
+        MenuAction.Quit, MenuAction.Fullscreen, MenuAction.Hide, MenuAction.Minimize, MenuAction.Maximize, MenuAction.Restore, MenuAction.CloseWindow };
 
     public void Release(IReadOnlySet<long> nodes)
     {
@@ -72,11 +77,12 @@ internal sealed unsafe partial class WindowsMenuDriver : IMenuDriver, IMenuActio
                     && current.Native.EnabledCommands.Contains(command) && current.Native.Actions.GetValueOrDefault(command) == MenuAction.About
                     && ReferenceEquals(current.Native.About.GetValueOrDefault(command), metadata), menu.Snapshot!, logical);
             }
-            else if (action is MenuAction.Undo or MenuAction.Redo or MenuAction.Cut or MenuAction.Copy or MenuAction.Paste or MenuAction.SelectAll)
+            else if (action is MenuAction.Fullscreen or MenuAction.Undo or MenuAction.Redo or MenuAction.Cut or MenuAction.Copy or MenuAction.Paste or MenuAction.SelectAll)
             {
-                var target = popupParent is null ? live.GetValueOrDefault(window)?.EditTarget : popupParent as IWindowEditTarget;
-                if (target is null) throw new NotSupportedException("Edit roles require a NetWiv WebView window.");
-                target.ExecuteEdit(Enum.Parse<EditCommand>(action.ToString()));
+                var target = popupParent is null ? live.GetValueOrDefault(window)?.MenuTarget : popupParent as IWindowMenuTarget;
+                if (target is null) throw new NotSupportedException("This menu role requires a NetWiv WebView window.");
+                if (action == MenuAction.Fullscreen) target.ToggleFullscreen();
+                else target.ExecuteEdit(Enum.Parse<EditCommand>(action.ToString()));
             }
             else if (action == MenuAction.Quit) PostQuitMessage(0);
             else if (action == MenuAction.Hide) ShowWindow(window, 0);
@@ -97,6 +103,33 @@ internal sealed unsafe partial class WindowsMenuDriver : IMenuDriver, IMenuActio
 
     public void Replace(IReadOnlyList<MenuAttachmentSnapshot> attachments)
     {
+        var fallback = attachments.SingleOrDefault(a => a.Placement == MenuPlacement.Application)?.Menu;
+        var windows = attachments.Where(a => a.Placement == MenuPlacement.Window).ToDictionary(a => a.Window);
+        if (fallback is not null)
+        {
+            if (dispatcher is null) throw new NotSupportedException("Application menus require the Windows backend dispatcher.");
+            if (applicationMenu is null && dispatcher.TopLevelAdded is not null)
+                throw new InvalidOperationException("An application menu already owns this dispatcher.");
+            foreach (var window in dispatcher.TopLevels)
+                if (window.Handle != 0) windows.TryAdd(window.Handle, DefaultAttachment(window, fallback));
+        }
+        ReplaceWindows(windows.Values, append: false);
+        if (dispatcher is not null && (applicationMenu is not null || fallback is not null))
+            dispatcher.TopLevelAdded = fallback is null ? null : AttachDefault;
+        applicationMenu = fallback;
+    }
+
+    private static MenuAttachmentSnapshot DefaultAttachment(INativeWindowHandle window, MenuSnapshot menu) =>
+        new(window.Handle, window.Platform, menu, MenuTarget: window as IWindowMenuTarget);
+
+    private void AttachDefault(INativeWindowHandle window)
+    {
+        if (applicationMenu is not null && !live.ContainsKey(window.Handle))
+            ReplaceWindows([DefaultAttachment(window, applicationMenu)], append: true);
+    }
+
+    private void ReplaceWindows(IEnumerable<MenuAttachmentSnapshot> attachments, bool append)
+    {
         var prepared = new Dictionary<nint, Attachment>();
         var addedSubclasses = new List<nint>();
         var applied = new List<nint>();
@@ -111,7 +144,7 @@ internal sealed unsafe partial class WindowsMenuDriver : IMenuDriver, IMenuActio
                     throw new InvalidOperationException("This window already has a NetWiv menu owner.");
                 var native = Prepare(desired.Menu, false);
                 var original = live.TryGetValue(desired.Window, out var old) ? old.Original : GetMenu(desired.Window);
-                prepared.Add(desired.Window, new Attachment(native, original, old?.Parent ?? new MenuParent(desired.Window), desired.EditTarget));
+                prepared.Add(desired.Window, new Attachment(native, original, old?.Parent ?? new MenuParent(desired.Window), desired.MenuTarget));
             }
             foreach (var window in prepared.Keys.Where(w => !live.ContainsKey(w)))
             {
@@ -123,7 +156,7 @@ internal sealed unsafe partial class WindowsMenuDriver : IMenuDriver, IMenuActio
                 }
                 addedSubclasses.Add(window);
             }
-            foreach (var window in live.Keys.Union(prepared.Keys))
+            foreach (var window in append ? prepared.Keys : live.Keys.Union(prepared.Keys))
             {
                 var target = prepared.TryGetValue(window, out var replacement) ? replacement.Native.Menu : live[window].Original;
                 if (!SetMenu(window, target)) throw LastError("SetMenu");
@@ -151,14 +184,17 @@ internal sealed unsafe partial class WindowsMenuDriver : IMenuDriver, IMenuActio
             foreach (var item in prepared.Values) item.Native.Dispose();
             throw;
         }
-        foreach (var window in live.Keys.Where(w => !prepared.ContainsKey(w)))
+        if (!append)
         {
-            live[window].Parent.Close();
-            RemoveWindowSubclass(window, &SubclassProc, SubclassId);
-            Owners.TryRemove(window, out _);
+            foreach (var window in live.Keys.Where(w => !prepared.ContainsKey(w)))
+            {
+                live[window].Parent.Close();
+                RemoveWindowSubclass(window, &SubclassProc, SubclassId);
+                Owners.TryRemove(window, out _);
+            }
+            foreach (var old in live.Values) old.Native.Dispose();
+            live.Clear();
         }
-        foreach (var old in live.Values) old.Native.Dispose();
-        live.Clear();
         foreach (var pair in prepared) live.Add(pair.Key, pair.Value);
     }
 
@@ -332,8 +368,8 @@ internal sealed unsafe partial class WindowsMenuDriver : IMenuDriver, IMenuActio
         return DefSubclassProc(window, message, wParam, lParam);
     }
 
-    public void Dispose() { if (live.Count != 0) Replace([]); }
-    private sealed record Attachment(NativeMenu Native, nint Original, MenuParent Parent, IWindowEditTarget? EditTarget);
+    public void Dispose() { if (live.Count != 0 || applicationMenu is not null) Replace([]); }
+    private sealed record Attachment(NativeMenu Native, nint Original, MenuParent Parent, IWindowMenuTarget? MenuTarget);
     private sealed class MenuParent(nint window) : INativeWindowHandle
     {
         public nint Handle { get; private set; } = window;

@@ -182,6 +182,7 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
                 finally { policyGate.Release(); }
             }
             else NavigateInitialWithPolicies(execution);
+            if (_parent is null) _backend.WindowReady(this);
             return this;
         }
         catch { Destroy(); throw; }

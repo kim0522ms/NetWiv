@@ -141,6 +141,12 @@ public sealed partial class WindowsDesktopBackend : IDesktopBackend
         return await operation.ConfigureAwait(false);
     }
 
+    internal void WindowReady(WindowsWindow host)
+    {
+        _dispatcher!.TopLevels.Add(host);
+        _dispatcher.TopLevelAdded?.Invoke(host);
+    }
+
     public void RequestStop()
     {
         Interlocked.Exchange(ref _stopRequested, 1);
@@ -170,7 +176,7 @@ public sealed partial class WindowsDesktopBackend : IDesktopBackend
         finally { _dispatcher!.Stop(_failure); _shutdownComplete = true; NativeMethods.PostQuitMessage(0); }
     }
 
-    internal void WindowClosed(WindowsWindow window) { _windows.Remove(window); _hiddenWindows.Remove(window); }
+    internal void WindowClosed(WindowsWindow window) { _dispatcher?.TopLevels.Remove(window); _windows.Remove(window); _hiddenWindows.Remove(window); }
     internal void TrackCreation(Task creation)
     {
         _creations.Add(creation);

@@ -31,9 +31,10 @@ internal static class WebKitFocus
 }
 
 internal enum EditCommand { Undo, Redo, Cut, Copy, Paste, SelectAll }
-internal interface IWindowEditTarget
+internal interface IWindowMenuTarget
 {
     void ExecuteEdit(EditCommand command);
+    void ToggleFullscreen();
 }
 
 public enum ExternalDropMode { Browser, Disabled, NativeFiles }

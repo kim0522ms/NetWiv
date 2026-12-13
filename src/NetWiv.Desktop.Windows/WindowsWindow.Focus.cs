@@ -3,9 +3,18 @@ using NetWiv.Desktop.Windows.Interop;
 
 namespace NetWiv.Desktop.Windows;
 
-internal sealed partial class WindowsWindow : IWindowEditTarget
+internal sealed partial class WindowsWindow : IWindowMenuTarget
 {
-    unsafe void IWindowEditTarget.ExecuteEdit(EditCommand command)
+    void IWindowMenuTarget.ToggleFullscreen()
+    {
+        if (!_backend.Dispatcher.CheckAccess()) throw new InvalidOperationException("Window commands require the owning dispatcher.");
+        ThrowIfClosed();
+        SetFullscreenNative(!_fullscreen);
+        QueueWindowEvent(WindowEventKind.GeometryChanged);
+        QueueWindowEvent(WindowEventKind.StateChanged);
+    }
+
+    unsafe void IWindowMenuTarget.ExecuteEdit(EditCommand command)
     {
         if (!_backend.Dispatcher.CheckAccess()) throw new InvalidOperationException("Edit commands require the owning dispatcher.");
         var target = FindFocusView(_backend, NativeMethods.GetFocus());

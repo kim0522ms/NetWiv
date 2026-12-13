@@ -17,7 +17,7 @@ internal sealed class LinuxMenuDriver(IUiDispatcher dispatcher, Action<MenuSnaps
     private readonly Dictionary<nint, Attachment> live = [];
     private readonly HashSet<Popup> popups = [];
     public IReadOnlySet<MenuAction> SupportedActions { get; } = new HashSet<MenuAction>
-    { MenuAction.Undo, MenuAction.Redo, MenuAction.Cut, MenuAction.Copy, MenuAction.Paste, MenuAction.SelectAll, MenuAction.Hide, MenuAction.Minimize, MenuAction.Maximize, MenuAction.Restore, MenuAction.CloseWindow }
+    { MenuAction.Undo, MenuAction.Redo, MenuAction.Cut, MenuAction.Copy, MenuAction.Paste, MenuAction.SelectAll, MenuAction.Fullscreen, MenuAction.Hide, MenuAction.Minimize, MenuAction.Maximize, MenuAction.Restore, MenuAction.CloseWindow }
         .Concat(showAbout is null ? Array.Empty<MenuAction>() : new[] { MenuAction.About })
         .Concat(dispatcher is QueuedUiDispatcher { RequestApplicationStop: not null } ? new[] { MenuAction.Quit } : []).ToHashSet();
     public Action<long>? Activate { get; set; }
@@ -310,6 +310,12 @@ internal sealed class LinuxMenuDriver(IUiDispatcher dispatcher, Action<MenuSnaps
             case MenuAction.None: return;
             case MenuAction.Quit: state.Driver.requestStop!(); return;
             case MenuAction.About: state.Driver.ShowAbout(state.Snapshot, state.Id, state.Window); return;
+            case MenuAction.Fullscreen:
+                var window = LinuxMenuNative.gtk_widget_get_window(state.Window);
+                if (window == 0) throw new InvalidOperationException("Fullscreen requires a realized GTK window.");
+                if ((LinuxMenuNative.gdk_window_get_state(window) & 16) == 0) LinuxMenuNative.gtk_window_fullscreen(state.Window);
+                else LinuxMenuNative.gtk_window_unfullscreen(state.Window);
+                return;
             case MenuAction.Hide: LinuxMenuNative.gtk_widget_hide(state.Window); return;
             case MenuAction.Minimize: LinuxMenuNative.gtk_window_iconify(state.Window); return;
             case MenuAction.Maximize: LinuxMenuNative.gtk_window_maximize(state.Window); return;
@@ -397,6 +403,9 @@ internal static partial class LinuxMenuNative
     [LibraryImport(LinuxNative.Gtk)] internal static partial void gtk_box_reorder_child(nint box, nint child, int position);
     [LibraryImport(LinuxNative.Gtk, StringMarshalling = StringMarshalling.Utf8)] internal static partial nint gtk_image_new_from_icon_name(string name, int size);
     [LibraryImport(LinuxNative.Gtk)] internal static partial nint gtk_image_new_from_pixbuf(nint pixbuf);
+    [LibraryImport(LinuxNative.Gtk)] internal static partial void gtk_window_fullscreen(nint window);
+    [LibraryImport(LinuxNative.Gtk)] internal static partial void gtk_window_unfullscreen(nint window);
+    [LibraryImport("libgdk-3.so.0")] internal static partial uint gdk_window_get_state(nint window);
     [LibraryImport(LinuxNative.Gtk)] internal static partial nint gtk_widget_get_window(nint widget);
     [LibraryImport(LinuxNative.Gtk)] internal static partial int gtk_widget_get_scale_factor(nint widget);
     [LibraryImport(LinuxNative.Gtk)] internal static partial void gtk_menu_popup_at_rect(nint menu, nint window, ref Rectangle rectangle, int rectangleAnchor, int menuAnchor, nint ev);

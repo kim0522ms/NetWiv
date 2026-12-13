@@ -19,6 +19,7 @@ internal static class X11PanelChecks
             try
             {
                 await using var services = await session.Dispatcher.InvokeAsync(() => new LinuxDesktopServices(session.Dispatcher));
+                await CheckFullscreen(session, services);
                 var selected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var clicked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var tray = await session.Dispatcher.InvokeAsync(() =>
@@ -83,6 +84,39 @@ internal static class X11PanelChecks
         });
         if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
         if (!backend.IsNativeStateReleased) throw new InvalidOperationException("Native state retained.");
-        Console.WriteLine("PASS GTK tray menu replacement, XEmbed icon geometry, primary click, popup selection and disposal");
+        Console.WriteLine("PASS GTK fullscreen role, tray menu replacement, XEmbed icon geometry, primary click, popup selection and disposal");
+    }
+
+    private static async Task CheckFullscreen(DesktopSession session, LinuxDesktopServices services)
+    {
+        var window = await session.CreateWindowAsync(new() { Id = "menu-fullscreen" }, new() { Source = new Uri("about:blank") });
+        await LinuxInteractionChecks.Eventually(async () => !(await window.WebView.GetSnapshotAsync()).Loading, "GTK WebView startup");
+        var handle = ((INativeWindowHandle)window.Host).Handle;
+        var attachment = await session.Dispatcher.InvokeAsync(() =>
+        {
+            var menu = services.Menus.CreateMenu();
+            menu.SetItems(services.Menus.CreateItem(new() { Text = "Fullscreen", Action = MenuAction.Fullscreen }));
+            return services.Menus.AttachApplication(menu);
+        });
+        foreach (var fullscreen in new[] { true, false })
+        {
+            await session.Dispatcher.InvokeAsync(() =>
+            {
+                var bar = First(TestNative.gtk_bin_get_child(handle));
+                TestNative.gtk_menu_item_activate(First(bar));
+                return true;
+            });
+            await LinuxInteractionChecks.Eventually(async () => ((await window.GetSnapshotAsync()).State == WindowState.Fullscreen) == fullscreen, "native fullscreen menu role");
+        }
+        await session.Dispatcher.InvokeAsync(() => { attachment.Dispose(); return true; });
+        await window.CloseAsync();
+
+        static nint First(nint container)
+        {
+            var items = TestNative.gtk_container_get_children(container);
+            if (items == 0) throw new InvalidOperationException("GTK menu item missing.");
+            try { return System.Runtime.InteropServices.Marshal.ReadIntPtr(items); }
+            finally { TestNative.g_list_free(items); }
+        }
     }
 }

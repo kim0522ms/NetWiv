@@ -60,9 +60,13 @@ at 65,535. Native command IDs distinguish logical ancestor paths, so a disabled
 alias cannot admit a stale command just because another alias is enabled.
 Admission checks effective enabled state before native roles run; accelerators
 select an enabled path. Menu accelerators cannot use the Windows modifier. Supported native
-roles are About, Quit and window hide/minimize/maximize/restore/close; focused editor roles
-are unsupported. Window menus and explicit popups are supported; application
-menus are a macOS facility.
+roles include About, Quit, Hide, Minimize, Maximize, Restore, CloseWindow and
+Fullscreen. Edit actions target the focused WebView2 controller in the owning
+window. With the Windows or GTK desktop backend dispatcher, `AttachApplication`
+installs a default menu for existing and future top-level windows. An explicit
+window attachment overrides the default. Detaching the override restores the
+current application menu. Popup menus are separate. GTK and Win32 Fullscreen
+act on the menu's own top-level window.
 
 GTK `Hide` hides exactly the attached native window and preserves sibling
 visibility. This is a NetWiv extension beyond the pinned GTK menu baseline;

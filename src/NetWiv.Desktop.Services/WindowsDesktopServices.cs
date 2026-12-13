@@ -41,7 +41,7 @@ public sealed unsafe partial class WindowsDesktopServices : IDesktopServices
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Windows desktop services require Windows.");
         this.dispatcher = dispatcher;
         VerifyAccess();
-        menus = new WindowsMenuDriver(ShowMenuAbout);
+        menus = new WindowsMenuDriver(ShowMenuAbout, dispatcher);
         Menus = new DesktopMenus(dispatcher, menus);
         Menus.PreparingChange += preview =>
         {

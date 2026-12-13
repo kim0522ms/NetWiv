@@ -84,7 +84,7 @@ public sealed class DesktopMenus : IDisposable
     }
     private static readonly IReadOnlySet<MenuAction> EmptyActions = new HashSet<MenuAction> { MenuAction.None };
     public bool SupportsPopup => driver is IMenuPopupDriver;
-    public bool SupportsApplicationMenu => driver is IApplicationMenuDriver;
+    public bool SupportsApplicationMenu => driver is IApplicationMenuDriver { SupportsApplicationMenu: true };
     // Platform tray projections prepare all fallible work before window mutation.
     // Commit callbacks may only swap prepared native representations and release old ones.
     internal event Action<Func<MenuRoot, MenuSnapshot>>? PreparingChange;
@@ -233,7 +233,7 @@ public sealed class DesktopMenus : IDisposable
         ArgumentNullException.ThrowIfNull(window);
         if (window.Handle == 0) throw new ObjectDisposedException(nameof(window));
         if (attachments.Any(a => a.Window == window.Handle)) throw new InvalidOperationException("A menu is already attached to this window.");
-        var attachment = new MenuAttachment(this, menu, window.Handle, window.Platform) { EditTarget = window as IWindowEditTarget };
+        var attachment = new MenuAttachment(this, menu, window.Handle, window.Platform) { MenuTarget = window as IWindowMenuTarget };
         var desired = attachments.Append(attachment).ToArray();
         driver.Replace(desired.Select(a => BuildAttachment(a, null, null)).ToArray());
         attachments.Add(attachment);
@@ -336,7 +336,7 @@ public sealed class DesktopMenus : IDisposable
     }
 
     private MenuAttachmentSnapshot BuildAttachment(MenuAttachment a, KeyValuePair<MenuContainer, MenuNode[]>? children,
-        KeyValuePair<MenuNode, MenuItemOptions>? state) => new(a.Window, a.Platform, Build(a.Menu, children, state), a.Placement, a.EditTarget);
+        KeyValuePair<MenuNode, MenuItemOptions>? state) => new(a.Window, a.Platform, Build(a.Menu, children, state), a.Placement, a.MenuTarget);
 
     private void Activate(long id) => Activate(id, null);
 
@@ -476,7 +476,7 @@ public sealed class MenuAttachment : IDisposable
     internal nint Window { get; }
     internal string Platform { get; }
     internal MenuPlacement Placement { get; }
-    internal IWindowEditTarget? EditTarget { get; init; }
+    internal IWindowMenuTarget? MenuTarget { get; init; }
     internal bool Detached { get; set; }
     public void Dispose() { if (!Detached) owner.Detach(this); }
 }
@@ -496,11 +496,11 @@ internal sealed record CommandPath(CommandPath? Parent, long Node)
     }
 }
 internal sealed record MenuSnapshot(MenuEntry[] Items, IReadOnlyDictionary<Shortcut, long> Shortcuts, MenuRoot? Root = null);
-internal sealed record MenuAttachmentSnapshot(nint Window, string Platform, MenuSnapshot Menu, MenuPlacement Placement = MenuPlacement.Window, IWindowEditTarget? EditTarget = null);
+internal sealed record MenuAttachmentSnapshot(nint Window, string Platform, MenuSnapshot Menu, MenuPlacement Placement = MenuPlacement.Window, IWindowMenuTarget? MenuTarget = null);
 
 internal interface IMenuActionDriver { IReadOnlySet<MenuAction> SupportedActions { get; } }
 internal interface IMenuPopupDriver { void ShowPopup(MenuSnapshot menu, INativeWindowHandle parent, PhysicalPoint? position, Action closed); }
-internal interface IApplicationMenuDriver { }
+internal interface IApplicationMenuDriver { bool SupportsApplicationMenu => true; }
 internal interface IMenuReclamationDriver { void Release(IReadOnlySet<long> nodes); }
 
 internal interface IMenuDriver : IDisposable

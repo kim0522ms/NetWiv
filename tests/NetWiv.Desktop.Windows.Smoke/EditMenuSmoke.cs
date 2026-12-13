@@ -19,6 +19,7 @@ internal static partial class EditMenuSmoke
             var services = await session.Dispatcher.InvokeAsync(() => new WindowsDesktopServices(session.Dispatcher));
             try
             {
+                await ApplicationMenuAsync(session, window, services);
                 await window.SetBadgeAsync("99+");
                 await window.SetBadgeAsync(null);
                 await window.FocusAsync();
@@ -56,6 +57,51 @@ internal static partial class EditMenuSmoke
             }
             finally { await services.DisposeAsync(); await window.CloseAsync(); }
         });
+    }
+
+    private static async Task ApplicationMenuAsync(DesktopSession session, DesktopWindow first, WindowsDesktopServices services)
+    {
+        var handle = ((INativeWindowHandle)first.Host).Handle;
+        var menus = services.Menus;
+        var fallback = await session.Dispatcher.InvokeAsync(() =>
+        {
+            if (!menus.SupportsApplicationMenu) throw new InvalidOperationException("Windows dispatcher did not advertise application menus.");
+            var menu = menus.CreateMenu();
+            menu.SetItems(menus.CreateItem(new() { Text = "Fullscreen", Action = MenuAction.Fullscreen }));
+            var lease = menus.AttachApplication(menu);
+            if (GetMenu(handle) == 0) throw new InvalidOperationException("Existing window did not inherit the application menu.");
+            return lease;
+        });
+        var second = await session.CreateWindowAsync(new() { Id = "menu-sibling", Visible = false }, new() { Source = new Uri("about:blank") });
+        await session.Dispatcher.InvokeAsync(() =>
+        {
+            var sibling = ((INativeWindowHandle)second.Host).Handle;
+            if (GetMenu(sibling) == 0) throw new InvalidOperationException("New window did not inherit the application menu.");
+            var shared = GetMenuItemID(GetMenu(sibling), 0);
+            var menu = menus.CreateMenu();
+            menu.SetItems(menus.CreateItem(new() { Text = "Override" }));
+            using (menus.Attach(menu, (INativeWindowHandle)first.Host))
+            {
+                if (GetMenuItemID(GetMenu(handle), 0) == shared || GetMenuItemID(GetMenu(sibling), 0) != shared)
+                    throw new InvalidOperationException("Window override replaced a sibling's application menu.");
+            }
+            if (GetMenuItemID(GetMenu(handle), 0) != shared) throw new InvalidOperationException("Detaching override did not restore the default.");
+            return true;
+        });
+        await second.CloseAsync();
+        foreach (var fullscreen in new[] { true, false })
+        {
+            await session.Dispatcher.InvokeAsync(() => SendMessageW(handle, 0x111, GetMenuItemID(GetMenu(handle), 0), 0));
+            if (((await first.GetSnapshotAsync()).State == WindowState.Fullscreen) != fullscreen)
+                throw new InvalidOperationException("The inherited fullscreen role failed.");
+        }
+        await session.Dispatcher.InvokeAsync(() =>
+        {
+            fallback.Dispose();
+            if (GetMenu(handle) != 0) throw new InvalidOperationException("Application menu remained after detachment.");
+            return true;
+        });
+        Console.WriteLine("PASS Windows application menu inheritance, sibling override, fullscreen and detach");
     }
 
     [LibraryImport("user32")] private static partial nint GetMenu(nint window);

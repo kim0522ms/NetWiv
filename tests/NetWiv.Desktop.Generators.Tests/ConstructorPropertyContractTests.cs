@@ -11,11 +11,12 @@ public sealed partial class GeneratorTests
     [InlineData("public int Constructor {get;set;}", "Dto Echo(Dto value)=>value")]
     [InlineData("[JsonPropertyName(\"constructor\")] public int Other {get;set;}", "Dto Echo(Dto value)=>value")]
     [InlineData("[JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public int Constructor {get;set;}", "Dto Echo(int value)=>new()")]
-    public void OptionalTypedConstructorWirePropertyHasActionableDiagnostic(string member,string endpoint)
+    public void OptionalTypedConstructorIncludesInheritedType(string member,string endpoint)
     {
         var result=Run(ContextBase+"public sealed class Dto { "+member+" } static class C { [DesktopEndpoint(\"x\")] internal static "+endpoint+"; }");
-        Assert.Contains(result.Diagnostics,item=>item.Id=="NWD003" && item.GetMessage().Contains("optional typed JSON property 'constructor'",StringComparison.Ordinal));
-        Assert.DoesNotContain(result.Sources,source=>source.Contains("netwiv-desktop-contract-v1",StringComparison.Ordinal));
+        Assert.Empty(result.Diagnostics);
+        using var contract = Contract(result);
+        Assert.Contains(" | globalThis.Function", contract.RootElement.GetProperty("typescript").GetString());
     }
 
     [Theory]
@@ -38,6 +39,6 @@ public sealed partial class GeneratorTests
         Assert.Empty(exact.Diagnostics);
         Assert.DoesNotContain(exact.Compilation.GetDiagnostics(),item=>item.Severity==DiagnosticSeverity.Error);
         var insensitive=Run(PresetContext("JsonSerializerDefaults.Web,GenerationMode=JsonSourceGenerationMode.Metadata")+"public sealed class Dto { [JsonRequired] public int Constructor {get;set;} } static class C { [DesktopEndpoint(\"x\",JsonContext=typeof(Context))] internal static Dto Echo(Dto value)=>value; }");
-        Assert.Contains(insensitive.Diagnostics,item=>item.Id=="NWD003" && item.GetMessage().Contains("optional typed JSON property 'constructor'",StringComparison.Ordinal));
+        Assert.Empty(insensitive.Diagnostics);
     }
 }

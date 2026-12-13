@@ -84,7 +84,7 @@ public sealed partial class DesktopEndpointGenerator
                     case "RespectNullableAnnotations" when result.Preset is not null: result.RespectNullable = option.Value.Value is true; break;
                     case "RespectRequiredConstructorParameters" when result.Preset is not null: result.RespectConstructor = option.Value.Value is true; break;
                     case "AllowDuplicateProperties" when result.Preset is not null: result.AllowDuplicates = option.Value.Value is true; break;
-                    case "UnmappedMemberHandling" when result.Preset is not null:
+                    case "UnmappedMemberHandling":
                         var unmapped = Convert.ToInt32(option.Value.Value, CultureInfo.InvariantCulture);
                         if (unmapped is not (0 or 1)) result.Error = "invalid unmapped member handling";
                         result.DisallowUnknown = unmapped == 1;

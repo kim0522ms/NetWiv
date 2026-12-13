@@ -71,6 +71,8 @@ internal static partial class WindowsMenuAdmissionTests
 
             root.SetItems(disabled, enabled);
             item.Update(item.State with { Action = MenuAction.Hide, Shortcut = null });
+            driver.ExecuteCommand(enabledPopup, enabledPopup.Commands.Keys.Single(), first);
+            AssertSystemCommand(first, false);
             ShowWindow(first, 4); ShowWindow(second, 4); // SW_SHOWNOACTIVATE; fixture windows only.
             Check.That(IsWindowVisible(first) && IsWindowVisible(second), "Owned hide fixtures must be visible before native command admission.");
             QueueCommand(first, command); DispatchQueuedCommand(first);

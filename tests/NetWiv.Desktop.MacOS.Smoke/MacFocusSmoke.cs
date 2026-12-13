@@ -55,17 +55,19 @@ internal static class MacFocusSmoke
                 await first.SetEnabledAsync(true);
                 await first.SetVisibleAsync(false);
                 await Reject<InvalidOperationException>(() => first.FocusAsync());
-                await Reject<NotSupportedException>(() => first.WebView.FocusAsync(WebViewFocusDirection.Next));
-                await Reject<NotSupportedException>(() => first.WebView.FocusAsync(WebViewFocusDirection.Previous));
+                await Reject<InvalidOperationException>(() => first.WebView.FocusAsync(WebViewFocusDirection.Next));
+                await Reject<InvalidOperationException>(() => first.WebView.FocusAsync(WebViewFocusDirection.Previous));
                 var child = await first.CreateWebViewAsync("child", Options(), new LogicalRect(0, 0, 120, 90), initiallyFocused: true);
                 if (requireActive) await Report("ready", child);
-                Assert(await child.GetInputCapabilitiesAsync() == WebViewInputCapabilities.Focus);
+                Assert((await child.GetInputCapabilitiesAsync()).HasFlag(WebViewInputCapabilities.FocusTraversal | WebViewInputCapabilities.NativeFileDrop | WebViewInputCapabilities.DisableExternalDrop));
                 await Reject<InvalidOperationException>(() => child.FocusAsync());
                 await child.ReparentAsync(second, new LogicalRect(0, 0, 120, 90));
                 Assert(ReferenceEquals(child.Parent, second));
                 await Reject<InvalidOperationException>(() => child.FocusAsync());
-                await Reject<NotSupportedException>(() => child.FocusAsync(WebViewFocusDirection.Next));
-                await Reject<NotSupportedException>(() => child.SetExternalDropModeAsync(ExternalDropMode.Disabled));
+                await Reject<InvalidOperationException>(() => child.FocusAsync(WebViewFocusDirection.Next));
+                await child.SetExternalDropModeAsync(ExternalDropMode.Disabled);
+                await child.SetExternalDropModeAsync(ExternalDropMode.NativeFiles);
+                await child.SetExternalDropModeAsync(ExternalDropMode.Browser);
                 await second.SetFocusableAsync(true);
                 Assert((await second.GetSnapshotAsync()).Enabled);
                 await Reject<NotSupportedException>(async () =>

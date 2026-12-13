@@ -44,6 +44,7 @@ internal sealed partial class MacOSWindowHost : IWindowHost, IWebViewHost, INati
     internal unsafe MacOSWindowHost(MacOSDesktopBackend backend, WindowOptions window,
         WebViewOptions options, WebViewCallbacks callbacks)
     {
+        if (window.ExcludeFromCapture) throw new NotSupportedException("Capture exclusion requires Windows.");
         _backend = backend;
         _options = options;
         _callbacks = callbacks;
@@ -55,6 +56,8 @@ internal sealed partial class MacOSWindowHost : IWindowHost, IWebViewHost, INati
                 0, BuildInitialScript(), browserContext.Native, &NativeCallback, GCHandle.ToIntPtr(_root));
             if (_native == 0) throw new InvalidOperationException("AppKit window creation failed.");
             ApplyInitialOptionsOnUi(window);
+            if (options.ExternalDrop != ExternalDropMode.Browser && AppleNative.WebViewDropMode(_native, (int)options.ExternalDrop) == 0)
+                throw new InvalidOperationException("WKWebView rejected the external drop mode.");
             ApplyInitialAppearanceOnUi();
         }
         catch { AbortCreation(); throw; }
@@ -413,6 +416,16 @@ internal sealed partial class MacOSWindowHost : IWindowHost, IWebViewHost, INati
                 return;
             }
             if (host._native == 0) return;
+            if (kind == 14)
+            {
+                if (host._backend.IsStopping) return;
+                using var payload = System.Text.Json.JsonDocument.Parse(text);
+                var point = payload.RootElement;
+                var paths = point[4].EnumerateArray().Select(entry => entry.GetString()!).ToArray();
+                host._callbacks.FileDrag?.Invoke(new((FileDragKind)mainFrame, new(point[0].GetDouble(), point[1].GetDouble()), paths)
+                    { WindowPosition = new(point[2].GetDouble(), point[3].GetDouble()) });
+                return;
+            }
             if (kind == 12) { host.CompleteBinaryOnUi((ulong)task, mainFrame); return; }
             if (kind == 4)
             {

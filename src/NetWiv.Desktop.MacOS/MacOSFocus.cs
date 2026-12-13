@@ -5,20 +5,26 @@ namespace NetWiv.Desktop.MacOS;
 internal sealed partial class MacOSWindowHost : IWebViewInputHost
 {
     private readonly MacFocusTransition focusTransition = new();
-    public WebViewInputCapabilities InputCapabilities => WebViewInputCapabilities.Focus;
+    public WebViewInputCapabilities InputCapabilities => WebViewInputCapabilities.Focus | WebViewInputCapabilities.FocusTraversal
+        | WebViewInputCapabilities.DisableExternalDrop | WebViewInputCapabilities.NativeFileDrop;
 
     ValueTask IWebViewInputHost.FocusAsync(WebViewFocusDirection direction)
     {
-        if (direction != WebViewFocusDirection.Programmatic)
-            throw new NotSupportedException("WKWebView supports programmatic focus entry; directional entry is unavailable through the supported AppKit API.");
-        return EnterFocusAsync(activateParent: false, bestEffort: false);
+        if (!Enum.IsDefined(direction)) throw new ArgumentOutOfRangeException(nameof(direction));
+        if (direction == WebViewFocusDirection.Programmatic) return EnterFocusAsync(activateParent: false, bestEffort: false);
+        var nonce = _nonce ?? throw new InvalidOperationException("Directional entry requires a committed document.");
+        return Mutate(() =>
+        {
+            if (nonce != _nonce) throw new OperationCanceledException("The focus document changed.");
+            EnterFocusOnUi(activateParent: false, bestEffort: false);
+            return AppleNative.WindowEvaluate(_native, Guard(WebKitFocus.Entry(direction), nonce));
+        });
     }
 
     ValueTask IWebViewInputHost.SetExternalDropModeAsync(ExternalDropMode mode)
     {
-        if (mode != ExternalDropMode.Browser)
-            throw new NotSupportedException("WKWebView external drop overrides are unavailable.");
-        return new(_backend.Dispatcher.InvokeAsync(() => { EnsureOpen(); return true; }).AsTask());
+        if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
+        return Mutate(() => AppleNative.WebViewDropMode(_native, (int)mode));
     }
 
     internal ValueTask RequestInitialFocusAsync() => EnterFocusAsync(activateParent: true, bestEffort: true);

@@ -30,7 +30,7 @@ internal static class MacFocusEntryChecks
         if (waitForActivation)
             Console.WriteLine("ACTIVATION: user-activated owned window; background application activation remains unverified");
         Console.WriteLine("PASS: active owned-window/WK sibling focus, exact native responder ancestry, restored DOM selection and focus notifications");
-        Console.WriteLine("PASS: unsupported directional entry rejects without changing the selected WK responder or document");
+        Console.WriteLine("PASS: directional entry selects the first and last WK document controls");
         Console.WriteLine("UNVERIFIED: physical keyboard delivery, IME, global focus arbitration and native drag/drop");
         return 0;
 
@@ -105,17 +105,17 @@ internal static class MacFocusEntryChecks
 
                 await right.FocusAsync();
                 await InspectAll(right, rightRoot, selection: true);
-                foreach (var view in views)
+                foreach (var view in new[] { first.WebView, left, right })
                 {
                     var capabilities = await view.GetInputCapabilitiesAsync();
-                    Require(capabilities.HasFlag(WebViewInputCapabilities.Focus)
-                        && !capabilities.HasFlag(WebViewInputCapabilities.FocusTraversal), "Unexpected directional-entry capability.");
-                    foreach (var direction in new[] { WebViewFocusDirection.Next, WebViewFocusDirection.Previous })
+                    Require(capabilities.HasFlag(WebViewInputCapabilities.FocusTraversal), "Directional entry unavailable.");
+                    foreach (var direction in new[] { WebViewFocusDirection.Previous, WebViewFocusDirection.Next })
                     {
-                        try { await view.FocusAsync(direction); throw new InvalidOperationException("Unsupported directional entry succeeded."); }
-                        catch (NotSupportedException) { }
-                        Require(await NativeRoot(first) == rightRoot, "Rejected directional entry changed the native WK responder.");
-                        await InspectAll(right, rightRoot, selection: true);
+                        await view.FocusAsync(direction);
+                        await view.EvaluateAsync("void this.focusEntry.snapshot('direction');");
+                        var probe = await Read(view, "direction");
+                        Require(probe.Focused && probe.ActiveElement == (direction == WebViewFocusDirection.Next ? "first" : "last"),
+                            "Directional entry missed the requested tab stop.");
                     }
                 }
 

@@ -13,7 +13,7 @@ typedef void (*nw_window_callback)(void *context, int event, const char *value,
 enum { NW_COMMIT = 1, NW_MESSAGE = 2, NW_CLOSED = 3,
        NW_SCHEME_START = 4, NW_SCHEME_STOP = 5, NW_CRASH = 6, NW_BOOLEAN_RESULT = 7,
        NW_CLOSE_REQUEST = 8, NW_WINDOW_CHANGED = 9, NW_WINDOW_STATE_FAILED = 10, NW_DATA_CLEARED = 11,
-       NW_BINARY_RESULT = 12, NW_NAVIGATION_FAILED = 13 };
+       NW_BINARY_RESULT = 12, NW_NAVIGATION_FAILED = 13, NW_EXTERNAL_DROP = 14 };
 typedef struct {
     double x, y, outer_width, outer_height, client_width, client_height, scale;
     int state, visible, focused, decorated, resizable, topmost, enabled, focusable;
@@ -36,6 +36,7 @@ int nw_apple_window_show(void *window);
 int nw_apple_window_activate_application(void *window);
 int nw_apple_window_focus(void *window);
 int nw_apple_webview_focus(void *window);
+int nw_apple_webview_drop_mode(void *window, int mode);
 int nw_apple_window_focusable(void *window, int focusable);
 /* Menu action accepts an exact native NSWindow, not the managed window-owner handle. */
 int nw_apple_window_menu_fullscreen(void *native_window);
@@ -73,6 +74,7 @@ int nw_apple_application_visible(int visible);
 int nw_apple_monitor_count(void);
 int nw_apple_monitor_get(int index, nw_apple_monitor *monitor);
 uint32_t nw_apple_window_monitor(void *window);
+int nw_apple_context_proxy(void *context, const char *host, const char *port, int kind);
 void *nw_apple_context_create(int ephemeral, const char *identifier);
 char *nw_apple_bundle_identifier(void);
 void *nw_apple_child_create(void *parent, double x, double y, double width, double height,

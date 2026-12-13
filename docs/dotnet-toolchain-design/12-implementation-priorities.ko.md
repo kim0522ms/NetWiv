@@ -42,15 +42,13 @@
 
 ### 1. 네이티브 메뉴 — `MENU-NATIVE-ROLES`
 
-공유 `DesktopMenus.Activate`는 활성화 이벤트만 전달하며 체크 상태를 논리 모델과
-다른 메뉴 복제본에 동기화하지 않는다. Linux에는 앱 기본 메뉴를 기존·향후 창에
-상속하는 경로와 네이티브 테마 아이콘 선택이 없다. Windows의 표준 편집 역할도
-현재 지원 집합에서 빠져 있다.
+`MenuItemOptions.CheckOnActivate`를 켜면 활성화 이벤트를 보내기 전에 공유 모델과
+연결된 메뉴의 체크 상태를 함께 변경한다. 기본값은 꺼짐이며 `Checked`만 지정한
+기존 앱은 직접 상태를 관리한다. Linux는 기존·새 창의 앱 메뉴 상속과 창별 재정의,
+`ThemeIcon`을 지원한다. Windows의 편집 역할은 포커스가 있는 WebView2에 전달한다.
 
-첫 구현 단위는 체크 항목의 활성화와 공유 상태 동기화다. 완료 기준은 실제 클릭이
-논리 상태와 모든 네이티브 표현을 일관되게 바꾸고, 비활성 항목·오래된 팝업·메뉴
-교체·콜백 중 변경과 해제에서도 대상과 수명을 지키는 것이다. 기본 메뉴 상속과
-표준 역할은 별도 단위로 진행한다. 네이티브 아이콘 선택은 그 다음 순서다.
+남은 검증은 네이티브 팝업이 열린 동안의 메뉴 교체와 해제, 창·트레이의 동일 항목
+동시 표시, AppKit에서의 실제 선택과 재진입이다.
 
 근거: [공유 메뉴](../../src/NetWiv.Desktop.Services/Menus.cs),
 [Windows](../../src/NetWiv.Desktop.Services/WindowsMenus.cs),
@@ -59,9 +57,10 @@
 
 ### 2. 입력·파일 드롭 — `WIN-FOCUS-INPUT`
 
-Linux와 macOS는 프로그램 방식 외의 방향별 WebView 포커스 진입을 거부한다.
-macOS는 브라우저 기본 드롭만 허용하고 `NativeFiles`와 `Disabled`를 거부한다.
-Windows의 이미 있는 입력 제어를 새 미구현 항목으로 다시 분류하지 않는다.
+Linux와 macOS의 `Next`와 `Previous`는 네이티브 포커스를 얻은 뒤 현재 최상위
+문서의 탭 순서에서 첫 항목 또는 마지막 항목을 선택한다. iframe 내부와 shadow DOM은
+탐색하지 않는다. macOS는 `Browser`, `NativeFiles`, `Disabled`를 지원하며 탐색과
+재부모화 시 이전 드래그를 무효화한다.
 
 완료 기준은 공개 OS API로 제공할 수 있는 입력·드롭 계약을 명확히 하고,
 채택한 동작의 실제 키보드·포커스·드롭 순서와 탐색·재부모화·종료 시 정리를
@@ -74,9 +73,9 @@ Windows의 이미 있는 입력 제어를 새 미구현 항목으로 다시 분�
 
 ### 3. macOS 트레이 복구 — `TRAY-LIFETIME`
 
-AppKit 상태 항목의 생성·갱신·제거는 구현돼 있지만 메뉴바 재시작 이후의
-재등록·상태 복구를 소유하는 경로는 없다. 먼저 실제 OS 복구 동작을 확인하고,
-필요한 재생성과 아이콘·툴팁·메뉴·가시성 복원을 보완한다.
+AppKit 상태 항목은 실행 중인 앱 목록에서 SystemUIServer 또는 ControlCenter의
+프로세스 교체를 감지한다. 교체 시 제목·아이콘·툴팁·메뉴·가시성과 입력 처리를
+새 항목에 연결하고 해제 시 관찰을 중단한다.
 
 완료 기준은 창 없는 상주 앱도 복구 후 다시 조작할 수 있고, 기존 콜백의 재전달,
 중복 등록, 해제한 항목의 부활이 없음을 managed/AOT로 확인하는 것이다.
@@ -89,9 +88,9 @@ AppKit 상태 항목의 생성·갱신·제거는 구현돼 있지만 메뉴바 
 
 | 순서 | 항목 | 남은 범위와 완료 기준 |
 | --- | --- | --- |
-| 4 | `GEN-TYPESCRIPT` | 생성자 바인딩 없는 일부 generic `init` DTO, 선택적 `constructor` 키, 일부 JSON 메타데이터 정책이 자동 매핑에서 거부된다. 지원할 모양을 정하고 실제 JSON·TypeScript·schema 일치와 진단을 검사한다. 수동 정적 메타데이터 경로는 자동 매핑 완료로 계산하지 않는다. [방향별 계약](../../src/NetWiv.Desktop.Generators/DirectionalContracts.cs), [JSON 정책](../../src/NetWiv.Desktop.Generators/JsonPolicy.cs). |
-| 5 | `WEB-ENGINE-OPTIONS` | Windows 브라우저 확장 허용·JavaScript 비활성화·Fluent 스크롤바의 typed 정책이 없다. macOS는 언어·프록시·사용자 지정 저장 경로 등을 거부한다. 플랫폼별 채택 범위를 결정하고 채택한 정책의 적용·격리·실패·정리를 검사한다. 이미 있는 자동완성·확대축소 단축키 정책은 유지한다. [옵션](../../src/NetWiv.Desktop/Contracts.cs), [macOS 컨텍스트](../../src/NetWiv.Desktop.MacOS/MacBrowserContext.cs). |
-| 6 | `WIN-PLATFORM-OPTIONS` | 콘텐츠 보호에 대응하는 새 API가 없고, Windows 텍스트 배지·오버레이 제목 표시줄 등도 미지원이다. 필요한 사용자 목적과 공개 OS 지원 범위를 나눠 계약을 결정한다. 이미 구현된 owner·attention·Windows progress 등을 일괄 미구현으로 분류하지 않는다. [창 계약](../../src/NetWiv.Desktop/Contracts.cs), [Windows](../../src/NetWiv.Desktop.Windows/WindowsWindow.Interaction.cs), [Linux](../../src/NetWiv.Desktop.Linux/LinuxInteractions.cs), [macOS](../../src/NetWiv.Desktop.MacOS/MacOSInteraction.cs). |
+| 4 | `GEN-TYPESCRIPT` | 일반·중첩 DTO의 미바인딩 generic `init`은 최대 4개까지 생성 분기로 처리한다. 선택적 `constructor`와 프리셋 없는 `UnmappedMemberHandling`을 지원한다. 더 큰 조합과 확장 데이터 제약은 [생성기 설명](../../src/NetWiv.Desktop.Generators/README.md)을 따른다. [방향별 계약](../../src/NetWiv.Desktop.Generators/DirectionalContracts.cs), [JSON 정책](../../src/NetWiv.Desktop.Generators/JsonPolicy.cs). |
+| 5 | `WEB-ENGINE-OPTIONS` | Windows는 컨텍스트의 `BrowserExtensionsEnabled`·`FluentScrollbars`와 뷰의 `JavaScriptEnabled`를 제공한다. macOS 14 이상은 HTTP(S) CONNECT·SOCKS5 프록시를 지원한다. 언어와 임의 저장 경로는 거부한다. 실제 확장 로드·스크롤바 표시·프록시 경유 검증이 남았다. [옵션](../../src/NetWiv.Desktop/Contracts.cs), [macOS 컨텍스트](../../src/NetWiv.Desktop.MacOS/MacBrowserContext.cs). |
+| 6 | `WIN-PLATFORM-OPTIONS` | Windows 10 2004 이상에서 `ExcludeFromCapture`를 제공한다. OS 캡처 제외 요청이며 모든 녹화를 방지하지 않는다. 작업 표시줄 배지는 UTF-16 세 단위까지 표시하고 null로 해제한다. 실제 캡처 결과와 배지 표시 검증이 남았다. 오버레이 제목 표시줄은 아직 미지원이다. [창 계약](../../src/NetWiv.Desktop/Contracts.cs), [Windows](../../src/NetWiv.Desktop.Windows/WindowsWindow.Interaction.cs), [Linux](../../src/NetWiv.Desktop.Linux/LinuxInteractions.cs), [macOS](../../src/NetWiv.Desktop.MacOS/MacOSInteraction.cs). |
 
 ## P3: 플랫폼 제약을 반영할 지원 계약
 

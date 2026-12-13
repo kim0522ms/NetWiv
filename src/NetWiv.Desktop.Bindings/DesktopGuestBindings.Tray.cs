@@ -42,7 +42,7 @@ public sealed partial class DesktopGuestBindings
             var tray = resources.Get<GuestTray>(r.Token);
             if (tray.Menu is null || !tray.Menu.Items.TryGetValue(r.ItemId, out var item)) throw new ArgumentException("Unknown tray menu item.");
             var image = r.ImageToken is null ? null : resources.Get<PixelBuffer>(r.ImageToken);
-            var state = new MenuItemOptions { Text = ValidateText(r.Text, 4096), Enabled = r.Enabled, Checked = r.Checked,
+            var state = new MenuItemOptions { Text = ValidateText(r.Text, 4096), Enabled = r.Enabled, Checked = r.Checked, CheckOnActivate = r.CheckOnActivate,
                 Shortcut = ConvertShortcut(r.Shortcut), Icon = image, Action = Defined(r.Action), About = ConvertAbout(r.About, c) };
             var previous = resources.Resize(r.Token, tray.ImageBytes(item, state));
             try { item.Update(state); }

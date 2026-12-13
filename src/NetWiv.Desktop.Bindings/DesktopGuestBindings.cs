@@ -420,7 +420,7 @@ public sealed partial class DesktopGuestBindings : IDesktopLifecycle
             var image = r.ImageToken is null ? null : Resources(c).Get<PixelBuffer>(r.ImageToken);
             var resources = Resources(c);
             var state = new MenuItemOptions { Text = ValidateText(r.Text, 4096), Enabled = r.Enabled,
-                Checked = r.Checked, Shortcut = ConvertShortcut(r.Shortcut), Icon = image, Action = Defined(r.Action), About = ConvertAbout(r.About, c) };
+                Checked = r.Checked, CheckOnActivate = r.CheckOnActivate, Shortcut = ConvertShortcut(r.Shortcut), Icon = image, Action = Defined(r.Action), About = ConvertAbout(r.About, c) };
             var previous = resources.Resize(r.Token, menu.ImageBytes(item, state));
             try { item.Update(state); }
             catch { resources.Resize(r.Token, previous); throw; }
@@ -457,9 +457,9 @@ public sealed partial class DesktopGuestBindings : IDesktopLifecycle
             if (menu.Items.Count >= 256 || depth > 8) throw new ArgumentException("A guest menu exceeds its size or depth limit.");
             ValidateText(spec.Id, 128); ValidateText(spec.Text, 4096);
             if (spec.Id.Length == 0 || menu.Items.ContainsKey(spec.Id) || unavailable.Contains(spec.Id)) throw new ArgumentException("Menu item IDs must be nonempty and unique.");
-            if (spec.Separator && (spec.ImageToken is not null || spec.Children is not null || spec.Action != MenuAction.None || spec.Shortcut is not null || spec.Checked || spec.About is not null))
+            if (spec.Separator && (spec.ImageToken is not null || spec.Children is not null || spec.Action != MenuAction.None || spec.Shortcut is not null || spec.Checked || spec.CheckOnActivate || spec.About is not null))
                 throw new ArgumentException("Separators cannot contain icons, children, actions, shortcuts or check state.");
-            var state = new MenuItemOptions { Text = spec.Text, Enabled = spec.Enabled, Checked = spec.Checked,
+            var state = new MenuItemOptions { Text = spec.Text, Enabled = spec.Enabled, Checked = spec.Checked, CheckOnActivate = spec.CheckOnActivate,
                 Shortcut = ConvertShortcut(spec.Shortcut), Icon = spec.ImageToken is null ? null : Resources(context).Get<PixelBuffer>(spec.ImageToken),
                 Action = Defined(spec.Action), About = ConvertAbout(spec.About, context) };
             var node = spec.Separator ? menu.Service.Menus.CreateSeparator() : spec.Children is null

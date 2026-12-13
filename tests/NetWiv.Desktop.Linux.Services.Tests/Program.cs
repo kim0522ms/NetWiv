@@ -59,6 +59,26 @@ app.Run(async session =>
             Check(true, "actual guest HTML writer survives navigation, replaces/clears owned content and releases selection on stop");
         }
         await session.Dispatcher.InvokeAsync(() => { ImageDecodeChecks.Run(services, Check); return true; });
+        var defaults = await session.Dispatcher.InvokeAsync(() =>
+        {
+            var menu = services.Menus.CreateMenu();
+            var parent = services.Menus.CreateSubmenu("Default");
+            parent.SetItems(services.Menus.CreateItem(new() { Text = "Default check", Checked = true, ThemeIcon = "document-open" }));
+            menu.SetItems(parent);
+            var attachment = services.Menus.AttachApplication(menu);
+            Check(TestNative.gtk_check_menu_item_get_active(NativeLeaf(((INativeWindowHandle)first.Host).Handle)) != 0,
+                "application menu applies to existing windows");
+            return attachment;
+        });
+        var later = await session.CreateWindowAsync(new WindowOptions { Id = "later" }, new WebViewOptions { Source = new Uri("about:blank") });
+        await session.Dispatcher.InvokeAsync(() =>
+        {
+            Check(TestNative.gtk_check_menu_item_get_active(NativeLeaf(((INativeWindowHandle)later.Host).Handle)) != 0,
+                "application menu applies to future windows");
+            defaults.Dispose();
+            return true;
+        });
+        await later.CloseAsync();
         var activated = NewSignal();
         MenuAttachment? a = null, b = null;
         MenuNode? leaf = null;
@@ -67,7 +87,7 @@ app.Run(async session =>
         {
             var menu1 = services.Menus.CreateMenu(); var menu2 = services.Menus.CreateMenu();
             var submenu = services.Menus.CreateSubmenu("Synthetic tools");
-            leaf = services.Menus.CreateItem(new MenuItemOptions { Text = "Literal _ and &", Checked = true, Icon = image, Shortcut = new Shortcut(ShortcutKey.K, ShortcutModifiers.Control) });
+            leaf = services.Menus.CreateItem(new MenuItemOptions { Text = "Literal _ and &", Checked = true, CheckOnActivate = true, Icon = image, Shortcut = new Shortcut(ShortcutKey.K, ShortcutModifiers.Control) });
             submenu.SetItems(leaf); menu1.SetItems(submenu); menu2.SetItems(submenu);
             hiddenContent = TestNative.gtk_bin_get_child(((INativeWindowHandle)first.Host).Handle);
             TestNative.gtk_widget_hide(hiddenContent);
@@ -78,6 +98,7 @@ app.Run(async session =>
             var native = NativeLeaf(((INativeWindowHandle)second.Host).Handle);
             Check(TestNative.gtk_check_menu_item_get_active(native) != 0, "shared GTK checked state");
             TestNative.gtk_menu_item_activate(native);
+            Check(TestNative.gtk_check_menu_item_get_active(native) != 0, "GTK waits for the shared menu transaction");
             var duplicate = services.Menus.CreateItem(new MenuItemOptions { Text = "duplicate", Shortcut = new Shortcut(ShortcutKey.K, ShortcutModifiers.Primary) });
             try { menu1.SetItems(leaf, duplicate); throw new InvalidOperationException("Effective accelerator collision was accepted."); }
             catch (InvalidOperationException error) when (!error.Message.StartsWith("Effective", StringComparison.Ordinal)) { }
@@ -86,13 +107,18 @@ app.Run(async session =>
             try { other.Menus.Attach(other.Menus.CreateMenu(), (INativeWindowHandle)first.Host); throw new InvalidOperationException("Second GTK owner accepted."); }
             catch (InvalidOperationException error) when (!error.Message.StartsWith("Second", StringComparison.Ordinal)) { }
             a.Dispose(); a = null;
-            leaf.Update(leaf.State with { Checked = false, Text = "Changed shared state" });
-            Check(TestNative.gtk_check_menu_item_get_active(NativeLeaf(((INativeWindowHandle)second.Host).Handle)) == 0, "detach preserves remaining shared projection");
+            leaf.Update(leaf.State with { Checked = true, Text = "Changed shared state" });
+            Check(TestNative.gtk_check_menu_item_get_active(NativeLeaf(((INativeWindowHandle)second.Host).Handle)) != 0, "detach preserves remaining shared projection");
             TestNative.gtk_widget_show(hiddenContent);
             return true;
         });
         await activated.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        Check(true, "native GTK activation delivered after callback");
+        await session.Dispatcher.InvokeAsync(() =>
+        {
+            Check(!leaf!.State.Checked && TestNative.gtk_check_menu_item_get_active(NativeLeaf(((INativeWindowHandle)second.Host).Handle)) == 0,
+                "native GTK activation toggles logical and projected state");
+            return true;
+        });
         await session.Dispatcher.InvokeAsync(() => { b!.Dispose(); return true; });
         var roleWindow = await session.CreateWindowAsync(new WindowOptions { Id = "native-role", Width = 200, Height = 100 }, new WebViewOptions { Source = new Uri("about:blank") });
         var closeRole = NewSignal();

@@ -170,14 +170,14 @@ export type MenuItem = {
   readonly id: string;
   readonly text?: string;
   readonly enabled?: boolean;
-  readonly checked?: boolean;
+  readonly checked?: boolean; readonly checkOnActivate?: boolean;
   readonly separator?: boolean;
   readonly shortcut?: MenuShortcut | null;
   readonly imageToken?: string | null;
   readonly children?: readonly MenuItem[];
 } & MenuActionOptions;
 export type MenuItemState = {
-  readonly text: string; readonly enabled?: boolean; readonly checked?: boolean;
+  readonly text: string; readonly enabled?: boolean; readonly checked?: boolean; readonly checkOnActivate?: boolean;
   readonly shortcut?: MenuShortcut | null; readonly imageToken?: string | null;
 } & MenuActionOptions;
 export interface TrayCreateOptions {

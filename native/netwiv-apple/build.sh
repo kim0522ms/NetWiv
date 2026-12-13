@@ -5,7 +5,7 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 output=${1:-"$root/runtimes/osx-arm64/native"}
 mkdir -p "$output"
 xcrun clang -arch arm64 -mmacosx-version-min=12.0 -fobjc-arc -fblocks \
-  -Wall -Wextra -Werror -dynamiclib -framework AppKit -framework WebKit \
+  -Wall -Wextra -Werror -dynamiclib -framework AppKit -framework WebKit -framework Network \
   -framework CoreFoundation -framework Carbon -framework UserNotifications \
   -framework UniformTypeIdentifiers -framework AudioToolbox -install_name @rpath/libnetwiv-apple.dylib \
   "$root/netwiv_apple.m" "$root/netwiv_apple_services.m" -o "$output/libnetwiv-apple.dylib"

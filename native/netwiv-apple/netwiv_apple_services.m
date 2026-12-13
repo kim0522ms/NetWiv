@@ -548,6 +548,11 @@ int nw_apple_menu_item_image(void *item, const uint8_t *rgba, int width, int hei
         ((__bridge NWMenuItem *)item).item.image = icon)
 }
 @interface NWStatus : NSObject
+@property(nonatomic, assign) BOOL workspaceObserver;
+@property(nonatomic, assign) pid_t controlCenter;
+@property(nonatomic, assign) pid_t systemUI;
+- (void)refreshMenuBarProcesses;
+- (void)restoreAfterRestart;
 @property(nonatomic, strong) NSStatusItem *item;
 @property(nonatomic, strong) NWServices *sink;
 @property(nonatomic, assign) int64_t identifier;
@@ -560,8 +565,61 @@ int nw_apple_menu_item_image(void *item, const uint8_t *rgba, int width, int hei
 - (void)emitPointer:(int)kind event:(NSEvent *)event button:(int)button state:(int)state;
 @end
 @implementation NWStatus
+// Background menu-bar agents can restart without a workspace launch notification.
+- (void)refreshMenuBarProcesses {
+    if (!self.sink) return;
+    BOOL restarted = NO;
+    for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
+        if (app.terminated || app.processIdentifier <= 0) continue;
+        if ([app.bundleIdentifier isEqualToString:@"com.apple.controlcenter"]) {
+            restarted |= _controlCenter && _controlCenter != app.processIdentifier;
+            _controlCenter = app.processIdentifier;
+        } else if ([app.bundleIdentifier isEqualToString:@"com.apple.systemuiserver"]) {
+            restarted |= _systemUI && _systemUI != app.processIdentifier;
+            _systemUI = app.processIdentifier;
+        }
+    }
+    if (restarted) [self restoreAfterRestart];
+}
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    if (context != (__bridge void *)self) {
+        [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+        return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{ [self refreshMenuBarProcesses]; });
+}
+- (void)restoreAfterRestart {
+    NSStatusItem *previous = self.item;
+    if (!previous || !self.sink) return;
+    NSStatusItem *replacement = nil;
+    @try {
+        replacement = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+        NSStatusBarButton *button = replacement.button;
+        if (!button) {
+            if (replacement) [NSStatusBar.systemStatusBar removeStatusItem:replacement];
+            return;
+        }
+        button.title = previous.button.title;
+        button.toolTip = previous.button.toolTip;
+        button.image = previous.button.image;
+        button.target = self;
+        button.action = @selector(clicked:);
+        [button sendActionOn:NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp];
+        replacement.visible = previous.visible;
+        replacement.menu = previous.menu;
+        NSTrackingArea *tracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:self.tracking.options owner:self userInfo:nil];
+        [button addTrackingArea:tracking];
+        [NSStatusBar.systemStatusBar removeStatusItem:previous];
+        self.item = replacement;
+        self.tracking = tracking;
+        previous.button.target = nil;
+    } @catch (NSException *exception) {
+        (void)exception;
+        if (replacement && self.item != replacement) [NSStatusBar.systemStatusBar removeStatusItem:replacement];
+    }
+}
 - (void)clicked:(id)sender {
-    (void)sender;
+    if (sender != self.item.button) return;
     NSEvent *event = NSApp.currentEvent;
     if (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeLeftMouseUp) [self buttonEvent:event];
 }
@@ -601,6 +659,9 @@ static int release_status(NWStatus *owner) {
     owner.pointer = NULL; owner.pointerContext = NULL;
     owner.item.button.target = nil; owner.sink = nil;
     int result = 1;
+    @try { if (owner.workspaceObserver) [NSWorkspace.sharedWorkspace removeObserver:owner forKeyPath:@"runningApplications" context:(__bridge void *)owner]; }
+    @catch (NSException *exception) { (void)exception; result = 0; }
+    owner.workspaceObserver = NO;
     @try { if (owner.tracking) [owner.item.button removeTrackingArea:owner.tracking]; }
     @catch (NSException *exception) { (void)exception; result = 0; }
     owner.tracking = nil;
@@ -636,7 +697,11 @@ void *nw_apple_status_create(void *services, int64_t identifier, const char *tit
                 [target buttonEvent:event];
                 return nil;
             }];
-        if (!owner.tracking || !owner.monitor) { release_status(owner); return NULL; }
+        [owner refreshMenuBarProcesses];
+        [NSWorkspace.sharedWorkspace addObserver:owner forKeyPath:@"runningApplications"
+            options:0 context:(__bridge void *)owner];
+        owner.workspaceObserver = YES;
+        if (!owner.workspaceObserver || !owner.tracking || !owner.monitor) { release_status(owner); return NULL; }
         if (rgba) {
             owner.item.button.image = image(rgba, width, height);
             if (!owner.item.button.image) { release_status(owner); return NULL; }

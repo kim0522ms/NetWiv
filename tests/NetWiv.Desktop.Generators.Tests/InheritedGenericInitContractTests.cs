@@ -34,12 +34,13 @@ public sealed partial class GeneratorTests
     [Theory]
     [InlineData("public sealed class Dto : Base<int> {}","Dto")]
     [InlineData("public static class Outer { public sealed partial class Dto : Base<int> {} }","Outer.Dto")]
-    public void UnsupportedDerivedGenericInitConstructionRetainsDiagnostic(string declaration,string type)
+    public void DerivedGenericInitUsesObjectInitializers(string declaration,string type)
     {
         var result=Run("using NetWiv.Desktop; public class Base<T> { public T Value {get;init;} } "+declaration+
             " static class C { [DesktopEndpoint(\"x\")] internal static "+type+" Echo("+type+" value)=>value; }");
-        Assert.Contains(result.Diagnostics,item=>item.Id=="NWD003" && item.GetMessage().Contains("source top-level partial class",StringComparison.Ordinal));
-        Assert.DoesNotContain(result.Sources,source=>source.Contains("netwiv-desktop-contract-v1",StringComparison.Ordinal));
+        Assert.Empty(result.Diagnostics);
+        Assert.DoesNotContain(result.Compilation.GetDiagnostics(), item => item.Severity == DiagnosticSeverity.Error);
+        Assert.Contains(result.Sources, source => source.Contains("@Value = p_Value", StringComparison.Ordinal));
     }
 
     [Fact]

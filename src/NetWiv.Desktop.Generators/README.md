@@ -128,18 +128,14 @@ Public fields opt in through `[JsonInclude]` or the selected context's
 `IncludeFields`; readonly fields can be output-only or constructor-bound input.
 Overrides select the most derived declaration; ambiguous hidden members are diagnosed.
 
-Optional init accessors use statically emitted .NET 8 `UnsafeAccessor` calls.
-.NET 8 cannot target generic init setters this way. A closed generic DTO with
-non-constructor-bound optional init members, or a non-generic DTO inheriting such
-members from a generic base, must therefore be a **source, top-level partial
-class**. The base itself need not be partial. The generator adds an internal tagged constructor
-that calls the selected original constructor exactly once, then assigns only
-present init members. It preserves the implicit default constructor's original
-accessibility and the declared generic constraints. It does not modify external
-DTOs or expand public constructor accessibility. Nonpartial, nested, external and
-struct cases requiring generic init assignment require constructor binding or manually registered static
-metadata; unsupported cases produce a diagnostic. Constructor-bound generic
-records/classes do not require `partial`.
+Optional init accessors on non-generic types use .NET 8 `UnsafeAccessor`.
+For generic setters, a top-level source `partial` class can use an internal
+tagged constructor that preserves the original constructor and constraints.
+Other shapes, including nested types and inherited generic properties, use
+object initializers for each presence combination of up to four unbound
+optional init setters. Larger sets and init extension data need constructor
+binding, a suitable partial class or explicit metadata. This limit bounds
+generated code to at most sixteen initializer variants per DTO.
 
 This construction path also supports non-generic record classes and explicit or
 implicit default constructors. The selected original constructor and its base
@@ -198,6 +194,10 @@ null checks. Named
 presets do not select the independent decimal-string or exact named-enum defaults:
 native `long` / `ulong` / `decimal` JSON numbers are TypeScript `number`, exposing
 JavaScript precision limits. Byte arrays use base64 strings in this mode.
+
+Without a named preset, explicit `UnmappedMemberHandling.Skip` opens the input
+object and ignores unknown members. `Disallow` retains rejection. Neither option
+changes the output shape or permits duplicate keys in the independent codec.
 
 Explicit preset options override the corresponding defaults: naming, number
 handling, string enums, PropertyNameCaseInsensitive, UnmappedMemberHandling,
@@ -444,13 +444,11 @@ dotnet publish tests/NetWiv.Desktop.Generators.Consumer -c Release -r win-x64 -p
 An exact JSON property named `constructor` has a TypeScript structural typing
 limit: an ordinary object without that own property still inherits a
 Function-valued `constructor`. Thus `{}` cannot satisfy `{ constructor?: number }`.
-Automatic contracts diagnose optional typed `constructor` members with `NWD003`
-in the affected input/output direction rather than widening the wire type or
-renaming the key. Required members, `JsonElement` (`unknown`) members, ignored
-input slots and unaffected directions remain supported. The spelling is exact;
-endpoint IDs and dictionary keys named `constructor` are unaffected. With
-case-insensitive input, canonical keys are optional in the declaration, so even
-a required typed member with that canonical spelling needs an explicit contract.
+Optional declarations include `globalThis.Function` to represent the inherited
+value when the key is absent. Use `Object.hasOwn(value, "constructor")` and
+narrow the value before reading it. Functions are not JSON values. Schema
+and the wire codec still require the declared JSON type for a present key.
+Required canonical keys retain their declared type.
 
 For an existing wire format, register the endpoint with explicit static
 source-generated `JsonTypeInfo` metadata and provide a manual frontend descriptor.

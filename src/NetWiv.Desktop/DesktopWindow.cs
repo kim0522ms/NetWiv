@@ -18,6 +18,7 @@ public sealed partial class DesktopWindow : IAsyncDisposable, IDocumentOwner
     {
         this.session = session;
         Id = id;
+        WebViewId = GetPrimaryWebViewId(id);
         this.closeDeferralTimeout = closeDeferralTimeout ?? TimeSpan.FromSeconds(30);
         Lifetime = closedLifetime.Token;
         document = new DocumentSession(this, endpoints, permissions);
@@ -26,6 +27,7 @@ public sealed partial class DesktopWindow : IAsyncDisposable, IDocumentOwner
         {
             CommitDocument = (uri, nonce, features) => { using var scope = UiExecutionContext.Suppress(); WebView.InvalidateInputEvents(); return document.Commit(uri, nonce, features); },
             MessageReceived = message => { using var scope = UiExecutionContext.Suppress(); document.Receive(message); },
+            BorrowedMessageReceived = document.ReceiveBorrowed,
             InvalidateDocument = () => { using var scope = UiExecutionContext.Suppress(); Invalidate(); },
             Closed = OnClosed,
             CloseRequested = QueueCloseRequest,
@@ -42,7 +44,7 @@ public sealed partial class DesktopWindow : IAsyncDisposable, IDocumentOwner
     internal DesktopSession Session => session;
     internal Task<IWindowHost> HostReady => hostReady.Task;
     /// <summary>Identifies the primary view for routing document messages.</summary>
-    public string WebViewId => GetPrimaryWebViewId(Id);
+    public string WebViewId { get; }
     /// <summary>Computes the primary view ID without opening a window.</summary>
     public static string GetPrimaryWebViewId(string windowId) => windowId + ":main";
     /// <summary>Cancelled when the window closes. Navigation alone does not cancel this token.</summary>
@@ -144,6 +146,16 @@ public sealed partial class DesktopWindow : IAsyncDisposable, IDocumentOwner
         await operation.ConfigureAwait(false);
     }
 
+    async ValueTask IDocumentOwner.DeliverJsonAsync(string epoch, string documentNonce, JsonDelivery delivery)
+    {
+        using var scope = UiExecutionContext.Suppress();
+        var host = await hostReady.Task.ConfigureAwait(false);
+        var operation = await Dispatcher.InvokeAsync(() => Volatile.Read(ref closed) == 0 && document.IsCurrent(epoch)
+            ? delivery.DeliverAsync(host.WebView, epoch, documentNonce) : ValueTask.CompletedTask).ConfigureAwait(false);
+        await operation.ConfigureAwait(false);
+    }
+
+    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
     async ValueTask IDocumentOwner.DeliverBinaryAsync(string epoch, string documentNonce, BinaryDeliveryBuffer delivery, long sequence, ReadOnlyMemory<byte> bytes)
     {
         using var scope = UiExecutionContext.Suppress();
@@ -276,7 +288,10 @@ public sealed partial class DesktopWindow : IAsyncDisposable, IDocumentOwner
         Invalidate();
         InvalidateChildren();
         WebView.ClearInputEvents();
+        Closing = null;
+        CloseRequestFailed = null;
         FileDrag = null;
+        Volatile.Write(ref nativeOwner, null);
         ClearSubscribers();
         if (Interlocked.Exchange(ref closedNotification, 1) == 0) session.WindowClosed(this);
     }

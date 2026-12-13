@@ -66,6 +66,12 @@ internal static partial class Program
                     await second.WebView.SetZoomAsync(1.2);
                     if (Math.Abs((await second.WebView.GetSnapshotAsync()).ZoomFactor - 1.2) > 0.0001)
                         throw new InvalidOperationException("Closing a shared-profile controller disrupted its sibling.");
+                    closing.Stop();
+                    // A surviving controller must still support new siblings after its source closed.
+                    var third = await session.CreateWindowAsync(new WindowOptions { Id = "profile-third", Visible = false }, SharedProfileOptions(directory));
+                    closing.Start();
+                    await third.CloseAsync();
+                    await second.WebView.SetZoomAsync(1.1);
                     await second.CloseAsync();
                     if (closing.Elapsed > TimeSpan.FromSeconds(4))
                         throw new InvalidOperationException("Window closure waited for a shared browser process to exit.");

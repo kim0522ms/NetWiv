@@ -97,7 +97,7 @@ public sealed class EndpointRegistry
         ArgumentNullException.ThrowIfNull(handler);
         Register(id, new Endpoint(async (json, context, cancellation) =>
         {
-            var value = json.Deserialize(arguments);
+            var value = BoundedJson.Deserialize(json, arguments);
             var response = await handler(value!, context, cancellation).ConfigureAwait(false);
             return BoundedJson.SerializePayload(response, result, (documentOwner ?? this).endpoints[id].Limits.ResponseBytes);
         }, null, null));
@@ -255,7 +255,7 @@ public sealed class EndpointRegistry
 /// <summary>Guest calls require an explicit grant. Exact origins only; denial wins.</summary>
 public sealed partial class EndpointPermissions
 {
-    private readonly List<Rule> rules = [];
+    private readonly Dictionary<string, List<Rule>> rules = new(StringComparer.Ordinal);
     private bool frozen;
 
     /// <summary>Permits the named operation for bundled application pages unless explicitly denied.</summary>
@@ -272,7 +272,8 @@ public sealed partial class EndpointPermissions
     {
         if (frozen) throw new InvalidOperationException("Permission registration is closed.");
         ArgumentException.ThrowIfNullOrWhiteSpace(endpoint);
-        rules.Add(new(endpoint, origin, allow));
+        if (!rules.TryGetValue(endpoint, out var grants)) rules.Add(endpoint, grants = []);
+        grants.Add(new(origin, allow));
     }
 
     private static Uri ValidateOrigin(Uri origin)
@@ -293,10 +294,11 @@ public sealed partial class EndpointPermissions
 
     internal bool Allows(string endpoint, Uri source, Uri localBase)
     {
+        if (!rules.TryGetValue(endpoint, out var grants)) return false;
         var allowed = false;
-        foreach (var rule in rules)
+        foreach (var rule in grants)
         {
-            if (rule.Endpoint != endpoint || !SameOrigin(source, rule.Origin ?? localBase)) continue;
+            if (!SameOrigin(source, rule.Origin ?? localBase)) continue;
             if (!rule.Allow) return false;
             allowed = true;
         }
@@ -304,5 +306,5 @@ public sealed partial class EndpointPermissions
     }
 
     internal void Freeze() => frozen = true;
-    private sealed record Rule(string Endpoint, Uri? Origin, bool Allow);
+    private sealed record Rule(Uri? Origin, bool Allow);
 }

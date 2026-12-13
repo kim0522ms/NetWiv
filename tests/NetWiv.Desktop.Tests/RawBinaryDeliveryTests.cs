@@ -9,6 +9,7 @@ internal static class RawBinaryDeliveryTests
         ("raw binary borrow preserves exact identity bytes and receipt lifetime before fallback", RawBorrow),
         ("raw stream cancellation waits for native quiescence without failing the active session", RequestCancellation),
         ("cancelled raw slot admission preserves independent view progress", SlotCancellation),
+        ("cancelled document budget waits preserve per-stream capacity", BudgetCancellation),
         ("binary receiver activation binds lexical receiver before readiness without native attachment", ActivationBinding)
     ];
 
@@ -19,11 +20,11 @@ internal static class RawBinaryDeliveryTests
         var host = new RawHost();
         const string identity = "id\0\"\\한😀";
         var bytes = new byte[49152]; new Random(651).NextBytes(bytes);
-        using var delivery = new BinaryDeliveryBuffer("not a script or JSON", "nonce", document.Token, "epoch", identity, request.Token);
+        using var delivery = new BinaryDeliveryBuffer("not a script or JSON", "nonce", document.Token, "epoch", identity, request.Token, binaryBytes: true);
         var operation = delivery.DeliverAsync(host, long.MaxValue, bytes).AsTask();
         var pending = host.Received.Single();
         Check(pending.Chunk.DocumentEpoch == "epoch" && pending.Chunk.DocumentNonce == "nonce"
-            && pending.Chunk.RequestId == identity && pending.Chunk.Sequence == long.MaxValue
+            && pending.Chunk.RequestId == identity && pending.Chunk.Sequence == long.MaxValue && pending.Chunk.BinaryBytes
             && pending.Chunk.RequestCancellation == request.Token && pending.Chunk.Bytes.Span.SequenceEqual(bytes),
             "Raw delivery must carry exact typed metadata without parsing/encoding a script prefix.");
         pending.Chunk.ValidateTarget(host);
@@ -53,12 +54,13 @@ internal static class RawBinaryDeliveryTests
         foreach (var child in new[] { false, true })
         {
             using var fixture = new RawFixture(child);
-            fixture.Send("cancel-me"); fixture.Until(() => fixture.Host.Received.Count == 1);
+            fixture.Send("cancel-me", binaryBytes: child); fixture.Until(() => fixture.Host.Received.Count == 1);
             var pending = fixture.Host.Received.Single();
             Check(pending.Chunk.DocumentEpoch == fixture.Activation.Epoch && pending.Chunk.RequestId == "cancel-me",
                 "Main and child native frames must bind their own admitted document identity.");
             fixture.Send("cancel-me", "cancel"); fixture.Until(() => pending.CancelObserved.Task.IsCompleted);
-            Check(pending.Chunk.Bytes.Length == 49152 && fixture.Host.Controls.Count == 0
+            Check(pending.Chunk.Bytes.Length == 49152 && pending.Chunk.Bytes.Span[0] == 53 && pending.Chunk.BinaryBytes == child
+                && fixture.Host.Controls.Count == 0
                 && fixture.Session.State == DesktopSessionState.Running, "Cancellation must not complete delivery or send a terminal before native quiescence.");
             pending.Terminal.SetCanceled(pending.Chunk.RequestCancellation);
             fixture.Until(() => fixture.Host.Controls.Any(script => script.Contains("\"code\":\"cancelled\"", StringComparison.Ordinal)));
@@ -67,6 +69,24 @@ internal static class RawBinaryDeliveryTests
                 "An explicitly cancelled current-document stream must dispose its producer without failing the application.");
             Check(fixture.Host.Utf8Calls == 0, "Cancellation after possible raw publication must never retry through UTF8.");
         }
+    }
+
+    private static void BudgetCancellation()
+    {
+        using var budget = new SemaphoreSlim(0, 1);
+        using var credit = new StreamCredit(1, budget);
+        using var cancellation = new CancellationTokenSource();
+        var pending = credit.TakeAsync(cancellation.Token).AsTask();
+        Check(!pending.IsCompleted, "The shared document budget must gate production.");
+        cancellation.Cancel();
+        Expect<OperationCanceledException>(() => pending.GetAwaiter().GetResult());
+        budget.Release();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        credit.TakeAsync(timeout.Token).GetAwaiter().GetResult();
+        Check(credit.Produced() == 0 && credit.Acknowledge(0) && budget.CurrentCount == 1,
+            "A cancelled wait cannot consume stream capacity, sequence or shared budget.");
+        credit.Revoke();
+        Check(budget.CurrentCount == 1 && !credit.Acknowledge(0), "Revocation cannot release an acknowledged item twice.");
     }
 
     private static void SlotCancellation()
@@ -181,6 +201,14 @@ internal static class RawBinaryDeliveryTests
     private sealed class BodyStream() : MemoryStream(new byte[49153])
     {
         internal bool Disposed { get; private set; }
+        public override async ValueTask<int> ReadAsync(Memory<byte> destination, CancellationToken cancellationToken = default)
+        {
+            Check(destination.Length == 49152 && destination.Span.IndexOfAnyExcept((byte)0) < 0,
+                "The first read must expose only the zeroed payload region, independent of pool capacity.");
+            var count = await base.ReadAsync(destination, cancellationToken);
+            destination.Span[0] = 53;
+            return count;
+        }
         protected override void Dispose(bool disposing) { Disposed = true; base.Dispose(disposing); }
     }
     private sealed class RawFixture : IDisposable
@@ -207,9 +235,10 @@ internal static class RawBinaryDeliveryTests
             else Callbacks = window.Callbacks;
             Activation = Callbacks.CommitDocument(Fixture.Local, "native", DocumentTransportFeatures.BinaryReplies);
         }
-        internal void Send(string id, string type = "stream") => Callbacks.MessageReceived(new(
+        internal void Send(string id, string type = "stream", bool binaryBytes = false) => Callbacks.MessageReceived(new(
             "{\"version\":1,\"type\":\"" + type + "\",\"id\":\"" + id + "\",\"endpoint\":\"raw\",\"args\":\"\",\"credits\":2,\"epoch\":\""
-            + Activation.Epoch + "\",\"capability\":\"" + Activation.Capability + "\"}", Fixture.Local, NativeFrameKind.MainFrame));
+            + Activation.Epoch + "\",\"capability\":\"" + Activation.Capability + "\"" + (binaryBytes ? ",\"binaryBytes\":true" : "")
+            + "}", Fixture.Local, NativeFrameKind.MainFrame));
         internal void Until(Func<bool> done)
         {
             var watch = Stopwatch.StartNew();

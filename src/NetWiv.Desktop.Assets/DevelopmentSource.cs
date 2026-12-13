@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Reflection;
 using System.Text;
 
@@ -15,6 +16,7 @@ public sealed partial class AssetBundle
     private sealed class DevelopmentSource(string root, string output, string signal, AssetBundleOptions options)
     {
         private readonly Dictionary<Func<bool, ValueTask<bool>>, CancellationToken> views = [];
+        private readonly string signalDirectory = Path.GetDirectoryName(signal)!;
         private string last = "";
 
         internal static DevelopmentSource? TryCreate(string output, AssetBundleOptions options)
@@ -33,15 +35,15 @@ public sealed partial class AssetBundle
             return new DevelopmentSource(Path.GetFullPath(assets), output, Path.GetFullPath(signal), options);
         }
 
-        internal AssetBundle Read()
+        internal AssetBundle Read(FrozenDictionary<string, AssetFile>? previous = null)
         {
             if (Assembly.GetEntryAssembly()?.GetName().Name is not { Length: > 0 } assembly ||
-                Path.GetFileName(assembly) != assembly) return ReadDirectory(root, options);
+                Path.GetFileName(assembly) != assembly) return ReadDirectory(root, options, previous: previous);
             var name = assembly + ".styles.css";
             var style = Path.Combine(output, name);
             if (!File.Exists(style) || File.Exists(Path.Combine(root, name))) style = null;
             else CheckDirectory(output);
-            return ReadDirectory(root, options, style);
+            return ReadDirectory(root, options, style, previous);
         }
 
         internal void Observe(AssetBundle bundle, Func<bool, ValueTask<bool>> refresh, CancellationToken lifetime)
@@ -49,7 +51,10 @@ public sealed partial class AssetBundle
             lock (views)
             {
                 views.Add(refresh, lifetime);
-                if (views.Count == 1) _ = Task.Run(() => RunAsync(bundle));
+                // A long-lived polling loop must not retain the first view's execution context.
+                if (views.Count == 1)
+                    ThreadPool.UnsafeQueueUserWorkItem(static source => _ = source.development!.RunAsync(source),
+                        bundle, preferLocal: false);
             }
         }
 
@@ -59,20 +64,18 @@ public sealed partial class AssetBundle
             bool reported = false;
             while (await timer.WaitForNextTickAsync().ConfigureAwait(false))
             {
-                Func<bool, ValueTask<bool>>[] targets;
                 lock (views)
                 {
                     foreach (var pair in views)
                         if (pair.Value.IsCancellationRequested) views.Remove(pair.Key);
                     if (views.Count == 0) return;
-                    targets = views.Keys.ToArray();
                 }
 
                 try
                 {
                     var current = ReadSignal();
                     if (current.Length == 0 || current == last) continue;
-                    var files = Read()._files;
+                    var files = Read(bundle._files)._files;
                     // File watcher hints can include editor temp files or omit earlier changes.
                     var action = Classify(bundle._files, files);
                     if (ReadSignal() != current) continue;
@@ -81,6 +84,8 @@ public sealed partial class AssetBundle
                     if (!delivered)
                     {
                         bundle._files = files;
+                        Func<bool, ValueTask<bool>>[] targets;
+                        lock (views) targets = views.Keys.ToArray();
                         foreach (var target in targets)
                         {
                             try { delivered |= await target(action == "css").ConfigureAwait(false); }
@@ -99,13 +104,19 @@ public sealed partial class AssetBundle
             }
         }
 
-        private static string Classify(IReadOnlyDictionary<string, AssetFile> before, IReadOnlyDictionary<string, AssetFile> after)
+        private static string Classify(FrozenDictionary<string, AssetFile> before, FrozenDictionary<string, AssetFile> after)
         {
             var action = "noop";
-            foreach (var key in before.Keys.Union(after.Keys, StringComparer.Ordinal))
+            // ReadDirectory shares the exact same object only for byte-identical files.
+            foreach (var file in after.Values)
             {
-                if (before.TryGetValue(key, out var previous) && after.TryGetValue(key, out var next) &&
-                    previous.Content.Span.SequenceEqual(next.Content.Span)) continue;
+                if (before.TryGetValue(file.Path, out var previous) && ReferenceEquals(previous, file)) continue;
+                if (!file.Path.EndsWith(".css", StringComparison.OrdinalIgnoreCase)) return "reload";
+                action = "css";
+            }
+            foreach (var key in before.Keys)
+            {
+                if (after.ContainsKey(key)) continue;
                 if (!key.EndsWith(".css", StringComparison.OrdinalIgnoreCase)) return "reload";
                 action = "css";
             }
@@ -116,21 +127,26 @@ public sealed partial class AssetBundle
         {
             if (!File.Exists(signal)) return "";
             // macOS temporary paths may have a system symlink above the CLI-owned directory.
-            RejectLink(Path.GetDirectoryName(signal)!);
+            RejectLink(signalDirectory);
             RejectLink(signal);
-            using var stream = new FileStream(signal, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (stream.Length is <= 0 or > 128) return "";
-            Span<byte> data = stackalloc byte[(int)stream.Length];
+            using var stream = new FileStream(signal, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 1);
+            var length = stream.Length;
+            if (length is <= 0 or > 128) return "";
+            Span<byte> data = stackalloc byte[(int)length];
             stream.ReadExactly(data);
-            var value = Encoding.UTF8.GetString(data).Trim();
+            Span<char> text = stackalloc char[128];
+            ReadOnlySpan<char> value = text[..Encoding.UTF8.GetChars(data, text)].Trim();
+            if (value.SequenceEqual(last)) return last;
             if (!value.StartsWith("css:", StringComparison.Ordinal) && !value.StartsWith("reload:", StringComparison.Ordinal)) return "";
             var id = value[(value.IndexOf(':') + 1)..];
-            return id.Length > 0 && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') ? value : "";
+            foreach (var c in id)
+                if (!char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')) return "";
+            return id.IsEmpty ? "" : value.ToString();
         }
 
         private void Acknowledge(string current)
         {
-            RejectLink(Path.GetDirectoryName(signal)!);
+            RejectLink(signalDirectory);
             var temporary = signal + "." + Guid.NewGuid().ToString("N");
             try
             {

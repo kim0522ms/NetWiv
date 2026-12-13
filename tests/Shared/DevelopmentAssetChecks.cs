@@ -70,6 +70,8 @@ internal static class DevelopmentAssetChecks
                         await view.EvaluateScriptAsync("(window.original=document.querySelector('link'),document.getElementById('text').value='keep')", timeout.Token);
                     }
                     var previous = main.DocumentLifetime;
+                    var script = new ResourceRequest(new Uri(session.LocalAssetBase, "main.js"), "GET", [], default);
+                    var original = (await bundle.HandleAsync(script)).Body;
                     Write("site.css", "body{color:rgb(8,9,10)}");
                     File.WriteAllText(signal, "css:invalid;location.reload()");
                     await Task.Delay(325, timeout.Token);
@@ -89,8 +91,14 @@ internal static class DevelopmentAssetChecks
                         await Expect(view, "getComputedStyle(document.body).color==='rgb(8, 9, 10)'&&getComputedStyle(document.body).backgroundColor==='rgb(11, 12, 13)'&&document.getElementById('text').value==='keep'&&document.querySelectorAll('link').length===2&&document.querySelector('link')===window.original");
                     if (previous.IsCancellationRequested) throw new InvalidOperationException("CSS replaced the document.");
                     Console.WriteLine("PASS live CSS and isolated styles preserve main and child documents");
+                    if (!original.Equals((await bundle.HandleAsync(script)).Body))
+                        throw new InvalidOperationException("A CSS edit replaced an unchanged script's storage.");
+                    var stamp = File.GetLastWriteTimeUtc(Path.Combine(root, "main.js"));
                     Write("main.js", "window.edition=2");
+                    File.SetLastWriteTimeUtc(Path.Combine(root, "main.js"), stamp);
                     await Signal("css:coalesced", "reload:coalesced");
+                    if (!original.Span.SequenceEqual("window.edition=1"u8))
+                        throw new InvalidOperationException("Updating the script mutated an earlier response.");
                     foreach (var view in new[] { main, child })
                         await Expect(view, "window.edition===2&&document.getElementById('text')?.value==='fresh'");
                     if (!previous.IsCancellationRequested) throw new InvalidOperationException("Changed JavaScript did not reload.");

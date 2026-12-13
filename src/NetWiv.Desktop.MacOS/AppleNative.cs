@@ -52,6 +52,8 @@ internal static unsafe partial class AppleNative
     internal static partial ulong WindowNavigationGeneration(nint window);
     [LibraryImport(Library, EntryPoint = "nw_apple_window_evaluate", StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int WindowEvaluate(nint window, string script);
+    [LibraryImport(Library, EntryPoint = "nw_apple_window_evaluate")]
+    internal static partial int WindowEvaluateUtf8(nint window, byte* script);
     [LibraryImport(Library, EntryPoint = "nw_apple_window_evaluate_boolean", StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int WindowEvaluateBoolean(nint window, string script, ulong request);
     [LibraryImport(Library, EntryPoint = "nw_apple_binary_activate", StringMarshalling = StringMarshalling.Utf8)]

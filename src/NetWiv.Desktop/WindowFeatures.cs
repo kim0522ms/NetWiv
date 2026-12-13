@@ -3,7 +3,7 @@ namespace NetWiv.Desktop;
 public sealed partial class DesktopWindow
 {
     private readonly object subscribersGate = new();
-    private readonly List<WindowSubscription> subscribers = [];
+    private List<WindowSubscription>? subscribers;
     private WindowSnapshot? lastSnapshot;
     private WindowSnapshot? lastNormalSnapshot;
     private readonly object snapshotGate = new();
@@ -28,7 +28,7 @@ public sealed partial class DesktopWindow
         lock (subscribersGate)
         {
             if (IsClosed) throw new ObjectDisposedException(nameof(DesktopWindow));
-            subscribers.Add(subscription);
+            (subscribers ??= []).Add(subscription);
         }
         return subscription;
     }
@@ -44,7 +44,7 @@ public sealed partial class DesktopWindow
                 if (IsClosed || session.State != DesktopSessionState.Running) return;
                 using var scope = UiExecutionContext.Suppress();
                 WindowSubscription[] snapshot;
-                lock (subscribersGate) snapshot = subscribers.ToArray();
+                lock (subscribersGate) snapshot = subscribers?.ToArray() ?? [];
                 if (!IsClosed) Changed?.Invoke(change);
                 foreach (var subscription in snapshot)
                 {
@@ -58,9 +58,14 @@ public sealed partial class DesktopWindow
 
     private void ClearSubscribers()
     {
-        WindowSubscription[] snapshot;
-        lock (subscribersGate) { snapshot = subscribers.ToArray(); subscribers.Clear(); }
-        foreach (var subscriber in snapshot) subscriber.Detach();
+        lock (subscribersGate)
+        {
+            if (subscribers is not null)
+            {
+                foreach (var subscriber in subscribers) subscriber.Detach();
+                subscribers = null;
+            }
+        }
         Changed = null;
     }
 
@@ -183,13 +188,19 @@ public sealed partial class DesktopWindow
 
     private sealed class WindowSubscription(DesktopWindow owner, Action<WindowEvent> callback) : IDisposable
     {
+        private DesktopWindow? window = owner;
         private Action<WindowEvent>? listener = callback;
         public void Invoke(WindowEvent value) => Volatile.Read(ref listener)?.Invoke(value);
-        public void Detach() => Interlocked.Exchange(ref listener, null);
+        public DesktopWindow? Detach()
+        {
+            Interlocked.Exchange(ref listener, null);
+            return Interlocked.Exchange(ref window, null);
+        }
         public void Dispose()
         {
-            Detach();
-            lock (owner.subscribersGate) owner.subscribers.Remove(this);
+            var target = Detach();
+            if (target is null) return;
+            lock (target.subscribersGate) target.subscribers?.Remove(this);
         }
     }
 }

@@ -1,5 +1,7 @@
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace NetWiv.Desktop.Linux;
 
@@ -180,14 +182,23 @@ internal sealed partial class LinuxWindow : IWindowHost, IWebViewHost, IGuardedU
         ArgumentNullException.ThrowIfNull(script);
         script.ValidateTarget(expectedTarget);
         Task<string> execution = await _owner.Dispatcher.InvokeAsync(() => _closed ? Task.FromResult(string.Empty)
-            : EvaluateOnUi(script.Script));
+            : EvaluateOnUi(script.Script, readResult: false));
         await execution.ConfigureAwait(false);
     }
 
     public ValueTask EvaluateDocumentAsync(GuardedUtf8DocumentScript script) => EvaluateGuardedDocumentAsync(script, this);
-    private async ValueTask EvaluateGuardedDocumentAsync(GuardedUtf8DocumentScript script, IWebViewHost expectedTarget)
+    private ValueTask EvaluateGuardedDocumentAsync(GuardedUtf8DocumentScript script, IWebViewHost expectedTarget)
     {
         script.ValidateTarget(expectedTarget);
+        // Core has already dispatched, checked the active document and suppressed endpoint
+        // execution. Do not enqueue a second UI turn for every 48 KiB chunk.
+        if (_owner.Dispatcher.CanContinueOnUiThread())
+            return _closed ? ValueTask.CompletedTask : new ValueTask(EvaluateUtf8OnUi(script.Script));
+        return QueueUtf8Async(script, expectedTarget);
+    }
+
+    private async ValueTask QueueUtf8Async(GuardedUtf8DocumentScript script, IWebViewHost expectedTarget)
+    {
         var navigation = Volatile.Read(ref _navigation);
         var generation = Volatile.Read(ref _activationGeneration);
         Task<string> execution = await _owner.Dispatcher.InvokeAsync(() =>
@@ -203,7 +214,7 @@ internal sealed partial class LinuxWindow : IWindowHost, IWebViewHost, IGuardedU
     private unsafe Task<string> EvaluateUtf8OnUi(ReadOnlyMemory<byte> script)
     {
         EnsureLive();
-        var evaluation = new Evaluation(this, _navigation, Native.g_object_ref(_view), Native.g_cancellable_new());
+        var evaluation = new Evaluation(this, _navigation, Native.g_object_ref(_view), Native.g_cancellable_new(), ReadResult: false);
         _evaluations.Add(evaluation);
         _owner.BeginNativeOperation();
         var root = CreateRoot(evaluation);
@@ -215,10 +226,10 @@ internal sealed partial class LinuxWindow : IWindowHost, IWebViewHost, IGuardedU
         return evaluation.Completion.Task;
     }
 
-    internal unsafe Task<string> EvaluateOnUi(string script)
+    internal unsafe Task<string> EvaluateOnUi(string script, bool readResult = true)
     {
         ObjectDisposedException.ThrowIf(_closed, this);
-        var evaluation = new Evaluation(this, _navigation, Native.g_object_ref(_view), Native.g_cancellable_new());
+        var evaluation = new Evaluation(this, _navigation, Native.g_object_ref(_view), Native.g_cancellable_new(), readResult);
         _evaluations.Add(evaluation);
         _owner.BeginNativeOperation();
         var root = CreateRoot(evaluation);
@@ -456,26 +467,64 @@ internal sealed partial class LinuxWindow : IWindowHost, IWebViewHost, IGuardedU
         return 1; // Teardown runs after returning to GTK, never inside delete-event.
     }
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void OnMessage(nint manager, nint result, nint data)
+    private static unsafe void OnMessage(nint manager, nint result, nint data)
     {
         using var scope = UiExecutionContext.Suppress();
         var host = Target(data);
         try
         {
-            if (!host._owner.Dispatcher.IsAdmissionOpen) return;
-            var text = Native.jsc_value_to_string(Native.webkit_javascript_result_get_js_value(result));
-            var json = Native.Utf8(text);
-            Native.g_free(text);
+            if (!host._owner.Dispatcher.IsAdmissionOpen || host._committed is not { } source) return;
             var navigation = host._navigation;
-            var source = host._committed;
-            host._owner.Dispatcher.Post(() =>
+            var text = Native.jsc_value_to_string(Native.webkit_javascript_result_get_js_value(result));
+            try
             {
-                if (!host._closed && navigation == host._navigation && source is not null && source == host._committed)
-                    host._callbacks.MessageReceived(new NativeWebMessage(json, source, NativeFrameKind.Unavailable));
-            });
+                var bytes = MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)text);
+                // Keep small controls cheap and avoid oversize rentals for custom endpoint limits.
+                if (bytes.Length is >= 32 * 1024 and <= EndpointRegistry.DefaultRequestBytes
+                    && host._callbacks.BorrowedMessageReceived is not null)
+                {
+                    var buffer = ArrayPool<char>.Shared.Rent(bytes.Length);
+                    int count;
+                    try { count = Encoding.UTF8.GetChars(bytes, buffer); }
+                    catch { ArrayPool<char>.Shared.Return(buffer, clearArray: true); throw; }
+                    _ = host.QueueBorrowedAsync(buffer, count, source, navigation);
+                    return;
+                }
+                var json = Encoding.UTF8.GetString(bytes);
+                host._owner.Dispatcher.Post(() =>
+                {
+                    if (!host._closed && navigation == host._navigation && source == host._committed)
+                        host._callbacks.MessageReceived(new NativeWebMessage(json, source, NativeFrameKind.Unavailable));
+                });
+            }
+            finally { Native.g_free(text); }
         }
         catch (InvalidOperationException) when (!host._owner.Dispatcher.IsAdmissionOpen) { }
         catch (Exception error) { host._owner.Fail(error); }
+    }
+
+    private async Task QueueBorrowedAsync(char[] buffer, int count, Uri source, long navigation)
+    {
+        var started = false;
+        try
+        {
+            // Return on the renting UI thread, before another message can reuse this pool slot.
+            // InvokeAsync also reports a queued operation discarded during shutdown.
+            await _owner.Dispatcher.InvokeAsync(() =>
+            {
+                started = true;
+                try
+                {
+                    if (!_closed && navigation == _navigation && source == _committed)
+                        _callbacks.BorrowedMessageReceived!(buffer.AsMemory(0, count), source, NativeFrameKind.Unavailable, null);
+                    return true;
+                }
+                finally { ArrayPool<char>.Shared.Return(buffer, clearArray: true); }
+            }).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException) when (!started && !_owner.Dispatcher.IsAdmissionOpen) { }
+        catch (Exception error) { _owner.Fail(error); }
+        finally { if (!started) ArrayPool<char>.Shared.Return(buffer, clearArray: true); }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -495,7 +544,7 @@ internal sealed partial class LinuxWindow : IWindowHost, IWebViewHost, IGuardedU
             {
                 if (host._closed || host._navigation != evaluation.Navigation || Native.g_cancellable_is_cancelled(evaluation.Cancellable) != 0) cancelled = true;
                 else if (error != 0) failure = new InvalidOperationException("WebKit JavaScript evaluation failed.");
-                else
+                else if (evaluation.ReadResult)
                 {
                     var text = value == 0 ? 0 : Native.jsc_value_to_string(value);
                     try { returned = Native.Utf8(text); }
@@ -524,7 +573,7 @@ internal sealed partial class LinuxWindow : IWindowHost, IWebViewHost, IGuardedU
         else evaluation.Completion.TrySetResult(returned);
     }
 
-    private sealed record Evaluation(LinuxWindow Host, long Navigation, nint View, nint Cancellable)
+    private sealed record Evaluation(LinuxWindow Host, long Navigation, nint View, nint Cancellable, bool ReadResult)
     {
         internal TaskCompletionSource<string> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }

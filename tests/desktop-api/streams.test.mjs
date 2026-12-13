@@ -120,6 +120,24 @@ test('binary uses explicit canonical base64 and bounded Uint8Array chunks', asyn
   h.frame('stream-end', 1, { ok: true }); assert.equal((await stream.next()).done, true); h.client.dispose();
 });
 
+test('native bytes negotiate independently of credits and retain the standard chunk bounds', async () => {
+  const h = host();
+  const stream = h.client.binary(defineBinaryEndpoint('binary'), null);
+  assert.equal(h.sent[0].binaryBytes, true);
+  const bytes = new Uint8Array(49152).fill(19);
+  h.frame('stream-item', 0, { encoding: 'bytes', data: bytes });
+  assert.equal(h.sent.length, 1);
+  assert.deepEqual((await stream.next()).value, bytes);
+  assert.equal(h.sent.at(-1).type, 'credit');
+  h.client.dispose();
+  for (const data of [[], 'AA==', new Uint8Array(), new Uint8Array(49153), new Uint16Array(1)]) {
+    const x = host(); const s = x.client.binary(defineBinaryEndpoint('binary'), null);
+    x.frame('stream-item', 0, { encoding: 'bytes', data });
+    await assert.rejects(s.next(), { code: 'protocol_error' });
+    x.client.dispose();
+  }
+});
+
 test('binary rejects noncanonical invalid oversized or array payloads', async () => {
   for (const payload of [{ encoding: 'base64', data: 'Zh==' }, { encoding: 'base64', data: '***' },
     { encoding: 'base64', data: '' }, { encoding: 'base64', data: 'a'.repeat(65540) }, { value: [1, 2] }]) {
@@ -136,6 +154,11 @@ test('direct base64 decoder and legacy fallback preserve bytes with strict paddi
       Object.defineProperty(Uint8Array, 'fromBase64', { configurable: true, value: modern ? (data, options) => {
         direct++; assert.deepEqual(options, { lastChunkHandling: 'strict' }); return new Uint8Array(Buffer.from(data, 'base64'));
       } : undefined });
+      for (const data of ['A===', 'A=AA', 'AA=A', '=A==', 'AA/=', 'A/==', 'AA A', 'AAAA\n', 'AA\n=', 'Zg=', 'Zg']) {
+        const h = host(); const stream = h.client.binary(defineBinaryEndpoint('binary'), null);
+        h.frame('stream-item', 0, { encoding: 'base64', data });
+        await assert.rejects(stream.next(), { code: 'protocol_error' }); h.client.dispose();
+      }
       for (const data of ['AAH/', 'Zg==', 'Zm8=']) {
         const h = host(); const stream = h.client.binary(defineBinaryEndpoint('binary'), null);
         h.frame('stream-item', 0, { encoding: 'base64', data });

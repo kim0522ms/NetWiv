@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using NetWiv.Desktop;
 
 internal static class ExpandedTests
@@ -11,6 +12,7 @@ internal static class ExpandedTests
         ("stale guest shutdown cannot stop a live session", StaleShutdown),
         ("system cleanup remains serviceable after callback fault", FaultCleanupQueue),
         ("native window events are deferred and subscription disposal removes listeners", WindowEvents),
+        ("detached subscriptions, close events and transient owners release closed windows", ClosedReferences),
         ("typed features report observed state and reject unsupported mutations", WindowFeatures),
         ("late state query cannot overwrite newer native normal bounds and state", SnapshotOrdering),
         ("advanced interactions use typed capabilities and owner cycle validation", AdvancedInteractions),
@@ -22,6 +24,8 @@ internal static class ExpandedTests
         ("revoked child close admission cannot destroy a live child", StaleChildClose),
         ("parent shutdown waits for admitted child creation and closes child once", ChildCreateShutdown),
         ("failed child creation does not prevent parent cleanup", ChildCreateFailureShutdown),
+        ("startup and activation callbacks are released at the end of their lifetimes", StartupReferences),
+        ("native pump exit retires views without final backend close callbacks", MissingCloseCallbacks),
         ("external native stop awaits lifecycle teardown before destroying native owners", ExternalStopLifecycle),
         ("partial lifecycle startup rolls back in reverse and rejects recursive shutdown waits", LifecycleRollback),
         ("explicit restart plan executes only after native teardown", RestartPlan),
@@ -143,6 +147,50 @@ internal static class ExpandedTests
         host.Callbacks.WindowChanged!(new(WindowEventKind.GeometryChanged, host.Snapshot));
         fixture.Ui.Drain();
         Check(notifications == 1, "Disposed registrations must not receive further events.");
+    }
+
+    private static void ClosedReferences()
+    {
+        using var fixture = new FeatureFixture();
+        var transient = fixture.Create("transient");
+        var released = CloseOwner(fixture, transient, dispose: true);
+        var detached = CloseOwner(fixture, transient, dispose: false);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Check(!released.Window.IsAlive && !detached.Window.IsAlive,
+            "Neither a disposed nor an automatically detached token may retain a closed window.");
+        var listener = CloseWithEvents(transient);
+        GC.Collect();
+        Check(!listener.IsAlive, "A closed window must release close-event listeners.");
+        GC.KeepAlive(transient);
+        GC.KeepAlive(released.Token);
+        GC.KeepAlive(detached.Token);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (WeakReference Window, IDisposable Token) CloseOwner(FeatureFixture fixture, DesktopWindow transient, bool dispose)
+    {
+        var owner = fixture.Create("owner");
+        var set = transient.SetOwnerAsync(owner).AsTask();
+        fixture.Until(() => set.IsCompleted);
+        Check(set.IsCompletedSuccessfully && transient.Owner == owner, "Expected an active owner.");
+        var token = owner.Subscribe(_ => { });
+        if (dispose) token.Dispose();
+        owner.Callbacks.Closed();
+        fixture.Backend.Windows.RemoveAll(host => host.Id == "owner");
+        Check(transient.Owner is null, "A closed owner must no longer be visible.");
+        return (new WeakReference(owner), token);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference CloseWithEvents(DesktopWindow window)
+    {
+        var listener = new object();
+        window.Closing += (_, _) => GC.KeepAlive(listener);
+        window.CloseRequestFailed += (_, _) => GC.KeepAlive(listener);
+        window.Callbacks.Closed();
+        return new WeakReference(listener);
     }
 
     private static void WindowFeatures()
@@ -357,6 +405,54 @@ internal static class ExpandedTests
         var forced = child.CloseAsync().AsTask();
         fixture.Until(() => forced.IsCompleted);
         Check(forced.IsCompletedSuccessfully && native.CloseCount == 1, "Trusted child cleanup must remain retryable after revoked guest admission.");
+    }
+
+    private static void StartupReferences()
+    {
+        var session = new DesktopSession(new DeferredBackend(), new(), new());
+        var ui = new QueuedUiDispatcher(() => { });
+        var (context, startup) = CreateContext(session);
+        context.Start(ui, Fixture.Local);
+        ui.Drain();
+        session.WaitForStartupAsync().WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+        GC.Collect();
+        Check(!startup.IsAlive, "A running backend retained a completed startup callback.");
+        var activation = SubscribeActivation(session);
+        context.Stopped();
+        GC.Collect();
+        Check(!activation.IsAlive, "A stopped session retained activation handlers.");
+        GC.KeepAlive(context);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (DesktopBackendContext, WeakReference) CreateContext(DesktopSession session)
+    {
+        var payload = new object();
+        return (new DesktopBackendContext(session, _ => { GC.KeepAlive(payload); return ValueTask.CompletedTask; }), new WeakReference(payload));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference SubscribeActivation(DesktopSession session)
+    {
+        var payload = new object();
+        session.Reopened += () => GC.KeepAlive(payload);
+        session.OpenedUrls += _ => GC.KeepAlive(payload);
+        return new WeakReference(payload);
+    }
+
+    private static void MissingCloseCallbacks()
+    {
+        using var fixture = new FeatureFixture();
+        var window = fixture.Create("main");
+        var created = window.CreateWebViewAsync("child", new(), new(0, 0, 100, 100)).AsTask();
+        fixture.Until(() => created.IsCompleted);
+        var child = created.Result;
+        fixture.Session.End();
+        Check(window.IsClosed && child.IsClosed && window.Lifetime.IsCancellationRequested && child.Lifetime.IsCancellationRequested,
+            "Native shutdown must retire lifetime tokens even if the native loop omitted close callbacks.");
+        Check(window.WebViews.Count == 1 && fixture.Backend.Windows.Single().CloseCount == 0,
+            "Ending a stopped pump must detach children without calling into the native host.");
+        Expect<KeyNotFoundException>(() => fixture.Session.GetWebView(child.Id));
     }
 
     private static void ExternalStopLifecycle()

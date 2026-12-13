@@ -33,9 +33,9 @@ internal sealed partial class ExecuteScriptCompletedHandler(
 
 [GeneratedComClass]
 internal sealed partial class WebMessageReceivedHandler(
-    Func<nint, ICoreWebView2WebMessageReceivedEventArgs, int> callback) : IWebMessageReceivedHandler
+    Func<nint, nint, int> callback) : IWebMessageReceivedHandler
 {
-    public int Invoke(nint sender, ICoreWebView2WebMessageReceivedEventArgs args) { using var execution = UiExecutionContext.Suppress(); return callback(sender, args); }
+    public int Invoke(nint sender, nint args) { using var execution = UiExecutionContext.Suppress(); return callback(sender, args); }
 }
 
 [GeneratedComClass]

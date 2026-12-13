@@ -7,6 +7,8 @@ internal interface IDocumentOwner
     IUiDispatcher Dispatcher { get; }
     Uri LocalBase { get; }
     ValueTask DeliverAsync(string epoch, string documentNonce, string script);
+    ValueTask DeliverJsonAsync(string epoch, string documentNonce, JsonDelivery delivery)
+        => DeliverAsync(epoch, documentNonce, delivery.CreateString());
     ValueTask DeliverBinaryAsync(string epoch, string documentNonce, BinaryDeliveryBuffer delivery, long sequence, ReadOnlyMemory<byte> bytes)
         => DeliverAsync(epoch, documentNonce, delivery.CreateString(sequence, bytes));
     Task NotifyDocumentClosedAsync(string documentNonce, string script);

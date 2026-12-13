@@ -2,9 +2,11 @@ namespace NetWiv.Desktop;
 
 public sealed partial class DesktopWindow
 {
-    private DesktopWindow? nativeOwner;
+    // The session owns live windows. A transient must not keep its closed owner alive.
+    private WeakReference<DesktopWindow>? nativeOwner;
     /// <summary>The last successfully applied native transient owner, if both windows are still live.</summary>
-    public DesktopWindow? Owner => !IsClosed && Volatile.Read(ref nativeOwner) is { IsClosed: false } owner ? owner : null;
+    public DesktopWindow? Owner => !IsClosed && Volatile.Read(ref nativeOwner) is { } reference &&
+        reference.TryGetTarget(out var owner) && !owner.IsClosed ? owner : null;
     public async ValueTask<WindowInteractionCapabilities> GetInteractionCapabilitiesAsync(CancellationToken token = default)
     {
         var host = await hostReady.Task.ConfigureAwait(false);
@@ -71,7 +73,11 @@ public sealed partial class DesktopWindow
             if (owner?.IsClosed == true) throw new ObjectDisposedException(nameof(owner));
             var ownerHost = owner is null ? null : await owner.HostReady.ConfigureAwait(false);
             await Interact(WindowInteractionCapabilities.Owner, host => host.SetOwnerAsync(ownerHost), beforeAdmission).ConfigureAwait(false);
-            await Dispatcher.InvokeSystemAsync(() => { Volatile.Write(ref nativeOwner, owner); return true; }).ConfigureAwait(false);
+            await Dispatcher.InvokeSystemAsync(() =>
+            {
+                Volatile.Write(ref nativeOwner, owner is null ? null : new WeakReference<DesktopWindow>(owner));
+                return true;
+            }).ConfigureAwait(false);
         }
         finally { session.WindowOwnership.Release(); }
     }

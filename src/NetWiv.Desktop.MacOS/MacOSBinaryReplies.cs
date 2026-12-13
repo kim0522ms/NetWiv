@@ -58,11 +58,13 @@ internal sealed partial class MacOSWindowHost
 
     private unsafe int OfferBinaryOnUi(GuardedBinaryDocumentChunk chunk, ulong operation)
     {
-        var identifier = Encoding.UTF8.GetBytes(chunk.RequestId);
+        // Request IDs are capped at 256 UTF-16 code units. Preserve embedded NULs via the byte count.
+        Span<byte> identifier = stackalloc byte[3 * 256];
+        var length = Encoding.UTF8.GetBytes(chunk.RequestId, identifier);
         fixed (byte* id = identifier)
         fixed (byte* bytes = chunk.Bytes.Span)
             return AppleNative.BinaryOffer(_native, operation, chunk.DocumentNonce, chunk.DocumentEpoch,
-                id, (nuint)identifier.Length, chunk.Sequence, bytes, (nuint)chunk.Bytes.Length);
+                id, (nuint)length, chunk.Sequence, bytes, (nuint)chunk.Bytes.Length);
     }
     private void ActivateBinaryOnUi(DocumentActivation activation, string nonce)
     {

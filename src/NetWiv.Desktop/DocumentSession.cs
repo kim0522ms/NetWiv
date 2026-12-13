@@ -19,6 +19,8 @@ internal sealed partial class DocumentSession
     private readonly EndpointRegistry endpoints;
     private readonly EndpointPermissions permissions;
     private readonly Dictionary<string, Request> pending = new(StringComparer.Ordinal);
+    private int sendingResults;
+    private long queuedBytes;
     // At most 32 unacknowledged items across this view, each at most 256 KiB JSON.
     private readonly SemaphoreSlim streamBudget = new(32, 32);
     // One inbound 48 KiB chunk is reserved for each admitted upload.
@@ -69,7 +71,7 @@ internal sealed partial class DocumentSession
             + "envelopeLimit:id=>limit(id)-capability.length-16,"
             + "supportsFileObjects:nativePost.supportsFileObjects===true,"
             + "postMessage(json,file){if(!active)throw new Error('The document is closed.');const m=JSON.parse(json);m.epoch=epoch;m.capability=capability;const payload=JSON.stringify(m);"
-            + "if(new TextEncoder().encode(payload).byteLength>limit(m.endpoint))throw new Error('The native message is too large.');if(file===undefined)nativePost(payload);else nativePost(payload,file);},"
+            + "if(payload.length*3>limit(m.endpoint)&&new TextEncoder().encode(payload).byteLength>limit(m.endpoint))throw new Error('The native message is too large.');nativePost(payload,file,m);},"
             + "subscribe(listener){if(!active){listener({type:'closed',version:1,epoch});return()=>{};}listeners.add(listener);return()=>listeners.delete(listener);},"
             + "receive(message){if(message.epoch!==epoch)return;if(message.type==='closed')active=false;for(const listener of [...listeners]){try{listener(message);}catch{}}"
             + "if(message.type==='closed')listeners.clear();}});"
@@ -108,6 +110,8 @@ internal sealed partial class DocumentSession
             documentLifetime = null;
             abandoned = pending.Values.ToArray();
             pending.Clear();
+            sendingResults = 0;
+            queuedBytes = 0;
             evaluations.Clear();
         }
         foreach (var request in abandoned) request.Cancel();
@@ -133,25 +137,36 @@ internal sealed partial class DocumentSession
     {
         if (bytes > EnvelopeLimit(endpoint)) return true;
         var limit = endpoint.Limits.RequestBytes;
-        return bytes > limit && root.TryGetProperty("args", out var args)
+        return bytes > limit && root.TryGetProperty("args"u8, out var args)
             && Encoding.UTF8.GetByteCount(args.GetRawText()) > limit;
     }
 
-    internal void Receive(NativeWebMessage native)
+    internal void Receive(NativeWebMessage native) =>
+        Receive(native.Json.AsMemory(), native.Source, native.Frame, native.BrowserFilePath);
+
+    internal void ReceiveBorrowed(ReadOnlyMemory<char> text, Uri origin, NativeFrameKind frame, string? filePath)
+    {
+        using var scope = UiExecutionContext.Suppress();
+        Receive(text, origin, frame, filePath);
+    }
+
+    // The UTF-16 Parse overload transcodes synchronously into JsonDocument's own
+    // UTF-8 storage. No queued request or handler may retain the borrowed text.
+    private void Receive(ReadOnlyMemory<char> text, Uri? sender, NativeFrameKind frame, string? filePath)
     {
         JsonDocument? json = null;
         try
         {
             var ceiling = Volatile.Read(ref maximumEnvelope);
-            if (native.Frame == NativeFrameKind.Subframe || native.Json.Length > ceiling) return;
-            int bytes = Encoding.UTF8.GetByteCount(native.Json);
+            if (frame == NativeFrameKind.Subframe || text.Length > ceiling) return;
+            int bytes = Encoding.UTF8.GetByteCount(text.Span);
             if (bytes > ceiling) return;
-            json = JsonDocument.Parse(native.Json, new JsonDocumentOptions { MaxDepth = 64 });
+            json = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 64 });
             var root = json.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || !ReadString(root, "id", out var id) || id.Length is 0 or > 256
-                || !root.TryGetProperty("epoch", out var requestedEpochValue) || requestedEpochValue.ValueKind != JsonValueKind.String
-                || !root.TryGetProperty("capability", out var token) || token.ValueKind != JsonValueKind.String
-                || !root.TryGetProperty("version", out var version) || !version.TryGetInt32(out var protocol) || protocol != 1
+            if (root.ValueKind != JsonValueKind.Object || !ReadString(root, "id"u8, out var id) || id.Length is 0 or > 256
+                || !root.TryGetProperty("epoch"u8, out var requestedEpochValue) || requestedEpochValue.ValueKind != JsonValueKind.String
+                || !root.TryGetProperty("capability"u8, out var token) || token.ValueKind != JsonValueKind.String
+                || !root.TryGetProperty("version"u8, out var version) || !version.TryGetInt32(out var protocol) || protocol != 1
                 || !ReadMessageType(root, out var type)) return;
             bool streams = type is "stream" or "duplex";
             bool uploads = type is "upload" or "duplex";
@@ -165,8 +180,8 @@ internal sealed partial class DocumentSession
             {
                 if (epoch is null || !requestedEpochValue.ValueEquals(epoch) || !token.ValueEquals(capability) || source is null) return;
                 requestedEpoch = epoch;
-                if (native.Frame == NativeFrameKind.MainFrame && native.Source is null) return;
-                if (native.Source is not null && !EndpointPermissions.SameOrigin(native.Source, source)) return;
+                if (frame == NativeFrameKind.MainFrame && sender is null) return;
+                if (sender is not null && !EndpointPermissions.SameOrigin(sender, source)) return;
                 origin = source;
                 if (type == "script-result")
                 {
@@ -180,23 +195,24 @@ internal sealed partial class DocumentSession
                 else if (type == "credit")
                 {
                     if (!pending.TryGetValue(id, out request) || request.Credit is null) return;
-                    if (!ReadString(root, "sequence", out var sequenceText)
+                    if (!ReadString(root, "sequence"u8, out var sequenceText)
                         || !TryReadSequence(sequenceText, out var sequence) || !request.Credit.Acknowledge(sequence))
                         denial = "protocol_error";
                 }
                 else if (type is "upload-item" or "upload-end")
                 {
                     if (!pending.TryGetValue(id, out request) || request.Upload is null) return;
-                    if (!ReadString(root, "sequence", out var sequenceText)
+                    if (!ReadString(root, "sequence"u8, out var sequenceText)
                         || !TryReadSequence(sequenceText, out var sequence)) denial = "protocol_error";
                     else if (type == "upload-end") { if (!request.Upload.End(sequence)) denial = "protocol_error"; }
-                    else if (!root.TryGetProperty("encoding", out var encoding) || encoding.ValueKind != JsonValueKind.String || !encoding.ValueEquals("base64"u8)
-                        || !ReadString(root, "data", out var data) || !request.Upload.Item(sequence, data)) denial = "protocol_error";
+                    else if (!root.TryGetProperty("encoding"u8, out var encoding) || encoding.ValueKind != JsonValueKind.String || !encoding.ValueEquals("base64"u8)
+                        || !root.TryGetProperty("data"u8, out var data) || data.ValueKind != JsonValueKind.String
+                        || !request.Upload.Item(sequence, data, text.Span)) denial = "protocol_error";
                 }
                 else if (type == "invoke" || streams || uploads)
                 {
                     if (pending.ContainsKey(id)) return; // One terminal owner per document/request ID.
-                    if (!ReadString(root, "endpoint", out var endpointId) || endpointId.Length is 0 or > 256
+                    if (!ReadString(root, "endpoint"u8, out var endpointId) || endpointId.Length is 0 or > 256
                         || !permissions.Allows(endpointId, source, window.LocalBase) || !endpoints.TryGet(endpointId, out endpoint))
                         denial = "permission_denied";
                     else if (ExceedsLimit(root, bytes, endpoint)) denial = "message_too_large";
@@ -204,8 +220,10 @@ internal sealed partial class DocumentSession
                         || (streams && (endpoint.StreamUpload != uploads || endpoint.Items is null && endpoint.Binary is null))) denial = "invalid_endpoint_kind";
                     else if (streams && (!root.TryGetProperty("credits", out var creditsValue)
                         || !creditsValue.TryGetInt32(out var credits) || credits is < 1 or > 32)) denial = "invalid_arguments";
-                    else if (pending.Count >= MaximumPendingRequests ||
-                        (maximumEnvelope > MaximumMessageBytes && pending.Values.Sum(item => (long)item.InputBytes) + bytes > MaximumQueuedBytes))
+                    // Reserve output space before invoking a potentially mutating operation.
+                    // Streaming items are separately bounded by the document credit budget.
+                    else if (pending.Count + sendingResults >= MaximumPendingRequests ||
+                        queuedBytes + Math.Max(bytes, streams ? 0 : endpoint.Limits.ResponseBytes) > MaximumQueuedBytes)
                         denial = "busy";
                     else if (uploads && !uploadBudget.Wait(0)) denial = "busy";
                     else
@@ -214,10 +232,12 @@ internal sealed partial class DocumentSession
                             streamBudget, documentLifetime!.Token)
                         {
                             EndpointId = endpointId,
-                            BrowserFilePath = endpointId == "desktop.webview.getFilePath" ? native.BrowserFilePath : null,
+                            BinaryBytes = streams && root.TryGetProperty("binaryBytes", out var binaryBytes)
+                                && binaryBytes.ValueKind == JsonValueKind.True,
+                            BrowserFilePath = endpointId == "desktop.webview.getFilePath" ? filePath : null,
                             DocumentNonce = documentNonce!,
                             DeliveryPrefix = deliveryPrefix!,
-                            InputBytes = bytes,
+                            ReservedBytes = Math.Max(bytes, streams ? 0 : endpoint.Limits.ResponseBytes),
                             InputDocument = json
                         };
                         json = null; // The request owns its parsed arguments until execution/iteration is finished.
@@ -228,6 +248,7 @@ internal sealed partial class DocumentSession
                                 () => uploadBudget.Release(), upload.Token);
                         }
                         pending.Add(id, request);
+                        queuedBytes += request.ReservedBytes;
                     }
                 }
                 else return;
@@ -241,7 +262,7 @@ internal sealed partial class DocumentSession
                     : Result(id, requestedEpoch, null, denial));
                 return;
             }
-            var args = root.TryGetProperty("args", out var value) ? value : default;
+            var args = root.TryGetProperty("args"u8, out var value) ? value : default;
             var accepted = request!;
             var target = endpoint!;
             try
@@ -259,7 +280,7 @@ internal sealed partial class DocumentSession
             {
                 lock (gate)
                 {
-                    if (pending.TryGetValue(id, out var current) && ReferenceEquals(current, accepted)) pending.Remove(id);
+                    RemovePending(accepted);
                 }
                 accepted.Dispose();
                 window.FailIfRunning(error);
@@ -271,6 +292,14 @@ internal sealed partial class DocumentSession
         finally { json?.Dispose(); }
     }
 
+    private bool RemovePending(Request request)
+    {
+        if (!pending.TryGetValue(request.Id, out var current) || !ReferenceEquals(current, request)) return false;
+        pending.Remove(request.Id);
+        queuedBytes -= request.ReservedBytes;
+        return true;
+    }
+
     private async Task ObserveAdmissionAsync(Request request, ValueTask<bool> admission)
     {
         try { await admission.ConfigureAwait(false); }
@@ -278,7 +307,7 @@ internal sealed partial class DocumentSession
         {
             lock (gate)
             {
-                if (pending.TryGetValue(request.Id, out var current) && ReferenceEquals(current, request)) pending.Remove(request.Id);
+                RemovePending(request);
             }
             request.Dispose();
             window.FailIfRunning(error);
@@ -328,15 +357,7 @@ internal sealed partial class DocumentSession
         catch (EndpointRequestDeniedException) { error = "permission_denied"; }
         catch (PayloadTooLargeException) { error = "message_too_large"; }
         catch { error = "endpoint_failed"; }
-        bool deliver;
-        lock (gate)
-        {
-            deliver = epoch == request.Epoch && pending.TryGetValue(request.Id, out var current) && ReferenceEquals(current, request);
-            if (deliver) pending.Remove(request.Id);
-        }
-        request.Dispose();
-        if (deliver) await SendResultAsync(request, value, error).ConfigureAwait(false);
-        else value?.Dispose();
+        await FinishResultAsync(request, value, error).ConfigureAwait(false);
     }
 
     private EndpointContext CreateContext(Request request, Uri origin) => new(window.WindowId, origin, request.Epoch)
@@ -398,7 +419,7 @@ internal sealed partial class DocumentSession
     private static bool ReadMessageType(JsonElement root, out string type)
     {
         type = "";
-        if (!root.TryGetProperty("type", out var value) || value.ValueKind != JsonValueKind.String) return false;
+        if (!root.TryGetProperty("type"u8, out var value) || value.ValueKind != JsonValueKind.String) return false;
         if (value.ValueEquals("invoke"u8)) type = "invoke";
         else if (value.ValueEquals("script-result"u8)) type = "script-result";
         else if (value.ValueEquals("stream"u8)) type = "stream";
@@ -411,7 +432,7 @@ internal sealed partial class DocumentSession
         return type.Length != 0;
     }
 
-    private static bool ReadString(JsonElement root, string name, out string value)
+    private static bool ReadString(JsonElement root, ReadOnlySpan<byte> name, out string value)
     {
         value = "";
         if (!root.TryGetProperty(name, out var item) || item.ValueKind != JsonValueKind.String) return false;
@@ -478,12 +499,13 @@ internal sealed partial class DocumentSession
         public string? BrowserFilePath { get; init; }
         public string DocumentNonce { get; init; } = "";
         public string DeliveryPrefix { get; init; } = "";
-        public int InputBytes { get; init; }
+        internal bool BinaryBytes { get; init; }
+        public int ReservedBytes { get; init; }
         public JsonDocument? InputDocument { get; init; }
         private string? jsonIdentity;
-        private string? binaryPrefix;
+        private string? streamPrefix;
         internal string JsonIdentity => jsonIdentity ??= "\"id\":" + Quote(Id) + ",\"epoch\":" + Quote(Epoch);
-        internal string BinaryPrefix => binaryPrefix ??= DeliveryPrefix + "{\"type\":\"stream-item\",\"version\":1," + JsonIdentity + ",\"sequence\":\"";
+        internal string StreamPrefix => streamPrefix ??= "{\"type\":\"stream-item\",\"version\":1," + JsonIdentity + ",\"sequence\":\"";
         public string Epoch { get; }
         public CancellationToken Token { get; }
         public bool CancellationRequested { get { lock (lifetimeGate) return cancellationStarted; } }

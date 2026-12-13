@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Xml.Linq;
 using NetWiv.Toolchain;
 
 internal static class DeploymentPayloadTests
@@ -36,7 +37,18 @@ internal static class DeploymentPayloadTests
         config.Application.Integration.Protocols = ["sample"];
         var wix = DesktopBundler.RenderMsi(config, neutral, "App.exe");
         Assert(wix.Contains("[APPWEBTARGET]", StringComparison.Ordinal) && wix.Contains("[AppWebShortcutArguments]", StringComparison.Ordinal));
-        Assert(!wix.Contains("NETWIVWORKDIR", StringComparison.Ordinal) && !wix.Contains(@"Software\NetWiv\", StringComparison.Ordinal));
+        Assert(!wix.Contains("NETWIVWORKDIR", StringComparison.Ordinal));
+        // Only the read-only lookup for an existing branded installation may use the old key.
+        var document = XDocument.Parse(wix);
+        var ns = document.Root!.Name.Namespace;
+        var product = document.Root.Element(ns + "Product")!;
+        var upgradeCode = product.Attribute("UpgradeCode")!.Value;
+        var alternate = product.Descendants(ns + "RegistrySearch").Single(e => (string?)e.Attribute("Id") == "AlternateInstallPath");
+        Assert((string?)alternate.Attribute("Key") == @"Software\NetWiv\" + upgradeCode);
+        var location = product.Descendants(ns + "RegistryValue").Single(e => (string?)e.Attribute("Name") == "InstallLocation");
+        Assert((string?)location.Attribute("Key") == @"Software\AppWeb\" + upgradeCode);
+        alternate.Remove();
+        Assert(!document.ToString().Contains(@"Software\NetWiv\", StringComparison.OrdinalIgnoreCase));
         Console.WriteLine("PASS: white-label executable rejects mixed-case UTF-8/16/32 across buffer boundaries");
         DeploymentPayload.Write(neutral, "win-x64", "windows", whiteLabel: true);
         Assert(DeploymentPayload.Validate(neutral, "win-x64", true).Backend == "windows");

@@ -150,3 +150,12 @@ endpoints. Persisted grants, window-state/positioner, local asset servers, vault
 and OS integration currently have no portable guest endpoints and are not
 invented by these factories. These wrappers do not extend native functionality
 or claim additional platform/GUI acceptance.
+
+### Native file selections
+
+Call `const files = await api.dialog.selectFiles({ kind: 'OpenFiles' })` and
+`await api.getFilePath(files[0])` after checking the array is nonempty. This
+uses the existing `desktop.dialog.file` grant. Linux and macOS return native
+selection handles tied to the same client. Copies, objects from other clients
+and arbitrary browser files do not identify a native selection. Cancellation
+returns an empty array. File reads and writes require separate grants.

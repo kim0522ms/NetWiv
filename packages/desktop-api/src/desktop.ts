@@ -132,6 +132,8 @@ export interface FileDialogOptions {
   readonly suggestedFileName?: string | null;
   readonly filters?: readonly { readonly name: string; readonly extensions: readonly string[] }[];
 }
+/** Identity of a native picker result. It conveys no file read or write permissions. */
+export interface SelectedFile { readonly name: string; readonly kind: 'native-file' }
 export interface FileDialogResult { readonly outcome: 'Accepted' | 'CancelledByUser'; readonly paths: readonly string[] }
 export type NotificationSound = 'Default' | 'Silent' | 'Named';
 export type NotificationForegroundPresentation = 'Banner' | 'Silent';
@@ -519,7 +521,11 @@ export class DesktopTray extends DesktopResource {
 }
 
 /** Native authority authenticates the caller; optional window IDs require backend allowlist grants. */
+const selectedFiles = new WeakMap<DesktopClient, WeakMap<SelectedFile, string>>();
+
 export function createDesktopApi(client: DesktopClient) {
+  const selections = selectedFiles.get(client) ?? new WeakMap<SelectedFile, string>();
+  selectedFiles.set(client, selections);
   function createTray(config: TrayCreateOptions, options?: InvokeOptions): Promise<DesktopTray>;
   function createTray(tooltip: string, image?: DesktopImage, options?: InvokeOptions): Promise<DesktopTray>;
   async function createTray(value: string | TrayCreateOptions, imageOrOptions?: DesktopImage | InvokeOptions, options?: InvokeOptions): Promise<DesktopTray> {
@@ -530,7 +536,14 @@ export function createDesktopApi(client: DesktopClient) {
         ...('menu' in config ? { menu: config.menu } : {}), ...('menuPolicy' in config ? { menuPolicy: config.menuPolicy } : {}) }, invokeOptions)).token);
   }
   return {
-    getFilePath: (file: File, options?: InvokeOptions) => client.getFilePath(file, options),
+    getFilePath: (file: File | SelectedFile, options?: InvokeOptions): Promise<string> => {
+      if (file && 'kind' in file && file.kind === 'native-file') {
+        const path = selections.get(file);
+        if (options?.signal?.aborted) return Promise.reject(new DesktopError('cancelled', 'The request was cancelled.'));
+        return path === undefined ? Promise.reject(new DesktopError('file_path_unavailable', 'Unknown native file selection.')) : Promise.resolve(path);
+      }
+      return client.getFilePath(file as File, options);
+    },
     app: {
       info: (options?: InvokeOptions) => client.invoke(desktopEndpoints.appInfo, {}, options),
       windows: (options?: InvokeOptions) => client.invoke(desktopEndpoints.appWindows, {}, options),
@@ -651,6 +664,17 @@ export function createDesktopApi(client: DesktopClient) {
     registerShortcut: async (shortcut: MenuShortcut, windowId?: string, options?: InvokeOptions) =>
       new DesktopShortcut(client, (await client.invoke(desktopEndpoints.shortcutsRegister, { ...shortcut, ...target(windowId) }, options)).token),
     dialog: {
+      async selectFiles(dialog: FileDialogOptions & { readonly kind: 'OpenFile' | 'OpenFiles' },
+        windowId?: string, options?: InvokeOptions): Promise<readonly SelectedFile[]> {
+        if (dialog.kind !== 'OpenFile' && dialog.kind !== 'OpenFiles') throw new DesktopError('invalid_args', 'Select files only.');
+        const result = await client.invoke(desktopEndpoints.dialogFile, { ...target(windowId), options: dialog }, options);
+        if (result.outcome !== 'Accepted') return [];
+        return result.paths.map(path => {
+          const selection = Object.freeze({ kind: 'native-file' as const, name: path.split(/[\\/]/).pop()! });
+          selections.set(selection, path);
+          return selection;
+        });
+      },
       message: (dialog: MessageDialogOptions, windowId?: string, options?: InvokeOptions) =>
         client.invoke(desktopEndpoints.dialogMessage, { ...target(windowId), options: dialog }, options),
       file: (dialog: FileDialogOptions, windowId?: string, options?: InvokeOptions) =>

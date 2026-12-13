@@ -398,7 +398,10 @@ export class DesktopTray extends DesktopResource {
     }
 }
 /** Native authority authenticates the caller; optional window IDs require backend allowlist grants. */
+const selectedFiles = new WeakMap();
 export function createDesktopApi(client) {
+    const selections = selectedFiles.get(client) ?? new WeakMap();
+    selectedFiles.set(client, selections);
     async function createTray(value, imageOrOptions, options) {
         const config = typeof value === 'string' ? { tooltip: value, image: imageOrOptions instanceof DesktopImage ? imageOrOptions : undefined } : value;
         const invokeOptions = typeof value === 'string' ? options : imageOrOptions;
@@ -406,7 +409,15 @@ export function createDesktopApi(client) {
             ...('menu' in config ? { menu: config.menu } : {}), ...('menuPolicy' in config ? { menuPolicy: config.menuPolicy } : {}) }, invokeOptions)).token);
     }
     return {
-        getFilePath: (file, options) => client.getFilePath(file, options),
+        getFilePath: (file, options) => {
+            if (file && 'kind' in file && file.kind === 'native-file') {
+                const path = selections.get(file);
+                if (options?.signal?.aborted)
+                    return Promise.reject(new DesktopError('cancelled', 'The request was cancelled.'));
+                return path === undefined ? Promise.reject(new DesktopError('file_path_unavailable', 'Unknown native file selection.')) : Promise.resolve(path);
+            }
+            return client.getFilePath(file, options);
+        },
         app: {
             info: (options) => client.invoke(desktopEndpoints.appInfo, {}, options),
             windows: (options) => client.invoke(desktopEndpoints.appWindows, {}, options),
@@ -522,6 +533,18 @@ export function createDesktopApi(client) {
         notify: (notification, options) => client.invoke(desktopEndpoints.notificationsSend, notification, options),
         registerShortcut: async (shortcut, windowId, options) => new DesktopShortcut(client, (await client.invoke(desktopEndpoints.shortcutsRegister, { ...shortcut, ...target(windowId) }, options)).token),
         dialog: {
+            async selectFiles(dialog, windowId, options) {
+                if (dialog.kind !== 'OpenFile' && dialog.kind !== 'OpenFiles')
+                    throw new DesktopError('invalid_args', 'Select files only.');
+                const result = await client.invoke(desktopEndpoints.dialogFile, { ...target(windowId), options: dialog }, options);
+                if (result.outcome !== 'Accepted')
+                    return [];
+                return result.paths.map(path => {
+                    const selection = Object.freeze({ kind: 'native-file', name: path.split(/[\\/]/).pop() });
+                    selections.set(selection, path);
+                    return selection;
+                });
+            },
             message: (dialog, windowId, options) => client.invoke(desktopEndpoints.dialogMessage, { ...target(windowId), options: dialog }, options),
             file: (dialog, windowId, options) => client.invoke(desktopEndpoints.dialogFile, { ...target(windowId), options: dialog }, options),
         },

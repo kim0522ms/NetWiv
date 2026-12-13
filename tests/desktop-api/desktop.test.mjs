@@ -23,6 +23,20 @@ function host(answer = () => true) {
   return { client, api: createDesktopApi(client), sent, emit };
 }
 
+test('native file handles belong to the selecting client and cannot be forged by name', async () => {
+  const paths = ['/tmp/a/one.txt', '/tmp/b/one.txt'];
+  const current = host(() => ({ outcome: 'Accepted', paths }));
+  const files = await current.api.dialog.selectFiles({ kind: 'OpenFiles' });
+  assert.equal(current.sent[0].endpoint, 'desktop.dialog.file');
+  assert.deepEqual(files.map(file => file.name), ['one.txt', 'one.txt']);
+  assert.equal(await current.api.getFilePath(files[0]), paths[0]);
+  assert.equal(await createDesktopApi(current.client).getFilePath(files[1]), paths[1]);
+  await assert.rejects(host().api.getFilePath(files[0]), { code: 'file_path_unavailable' });
+  await assert.rejects(current.api.getFilePath({ ...files[0] }), { code: 'file_path_unavailable' });
+  await assert.rejects(current.api.dialog.selectFiles({ kind: 'SaveFile' }), { code: 'invalid_args' });
+  assert.deepEqual(await host(() => ({ outcome: 'CancelledByUser', paths })).api.dialog.selectFiles({ kind: 'OpenFile' }), []);
+});
+
 test('browser file paths use a separate attachment and rejected files do not close IPC', async () => {
   const file = new File(['data'], 'fixture.txt');
   await assert.rejects(host().api.getFilePath(file), { code: 'unsupported' });

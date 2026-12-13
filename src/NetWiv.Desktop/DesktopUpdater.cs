@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Security.Cryptography;
 
 namespace NetWiv.Desktop;
@@ -18,20 +17,22 @@ public sealed class DesktopUpdater
     private readonly string publicKey;
     private readonly string cache;
     private readonly string? originalCache;
-    private readonly Action<string> launch;
+    private readonly Action<string>? launch;
+    private readonly string resultPath;
+    private sealed record SignedUpdate(UpdateRelease Release, byte[] Feed);
     private readonly SemaphoreSlim operation = new(1, 1);
-    private volatile UpdateRelease? available;
-    private volatile UpdateRelease? downloaded;
-    private volatile UpdateRelease? installRequested;
+    private volatile SignedUpdate? available;
+    private volatile SignedUpdate? downloaded;
+    private volatile SignedUpdate? installRequested;
 
     public DesktopUpdater(string applicationId, Version currentVersion, Uri feed, string publicKeyPem)
         : this(applicationId, currentVersion, feed, publicKeyPem, Client,
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
-                Environment.SpecialFolderOption.Create), PersistentIdentity.Neutral, "Updates"), Launch,
+                Environment.SpecialFolderOption.Create), PersistentIdentity.Neutral, "Updates"), null,
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), PersistentIdentity.Original, "Updates")) { }
 
     internal DesktopUpdater(string applicationId, Version currentVersion, Uri feed, string publicKeyPem,
-        HttpClient client, string cache, Action<string> launch, string? originalCache = null)
+        HttpClient client, string cache, Action<string>? launch, string? originalCache = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(applicationId);
         ArgumentNullException.ThrowIfNull(currentVersion);
@@ -45,6 +46,7 @@ public sealed class DesktopUpdater
         this.client = client;
         if (!Path.IsPathFullyQualified(cache)) throw new InvalidOperationException("A local update directory is required.");
         this.cache = cache;
+        resultPath = Path.Combine(cache, Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(applicationId))) + ".result");
         this.originalCache = originalCache;
         this.launch = launch;
     }
@@ -62,7 +64,17 @@ public sealed class DesktopUpdater
     private readonly TimeSpan? checkInterval;
     public bool AutoDownload { get; init; } = true;
     public bool AutoInstallOnQuit { get; init; } = true;
-    public UpdateRelease? Downloaded => downloaded;
+    public UpdateRelease? Downloaded => downloaded?.Release;
+    /// <summary>Last installer outcome, including updates that completed after this app exited.</summary>
+    public UpdateInstallation? LastInstallation => DesktopUpdateInstaller.Read(resultPath);
+
+    internal void ConfirmStartup()
+    {
+        if (LastInstallation is not { State: UpdateInstallationState.Installed } result || result.Version != current) return;
+        try { DesktopUpdateInstaller.Write(resultPath, result with { State = UpdateInstallationState.Started }); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Report(e); }
+    }
+
     public event Action<UpdateStatus>? StatusChanged;
 
     public async Task<UpdateRelease?> CheckForUpdatesAsync(CancellationToken token = default)
@@ -71,23 +83,24 @@ public sealed class DesktopUpdater
         try
         {
             StatusChanged?.Invoke(new(UpdateState.Checking));
-            var release = await ReadFeedAsync(token).ConfigureAwait(false);
-            if (release.Version <= current || (downloaded is { } ready && release.Version < ready.Version))
+            var update = await ReadFeedAsync(token).ConfigureAwait(false);
+            var release = update.Release;
+            if (release.Version <= current || (Downloaded is { } ready && release.Version < ready.Version))
             {
                 available = null;
                 StatusChanged?.Invoke(new(UpdateState.NotAvailable));
                 return null;
             }
-            available = release;
+            available = update;
             StatusChanged?.Invoke(new(UpdateState.Available, release));
-            if (AutoDownload && release != downloaded) await DownloadAsync(release, token).ConfigureAwait(false);
+            if (AutoDownload && release != Downloaded) await DownloadAsync(update, token).ConfigureAwait(false);
             return release;
         }
         catch (Exception error) { Report(error); throw; }
         finally { operation.Release(); }
     }
 
-    private async Task<UpdateRelease> ReadFeedAsync(CancellationToken token)
+    private async Task<SignedUpdate> ReadFeedAsync(CancellationToken token)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(60));
@@ -97,7 +110,8 @@ public sealed class DesktopUpdater
         var buffer = new byte[65537];
         var length = await input.ReadAtLeastAsync(buffer, buffer.Length, false, timeout.Token).ConfigureAwait(false);
         if (length == buffer.Length) throw new InvalidDataException("Update feed exceeds 64 KiB.");
-        return UpdateRelease.Verify(buffer[..length], publicKey, applicationId);
+        var signed = buffer[..length];
+        return new(UpdateRelease.Verify(signed, publicKey, applicationId), signed);
     }
 
     public async Task DownloadUpdateAsync(CancellationToken token = default)
@@ -105,8 +119,8 @@ public sealed class DesktopUpdater
         await operation.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            var release = available ?? throw new InvalidOperationException("Check for an available update first.");
-            if (release != downloaded) await DownloadAsync(release, token).ConfigureAwait(false);
+            var update = available ?? throw new InvalidOperationException("Check for an available update first.");
+            if (update.Release != Downloaded) await DownloadAsync(update, token).ConfigureAwait(false);
         }
         catch (Exception error) { Report(error); throw; }
         finally { operation.Release(); }
@@ -124,8 +138,9 @@ public sealed class DesktopUpdater
             throw new InvalidDataException("Installer SHA-256 mismatch.");
     }
 
-    private async Task DownloadAsync(UpdateRelease release, CancellationToken token)
+    private async Task DownloadAsync(SignedUpdate update, CancellationToken token)
     {
+        var release = update.Release;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromMinutes(30));
         token = timeout.Token;
@@ -138,7 +153,7 @@ public sealed class DesktopUpdater
             if (await MatchesAsync(path).ConfigureAwait(false) ||
                 (previous is not null && await ImportAsync(previous).ConfigureAwait(false)))
             {
-                downloaded = release;
+                downloaded = update;
                 StatusChanged?.Invoke(new(UpdateState.Downloaded, release, release.Size));
                 return;
             }
@@ -191,7 +206,7 @@ public sealed class DesktopUpdater
             if (received != release.Size) throw new InvalidDataException("Incomplete installer.");
             VerifyHash(release, hash.GetHashAndReset());
             File.Move(temporary, path, true);
-            downloaded = release;
+            downloaded = update;
             StatusChanged?.Invoke(new(UpdateState.Downloaded, release, received));
         }
         finally { File.Delete(temporary); }
@@ -220,28 +235,26 @@ public sealed class DesktopUpdater
 
     internal void InstallOnExit()
     {
-        var release = installRequested ?? (AutoInstallOnQuit ? downloaded : null);
-        if (release is null) return;
+        var requested = installRequested;
+        var update = requested ?? (AutoInstallOnQuit ? downloaded : null);
+        if (update is null) return;
+        var release = update.Release;
         try
         {
             var path = Installer(release);
             using var file = File.OpenRead(path);
+            if (file.Length != release.Size) throw new InvalidDataException("Installer size mismatch.");
             VerifyHash(release, SHA256.HashData(file));
             StatusChanged?.Invoke(new(UpdateState.Installing, release));
-            launch(path);
+            if (launch is not null) launch(path);
+            else
+            {
+                var installer = new DesktopUpdateInstaller(resultPath, current, release, publicKey, update.Feed);
+                installer.Install(path, requested is not null);
+            }
             installRequested = null;
             downloaded = null;
         }
         catch (Exception error) { Report(error); throw; }
-    }
-
-    private static void Launch(string path)
-    {
-        var start = OperatingSystem.IsWindows()
-            ? new ProcessStartInfo(Path.GetExtension(path) == ".msi" ? Path.Combine(Environment.SystemDirectory, "msiexec.exe") : path)
-            : new ProcessStartInfo(OperatingSystem.IsMacOS() ? "/usr/bin/open" : "/usr/bin/xdg-open");
-        if (OperatingSystem.IsWindows() && Path.GetExtension(path) == ".msi") start.ArgumentList.Add("/i");
-        if (start.FileName != path) start.ArgumentList.Add(path);
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("Installer failed to start.");
     }
 }

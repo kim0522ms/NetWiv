@@ -26,7 +26,106 @@ internal static class UpdaterTests
         throw new Exception($"Expected {typeof(T).Name}.");
     }
 
-    public static void Manual() => Exercise(false);
+    public static void Manual()
+    {
+        Exercise(false);
+        VerifyInstallationResults();
+    }
+
+    private static void VerifyInstallationResults()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var client = new HttpClient(new Server());
+            var current = new Version(2, 0, 0);
+            var updater = new DesktopUpdater("receipt", current, new Uri("https://example.invalid/feed"),
+                key.ExportSubjectPublicKeyInfoPem(), client, directory.FullName, null);
+            var result = Path.Combine(directory.FullName, Convert.ToHexString(SHA256.HashData("receipt"u8)) + ".result");
+            if (updater.LastInstallation is not null) throw new Exception("No installation should be pending.");
+            File.WriteAllText(result, "malformed|unknown|1");
+            if (updater.LastInstallation is not null) throw new Exception("Invalid receipt was accepted.");
+            foreach (var state in Enum.GetValues<UpdateInstallationState>())
+            {
+                DesktopUpdateInstaller.Write(result, new(current, state, 7));
+                updater.ConfirmStartup();
+                var expected = state == UpdateInstallationState.Installed ? UpdateInstallationState.Started : state;
+                if (updater.LastInstallation != new UpdateInstallation(current, expected, 7))
+                    throw new Exception("A startup acknowledgment changed an unrelated state.");
+            }
+            var other = new UpdateInstallation(new Version(3, 0, 0), UpdateInstallationState.Installed);
+            DesktopUpdateInstaller.Write(result, other);
+            updater.ConfirmStartup();
+            if (updater.LastInstallation != other) throw new Exception("Wrong application version acknowledged.");
+
+            var image = new UpdateRelease("receipt", "linux-x64", new Version(3, 0, 0),
+                new Uri("https://example.invalid/demo.AppImage"), 3, Convert.ToHexString(SHA256.HashData(new byte[] { 1, 2, 3 })));
+            var signed = image.Sign(key);
+            Expect<InvalidDataException>(() => (image with { Rid = "win-x64" }).Sign(key));
+            if (OperatingSystem.IsLinux())
+            {
+                VerifyLinuxRecovery(directory.FullName, key, image);
+                var installer = new DesktopUpdateInstaller(result, current, image, key.ExportSubjectPublicKeyInfoPem(), signed);
+                var package = Path.Combine(directory.FullName, "package");
+                var target = Path.Combine(directory.FullName, "installed.AppImage");
+                File.WriteAllBytes(package, [1, 2, 4]);
+                File.WriteAllBytes(target, [9, 8, 7]);
+                try { installer.ReplaceImage(package, target, false); throw new Exception("Tampered image was accepted."); }
+                catch (InvalidDataException) { }
+                if (!File.ReadAllBytes(target).SequenceEqual(new byte[] { 9, 8, 7 })) throw new Exception("Tampering replaced the image.");
+                File.WriteAllBytes(package, [1, 2, 3]);
+                installer.ReplaceImage(package, target, false);
+                if (!File.ReadAllBytes(target).SequenceEqual(File.ReadAllBytes(package)) ||
+                    !File.GetUnixFileMode(target).HasFlag(UnixFileMode.UserExecute) ||
+                    updater.LastInstallation?.State != UpdateInstallationState.Installed)
+                    throw new Exception("The replacement image is incomplete.");
+            }
+        }
+        finally { directory.Delete(true); }
+    }
+
+    private static void VerifyLinuxRecovery(string directory, ECDsa key, UpdateRelease template)
+    {
+        foreach (var extension in new[] { ".deb", ".rpm" })
+        {
+            var release = template with { Url = new Uri("https://example.invalid/app" + extension) };
+            var package = Path.Combine(directory, "package" + extension);
+            File.WriteAllBytes(package, [1, 2, 3]);
+            var result = package + ".result";
+            var initial = new DesktopUpdateInstaller(result, new Version(2, 0, 0), release, key.ExportSubjectPublicKeyInfoPem(), release.Sign(key));
+            initial.InstallLinuxPackage(package, package, false, (_, _) => 0, version => version == release.Version);
+            var next = release with { Version = new Version(4, 0, 0) };
+            var update = new DesktopUpdateInstaller(result, release.Version, next, key.ExportSubjectPublicKeyInfoPem(), next.Sign(key));
+            var calls = 0;
+            int Failure(string tool, string[] arguments)
+            {
+                if (tool != "/usr/bin/pkexec" || arguments[0] != (extension == ".deb" ? "/usr/bin/apt-get" : "/usr/bin/dnf"))
+                    throw new Exception("Unexpected installation command.");
+                calls++;
+                return arguments[^1] == package ? 1 : 0;
+            }
+            update.InstallLinuxPackage(package, package, false, Failure, version => version == release.Version);
+            if (calls != 2 || DesktopUpdateInstaller.Read(result)?.State != UpdateInstallationState.Recovered)
+                throw new Exception("Signed recovery failed.");
+            File.WriteAllBytes(package + ".previous" + extension, [9, 8, 7]);
+            update.InstallLinuxPackage(package, package, false, Failure, version => version == release.Version);
+            if (calls != 3 || DesktopUpdateInstaller.Read(result)?.State != UpdateInstallationState.Failed)
+                throw new Exception("Modified backup executed.");
+            File.WriteAllBytes(package + ".previous" + extension, [1, 2, 3]);
+            File.WriteAllText(package + ".previous" + extension + ".signed", "{}");
+            update.InstallLinuxPackage(package, package, false, Failure, version => version == release.Version);
+            if (calls != 4 || DesktopUpdateInstaller.Read(result)?.State != UpdateInstallationState.Failed)
+                throw new Exception("Invalid feed authorized recovery.");
+            update.InstallLinuxPackage(package, package, false, (_, _) => 0, _ => false);
+            if (DesktopUpdateInstaller.Read(result)?.State != UpdateInstallationState.Failed)
+                throw new Exception("A package manager exit code alone falsely confirmed the installed version.");
+            update.InstallLinuxPackage(package, package, false, (_, _) => 126, _ => false);
+            if (DesktopUpdateInstaller.Read(result)?.State != UpdateInstallationState.Cancelled)
+                throw new Exception("Package authorization cancellation was lost.");
+        }
+    }
+
     public static void Automatic() => Exercise(true);
 
     private static void Exercise(bool automatic)

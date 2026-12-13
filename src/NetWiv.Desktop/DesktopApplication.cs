@@ -145,6 +145,7 @@ public sealed class DesktopBackendContext
         {
             await session.StartLifecyclesAsync().ConfigureAwait(false);
             if (session.State == DesktopSessionState.Running) await startup(session).ConfigureAwait(false);
+            if (session.State == DesktopSessionState.Running) session.Updater?.ConfirmStartup();
             session.CompleteStartup();
         }
         catch (Exception error) { session.Fail(error); }

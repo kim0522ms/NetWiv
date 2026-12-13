@@ -121,9 +121,10 @@ open them automatically. The default is `false`, which rejects explicit host
 and guest requests to open developer tools. Primary and child views have
 independent creation settings.
 
-Windows supports an explicit open request for enabled views. WebView2 has no
-supported close or open-state query in this backend: close requests throw
-`NotSupportedException`, and `WebViewSnapshot.DevToolsOpen` remains `null`.
-The focused `--devtools-policy` smoke checks disabled-view rejection and these
-capability boundaries on real primary and child hosts; it does not claim
-developer-tools UI interaction or close support.
+Enabled views expose [OpenDevToolsWindow](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2#opendevtoolswindow)
+through `SetDevToolsAsync(true)`. WebView2 has no public close or open-state
+operation in the Win32 interface. `CloseDevTools` is absent, close requests
+throw `NotSupportedException`, and `WebViewSnapshot.DevToolsOpen` remains
+`null` even after a successful open request. The `--devtools-policy` smoke
+exercises these paths on primary and child views. It checks the API result
+and view teardown without inspecting or manipulating the DevTools UI.

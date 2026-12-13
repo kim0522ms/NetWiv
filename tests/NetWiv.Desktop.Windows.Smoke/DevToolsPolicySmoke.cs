@@ -41,6 +41,9 @@ internal static partial class Program
                     var capabilities = await view.GetCapabilitiesAsync();
                     if (!capabilities.HasFlag(WebViewCapabilities.DevTools) || capabilities.HasFlag(WebViewCapabilities.CloseDevTools))
                         throw new InvalidOperationException("Windows developer-tools capabilities did not match per-view policy and native limits.");
+                    await view.SetDevToolsAsync(true);
+                    if ((await view.GetSnapshotAsync()).DevToolsOpen is not null)
+                        throw new InvalidOperationException("A successful open request was treated as a Windows developer-tools state query.");
                     bool rejected = false;
                     try { await view.SetDevToolsAsync(false); }
                     catch (NotSupportedException) { rejected = true; }

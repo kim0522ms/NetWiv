@@ -40,6 +40,17 @@ physical IME, pen/touch and cross-monitor acceptance. See the owned
 [cursor fixture](../../tests/NetWiv.Desktop.Windows.Smoke/README.cursor.md) for
 its execution scope and limits.
 
+## Overlay title bar and virtual desktops
+
+`SetTitleBarStyleAsync(WindowTitleBarStyle.Overlay)` extends the client into
+the caption while keeping the Win32 frame and resize borders. Draw the title,
+minimize, maximize, restore and close controls in HTML. Invoke
+`BeginMoveDragAsync` during the left-button gesture on a drag region.
+`Default` restores the standard title bar. `SetDecorationsAsync` also leaves
+overlay mode. Windows does not expose supported app control of pinning to
+all virtual desktops. Press Win+Tab, right-click the window in Task View and
+choose **Show this window on all desktops**.
+
 ## Browser context language
 
 `BrowserContextOptions.Language` selects WebView2's display language and HTTP
@@ -72,7 +83,16 @@ policies currently belong to the C# host creation API; guest creation does not
 automatically receive additional settings or authority. Explicit requests on
 unsupported backends throw rather than silently accepting a requested default.
 
-The `--browser-policy` maintained smoke checks actual native defaults/readback,
+Enable `BrowserContextOptions.BrowserExtensionsEnabled` before creating the
+view. The Windows host can then call
+`await view.AddBrowserExtensionAsync(trustedAbsoluteFolder)` with an unpacked
+local extension containing `manifest.json`. This changes the browser profile
+and may persist across restarts. Only choose application-controlled folders.
+There is no guest endpoint for loading extensions. Cancellation applies before
+admission. The host waits for WebView2 to finish installation.
+
+The `--browser-policy` maintained smoke checks an extension content script on
+a synthetic page, overlay sizing and restoration, native defaults/readback,
 profile sharing and isolation, conflicting and failed creation rollback,
 retirement, concurrent reservation and revoked-caller cleanup. Run it in managed
 and freshly published NativeAOT modes. Settings readback does not establish

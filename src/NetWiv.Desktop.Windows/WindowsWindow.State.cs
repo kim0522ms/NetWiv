@@ -13,6 +13,25 @@ internal sealed partial class WindowsWindow : IWindowFeaturesHost
     private const uint MinimizeBox = 0x00020000;
     private const uint MaximizeBox = 0x00010000;
     private bool _fullscreen;
+    private bool _overlayTitleBar;
+
+    [LibraryImport("user32.dll")]
+    private static partial int GetSystemMetricsForDpi(int index, uint dpi);
+
+    private int OverlayHeight => _overlayTitleBar && (CurrentStyle & Caption) == Caption
+        ? GetSystemMetricsForDpi(4, Dpi) : 0; // SM_CYCAPTION
+
+    private unsafe nint OverlayClientArea(nuint wParam, nint lParam)
+    {
+        // NCCALCSIZE_PARAMS starts with the proposed RECT. Preserve Win32 resize
+        // borders and menu layout, returning only the caption strip to the app.
+        var bounds = (Rect*)lParam;
+        int top = bounds->Top;
+        int height = OverlayHeight;
+        NativeMethods.DefWindowProc(Handle, 0x0083, wParam, lParam);
+        bounds->Top = Math.Max(top, bounds->Top - height);
+        return 0;
+    }
     private WindowPlacement _normalPlacement;
     private uint _normalStyle;
     private double? _minimumWidth, _minimumHeight, _maximumWidth, _maximumHeight;
@@ -31,6 +50,7 @@ internal sealed partial class WindowsWindow : IWindowFeaturesHost
     {
         var bounds = new Rect { Right = Pixels(width, Dpi), Bottom = Pixels(height, Dpi) };
         NativeMethods.Check(NativeMethods.AdjustWindowRectExForDpi(ref bounds, CurrentStyle, NativeMethods.GetMenu(Handle) != 0, CurrentExtendedStyle, Dpi));
+        bounds.Top += OverlayHeight;
         return bounds;
     }
 
@@ -97,11 +117,20 @@ internal sealed partial class WindowsWindow : IWindowFeaturesHost
         }
     }
 
-    private void SetDecorationsNative(bool value)
+    private void SetDecorationsNative(bool value, bool overlay = false)
     {
-        uint style = _fullscreen ? _normalStyle : CurrentStyle;
-        style = value ? style | Caption : style & ~Caption;
-        if (_fullscreen) _normalStyle = style; else ChangeStyle(style);
+        uint original = _fullscreen ? _normalStyle : CurrentStyle;
+        uint style = value ? original | Caption : original & ~Caption;
+        bool previous = _overlayTitleBar;
+        _overlayTitleBar = overlay;
+        if (_fullscreen) { _normalStyle = style; return; }
+        try { ChangeStyle(style); }
+        catch
+        {
+            _overlayTitleBar = previous;
+            ChangeStyle(original);
+            throw;
+        }
     }
 
     private void SetResizableNative(bool value)

@@ -754,6 +754,7 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
             try
             {
                 if (message == 0x0021 && !host.FocusOwner.FocusableNative) return 3; // MA_NOACTIVATE
+                if (message == 0x0083 && lParam != 0 && host.OverlayHeight > 0) return host.OverlayClientArea(wParam, lParam);
                 if (host.CompositionMessage(message, wParam, lParam, out nint compositionResult)) return compositionResult;
                 if (message == 0x0005)
                 {

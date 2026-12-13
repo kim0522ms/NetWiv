@@ -84,3 +84,33 @@ internal sealed partial class ClearBrowsingDataCompletedHandler(Action<int> comp
 {
     public int Invoke(int errorCode) { using var execution = UiExecutionContext.Suppress(); completed(errorCode); return 0; }
 }
+
+// ICoreWebView2Profile3 through ICoreWebView2Profile7, through AddBrowserExtension.
+[GeneratedComInterface, Guid("7b4c7906-a1aa-4cb4-b723-db09f813d541")]
+internal partial interface IProfile7 : IProfile2
+{
+    [PreserveSig] int GetPreferredTrackingPreventionLevel(out int value);
+    [PreserveSig] int SetPreferredTrackingPreventionLevel(int value);
+    [PreserveSig] int SetPermissionState(int kind, nint origin, int state, nint handler);
+    [PreserveSig] int GetNonDefaultPermissionSettings(nint handler);
+    [PreserveSig] int GetCookieManager(out nint manager);
+    [PreserveSig] int GetIsPasswordAutosaveEnabled(out int value);
+    [PreserveSig] int SetIsPasswordAutosaveEnabled(int value);
+    [PreserveSig] int GetIsGeneralAutofillEnabled(out int value);
+    [PreserveSig] int SetIsGeneralAutofillEnabled(int value);
+    [PreserveSig] int AddBrowserExtension([MarshalAs(UnmanagedType.LPWStr)] string folder, IAddExtensionHandler handler);
+}
+
+[GeneratedComInterface, Guid("df1aab27-82b9-4ab6-aae8-017a49398c14")]
+internal partial interface IAddExtensionHandler { [PreserveSig] int Invoke(int errorCode, nint result); }
+
+[GeneratedComClass]
+internal sealed partial class AddExtensionHandler(Action<int, nint> completed) : IAddExtensionHandler
+{
+    public int Invoke(int errorCode, nint result)
+    {
+        using var execution = UiExecutionContext.Suppress();
+        completed(errorCode, result);
+        return 0;
+    }
+}

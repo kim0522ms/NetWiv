@@ -36,6 +36,37 @@ internal static partial class Program
             {
                 var defaults = await session.CreateWindowAsync(Window("policy-default"), Options());
                 await AssertPolicies(defaults.WebView, true, true);
+                await CheckTitleBarOverlay(defaults);
+                var extension = Path.Combine(root, "fixture-extension");
+                Directory.CreateDirectory(extension);
+                File.WriteAllText(Path.Combine(extension, "manifest.json"), """
+                    {"manifest_version":3,"name":"Policy fixture","version":"1.0","content_scripts":[
+                      {"matches":["https://netwiv.localhost/*"],"js":["probe.js"],"run_at":"document_end"}
+                    ]}
+                    """);
+                File.WriteAllText(Path.Combine(extension, "probe.js"), "document.documentElement.dataset.fixture='loaded';");
+                await PolicyReject<NotSupportedException>(async () => await defaults.WebView.AddBrowserExtensionAsync(extension));
+                var extensionView = await session.CreateWindowAsync(Window("extension") with { Visible = true },
+                    new WebViewOptions
+                    {
+                        Context = Context("extension", false) with { BrowserExtensionsEnabled = true, FluentScrollbars = true },
+                        ResourceHandler = (_, _) => ValueTask.FromResult(new ResourceResponse(200, "text/html",
+                            "<!doctype html><title>extension</title><body style='height:300vh'>Synthetic content</body>"u8.ToArray()))
+                    });
+                await extensionView.WebView.AddBrowserExtensionAsync(extension);
+                await extensionView.WebView.NavigateAsync(new Uri(session.LocalAssetBase, "probe.html"));
+                using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+                {
+                    await ScriptEvaluationSmoke.Ready(extensionView.WebView, "extension", timeout.Token);
+                    while (true)
+                    {
+                        var loaded = await extensionView.WebView.EvaluateScriptAsync(
+                            "location.pathname==='/probe.html' && document.documentElement.dataset.fixture==='loaded' && document.documentElement.scrollHeight > innerHeight", timeout.Token);
+                        if (loaded.GetBoolean()) break;
+                        await Task.Delay(40, timeout.Token);
+                    }
+                }
+                await extensionView.CloseAsync();
                 var environment = Context("engine", false) with { BrowserExtensionsEnabled = true, FluentScrollbars = true };
                 var restricted = await session.CreateWindowAsync(Window("policy-engine") with { ExcludeFromCapture = true },
                     Options(environment) with { JavaScriptEnabled = false });

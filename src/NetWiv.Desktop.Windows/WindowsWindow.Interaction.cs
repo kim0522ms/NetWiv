@@ -222,9 +222,8 @@ internal sealed partial class WindowsWindow : IWindowInteractionHost
     public ValueTask SetVisibleOnAllWorkspacesAsync(bool visible) => throw new NotSupportedException("Windows has no supported public API to pin this window across virtual desktops.");
     public ValueTask SetTitleBarStyleAsync(WindowTitleBarStyle style) => OnUi(() =>
     {
-        if (style == WindowTitleBarStyle.Overlay) throw new NotSupportedException("Windows title-bar overlay requires an application-owned non-client layout.");
         if (!Enum.IsDefined(style)) throw new ArgumentOutOfRangeException(nameof(style));
-        SetDecorationsNative(style == WindowTitleBarStyle.Default);
+        SetDecorationsNative(style != WindowTitleBarStyle.Hidden, style == WindowTitleBarStyle.Overlay);
         QueueWindowEvent(WindowEventKind.GeometryChanged);
     });
     public ValueTask SetOwnerAsync(IWindowHost? owner) => OnUi(() =>

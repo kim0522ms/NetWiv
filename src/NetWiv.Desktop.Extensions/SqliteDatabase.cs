@@ -27,7 +27,10 @@ public sealed record SqliteMigration(long Version, string Description, string Sq
 /// <summary>Serialized off-thread SQLite C ABI operations. SQL cannot attach another database or control host-owned transactions.</summary>
 public sealed class SqliteDatabase : IAsyncDisposable
 {
-    private const string History = "__netwiv_migrations";
+    private static readonly string[] Histories = [
+        "__" + PersistentIdentity.Original.ToLowerInvariant() + "_migrations",
+        "__appweb_migrations"
+    ];
     private readonly SemaphoreSlim gate = new(1);
     private readonly int maximumBytes;
     private readonly int maximumRows;
@@ -91,20 +94,32 @@ public sealed class SqliteDatabase : IAsyncDisposable
         }
         return RunAsync(() => Transaction(() =>
         {
-            HostSql($"CREATE TABLE IF NOT EXISTS {History} (version INTEGER PRIMARY KEY, description TEXT NOT NULL, checksum TEXT NOT NULL)", cancellation);
-            var history = HostQuery(new($"SELECT version, description, checksum FROM {History} ORDER BY version"), cancellation);
-            if (history.Count > snapshot.Length) throw new InvalidOperationException("Applied migrations are missing from the registered history.");
-            for (var index = 0; index < history.Count; index++)
+            // Both pre-transition binaries must see a complete prefix on downgrade.
+            // Validate both histories before applying any SQL. Never replay the longer prefix.
+            var counts = new int[Histories.Length];
+            for (int i = 0; i < Histories.Length; i++)
             {
-                var item = snapshot[index];
-                if (history[index]["version"].Integer != item.Version || history[index]["description"].Text != item.Description || history[index]["checksum"].Text != Checksum(item))
-                    throw new InvalidOperationException("The registered migration history differs from the database.");
+                var name = Histories[i];
+                HostSql($"CREATE TABLE IF NOT EXISTS main.{name} (version INTEGER PRIMARY KEY, description TEXT NOT NULL, checksum TEXT NOT NULL)", cancellation);
+                var history = HostQuery(new($"SELECT version, description, checksum FROM main.{name} ORDER BY version"), cancellation);
+                if (history.Count > snapshot.Length) throw new InvalidOperationException("Applied migrations are missing from the registered history.");
+                for (int index = 0; index < history.Count; index++)
+                {
+                    var item = snapshot[index];
+                    if (history[index]["version"].Integer != item.Version || history[index]["description"].Text != item.Description || history[index]["checksum"].Text != Checksum(item))
+                        throw new InvalidOperationException("The registered migration history differs from the database.");
+                }
+                counts[i] = history.Count;
             }
-            foreach (var migration in snapshot.Skip(history.Count))
+            var applied = counts.Max();
+            for (int index = counts.Min(); index < snapshot.Length; index++)
             {
-                ExecuteScript(migration.Sql, cancellation);
-                HostCommand(new($"INSERT INTO {History} (version, description, checksum) VALUES (?1,?2,?3)",
-                    [SqliteValue.From(migration.Version), SqliteValue.From(migration.Description), SqliteValue.From(Checksum(migration))]), cancellation);
+                var migration = snapshot[index];
+                if (index >= applied) ExecuteScript(migration.Sql, cancellation);
+                for (int i = 0; i < Histories.Length; i++)
+                    if (index >= counts[i])
+                        HostCommand(new($"INSERT INTO main.{Histories[i]} (version, description, checksum) VALUES (?1,?2,?3)",
+                            [SqliteValue.From(migration.Version), SqliteValue.From(migration.Description), SqliteValue.From(Checksum(migration))]), cancellation);
             }
             return true;
         }, cancellation), cancellation);
@@ -309,8 +324,11 @@ public sealed class SqliteDatabase : IAsyncDisposable
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static int Authorize(nint user, int action, nint first, nint second, nint db, nint trigger) =>
         action is 19 or 22 or 24 or 25 or 32 ||
-        string.Equals(Marshal.PtrToStringUTF8(first), History, StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(Marshal.PtrToStringUTF8(second), History, StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        IsHistory(first) || IsHistory(second) ? 1 : 0;
+
+    private static bool IsHistory(nint name) =>
+        name != 0 && Histories.Contains(Marshal.PtrToStringUTF8(name), StringComparer.OrdinalIgnoreCase);
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static int AuthorizeReadOnly(nint user, int action, nint first, nint second, nint db, nint trigger) =>
         action is 20 or 21 or 31 or 33 ? 0 : 1;

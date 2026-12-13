@@ -73,7 +73,8 @@ Windows x64, Linux x64 X11/Wayland, macOS 12+ arm64의 기존 범위를 따른�
 macOS x64 공식 지원, 모바일, 배포 notarization 범위 확장은 포함하지 않는다.
 이 항목들은 향후 과제나 교체 완료의 blocker로 추가하지 않는다.
 이미 있는 signing/packaging 기능은 유지한다.
-자동·수동 앱 업데이트는 [P0](12-implementation-priorities.ko.md)로 진행한다.
+자동·수동 업데이트의 설치 실행 이후 남은 작업과 화이트라벨 전환 시 데이터 보존은
+[구현 우선순위](12-implementation-priorities.ko.md)에서 다룬다.
 
 이 설계가 다루는 “모든 Tauri 툴체인”은 NetWiv 제품·빌드·SDK·참조 구현으로
 연결되는 전체 의존 경로다. 관련 없는 Tauri 조직의 모든 저장소를 새 제품으로

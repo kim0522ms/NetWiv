@@ -17,6 +17,7 @@ public sealed class DesktopUpdater
     private readonly Uri feed;
     private readonly string publicKey;
     private readonly string cache;
+    private readonly string? originalCache;
     private readonly Action<string> launch;
     private readonly SemaphoreSlim operation = new(1, 1);
     private volatile UpdateRelease? available;
@@ -26,10 +27,11 @@ public sealed class DesktopUpdater
     public DesktopUpdater(string applicationId, Version currentVersion, Uri feed, string publicKeyPem)
         : this(applicationId, currentVersion, feed, publicKeyPem, Client,
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
-                Environment.SpecialFolderOption.Create), "NetWiv", "Updates"), Launch) { }
+                Environment.SpecialFolderOption.Create), PersistentIdentity.Neutral, "Updates"), Launch,
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), PersistentIdentity.Original, "Updates")) { }
 
     internal DesktopUpdater(string applicationId, Version currentVersion, Uri feed, string publicKeyPem,
-        HttpClient client, string cache, Action<string> launch)
+        HttpClient client, string cache, Action<string> launch, string? originalCache = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(applicationId);
         ArgumentNullException.ThrowIfNull(currentVersion);
@@ -43,6 +45,7 @@ public sealed class DesktopUpdater
         this.client = client;
         if (!Path.IsPathFullyQualified(cache)) throw new InvalidOperationException("A local update directory is required.");
         this.cache = cache;
+        this.originalCache = originalCache;
         this.launch = launch;
     }
 
@@ -131,16 +134,37 @@ public sealed class DesktopUpdater
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".part";
         try
         {
-            if (new FileInfo(path) is { Exists: true } cached && cached.Length == release.Size)
+            var previous = originalCache is null ? null : Path.Combine(originalCache, Path.GetFileName(path));
+            if (await MatchesAsync(path).ConfigureAwait(false) ||
+                (previous is not null && await ImportAsync(previous).ConfigureAwait(false)))
             {
-                using var file = File.OpenRead(path);
-                var digest = await SHA256.HashDataAsync(file, token).ConfigureAwait(false);
-                if (Convert.ToHexString(digest).Equals(release.Sha256, StringComparison.OrdinalIgnoreCase))
+                downloaded = release;
+                StatusChanged?.Invoke(new(UpdateState.Downloaded, release, release.Size));
+                return;
+            }
+
+            async Task<bool> MatchesAsync(string candidate)
+            {
+                if (new FileInfo(candidate) is not { Exists: true } file || file.Length != release.Size) return false;
+                using var input = File.OpenRead(candidate);
+                var digest = await SHA256.HashDataAsync(input, token).ConfigureAwait(false);
+                return Convert.ToHexString(digest).Equals(release.Sha256, StringComparison.OrdinalIgnoreCase);
+            }
+
+            async Task<bool> ImportAsync(string candidate)
+            {
+                if (new FileInfo(candidate) is not { Exists: true } file || file.Length != release.Size) return false;
+                using (var input = File.OpenRead(candidate))
+                await using (var copy = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
+                    await input.CopyToAsync(copy, token).ConfigureAwait(false);
+                if (!await MatchesAsync(temporary).ConfigureAwait(false))
                 {
-                    downloaded = release;
-                    StatusChanged?.Invoke(new(UpdateState.Downloaded, release, release.Size));
-                    return;
+                    File.Delete(temporary);
+                    return false;
                 }
+                token.ThrowIfCancellationRequested();
+                File.Move(temporary, path, true);
+                return true;
             }
             StatusChanged?.Invoke(new(UpdateState.Downloading, release));
             using var response = await client.GetAsync(release.Url, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);

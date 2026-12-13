@@ -19,49 +19,75 @@ public sealed partial class SingleInstanceSession : IAsyncDisposable, IDesktopLi
 {
     internal const int MaximumFrame = 64 * 1024;
     private static readonly UTF8Encoding Utf8 = new(false, true);
-    private readonly FileStream _presence;
+    private readonly FileStream[] _presence;
     private readonly CancellationTokenSource _stop = new();
     private readonly Channel<LaunchActivation> _activations = Channel.CreateBounded<LaunchActivation>(new BoundedChannelOptions(32)
-    { SingleWriter = true, FullMode = BoundedChannelFullMode.Wait });
+    { FullMode = BoundedChannelFullMode.Wait });
     private readonly string _pipeName;
     private readonly Task _listener;
     private readonly object _disposeGate = new();
     private Task? _disposeTask;
 
-    private SingleInstanceSession(FileStream presence, string pipeName, NamedPipeServerStream server)
-    { _presence = presence; _pipeName = pipeName; _listener = Listen(server); }
+    private SingleInstanceSession(FileStream[] presence, string[] names, NamedPipeServerStream[] servers)
+    {
+        _presence = presence;
+        _pipeName = names[0];
+        _listener = Task.WhenAll(Listen(names[0], servers[0]), Listen(names[1], servers[1]));
+    }
 
     public static async Task<InstanceAdmission> StartOrForwardAsync(DesktopAppIdentity identity, LaunchActivation activation,
         string? stateDirectory = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var payload = Encode(activation);
-        var (pipeName, hash) = PipeIdentity(identity.Identifier, CurrentUserScope());
-        if (!OperatingSystem.IsWindows()) ValidateUnixPipePath(pipeName, Path.GetTempPath());
-        var root = stateDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NetWiv", "instances");
-        if (!Path.IsPathFullyQualified(root)) throw new ArgumentException("Instance state directory must be absolute.", nameof(stateDirectory));
-        if (!OperatingSystem.IsWindows())
+        var user = CurrentUserScope();
+        string[] brands = [PersistentIdentity.Original, PersistentIdentity.Neutral];
+        var keys = brands.Select(brand => PipeIdentity(identity.Identifier, user, brand)).ToArray();
+        var names = keys.Select(key => key.Name).ToArray();
+        var locks = new string[2];
+        for (int i = 0; i < keys.Length; i++)
         {
-            const UnixFileMode privateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
-            if (!Directory.Exists(root)) Directory.CreateDirectory(root, privateMode);
-            if ((File.GetUnixFileMode(root) & ~privateMode) != 0) throw new UnauthorizedAccessException("Instance state directory must be private to the current user.");
+            if (!OperatingSystem.IsWindows()) ValidateUnixPipePath(names[i], Path.GetTempPath());
+            var root = stateDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), brands[i], "instances");
+            if (!Path.IsPathFullyQualified(root)) throw new ArgumentException("Instance state directory must be absolute.", nameof(stateDirectory));
+            if (!OperatingSystem.IsWindows())
+            {
+                const UnixFileMode privateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+                if (!Directory.Exists(root)) Directory.CreateDirectory(root, privateMode);
+                if ((File.GetUnixFileMode(root) & ~privateMode) != 0) throw new UnauthorizedAccessException("Instance state directory must be private to the current user.");
+            }
+            else Directory.CreateDirectory(root);
+            locks[i] = Path.Combine(root, keys[i].Hash + ".lock");
         }
-        else Directory.CreateDirectory(root);
         var options = new FileStreamOptions { Mode = FileMode.OpenOrCreate, Access = FileAccess.ReadWrite, Share = FileShare.None };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        var lockPath = Path.Combine(root, hash + ".lock");
-        FileStream presence;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        // Acquire in a fixed order, then listen on both pre-transition pipe names.
+        // A busy second lock must release the first before forwarding to the old primary.
         while (true)
         {
             timeout.Token.ThrowIfCancellationRequested();
-            try { presence = new FileStream(lockPath, options); break; }
-            catch (IOException) { }
+            var handles = new FileStream[2];
+            var servers = new NamedPipeServerStream[2];
+            int index = 0;
+            try
+            {
+                for (; index < locks.Length; index++)
+                    handles[index] = new FileStream(locks[index], options);
+                cancellationToken.ThrowIfCancellationRequested();
+                for (int i = 0; i < names.Length; i++) servers[i] = NewServer(names[i]);
+                return new(new SingleInstanceSession(handles, names, servers), false);
+            }
+            catch (Exception error)
+            {
+                foreach (var server in servers) server?.Dispose();
+                foreach (var file in handles) file?.Dispose();
+                if (error is not IOException || index == locks.Length) throw;
+            }
 
-            using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-            // A terminating primary can lose its pipe before the OS releases its lock.
-            // Recheck ownership only before connecting, never replay a sent activation.
+            using var client = new NamedPipeClientStream(".", names[index], PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            // Retry only before connecting, never replay a sent activation.
             try { await client.ConnectAsync(100, timeout.Token).ConfigureAwait(false); }
             catch (TimeoutException) { continue; }
             await client.WriteAsync(payload, timeout.Token).ConfigureAwait(false);
@@ -70,21 +96,17 @@ public sealed partial class SingleInstanceSession : IAsyncDisposable, IDesktopLi
             if (acknowledgement[0] != 1) throw new IOException("The primary instance could not admit this activation.");
             return new(null, true);
         }
-        try
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var server = NewServer(pipeName);
-            return new(new SingleInstanceSession(presence, pipeName, server), false);
-        }
-        catch { presence.Dispose(); throw; }
     }
 
     private static NamedPipeServerStream NewServer(string name) => new(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
         PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
     internal static (string Name, string Hash) PipeIdentity(string identifier, string user)
+        => PipeIdentity(identifier, user, PersistentIdentity.Original);
+
+    private static (string Name, string Hash) PipeIdentity(string identifier, string user, string brand)
     {
-        var digest = SHA256.HashData(Encoding.UTF8.GetBytes("NetWiv.SingleInstance.v1\0" + identifier + "\0" + user));
+        var digest = SHA256.HashData(Encoding.UTF8.GetBytes(brand + ".SingleInstance.v1\0" + identifier + "\0" + user));
         var compact = Convert.ToBase64String(digest.AsSpan(0, 16)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         return ("nw1-" + compact, Convert.ToHexString(digest));
     }
@@ -112,7 +134,7 @@ public sealed partial class SingleInstanceSession : IAsyncDisposable, IDesktopLi
 
     public IAsyncEnumerable<LaunchActivation> Activations(CancellationToken cancellationToken = default) => _activations.Reader.ReadAllAsync(cancellationToken);
 
-    private async Task Listen(NamedPipeServerStream first)
+    private async Task Listen(string name, NamedPipeServerStream first)
     {
         var server = first;
         try
@@ -136,10 +158,10 @@ public sealed partial class SingleInstanceSession : IAsyncDisposable, IDesktopLi
                 }
                 catch (Exception error) when (error is IOException or InvalidDataException or OperationCanceledException or DecoderFallbackException or ArgumentException) { }
                 server.Dispose();
-                if (!_stop.IsCancellationRequested) server = NewServer(_pipeName);
+                if (!_stop.IsCancellationRequested) server = NewServer(name);
             }
         }
-        finally { server.Dispose(); _activations.Writer.TryComplete(); }
+        finally { server.Dispose(); }
     }
 
     internal static byte[] Encode(LaunchActivation activation)
@@ -206,7 +228,12 @@ public sealed partial class SingleInstanceSession : IAsyncDisposable, IDesktopLi
     {
         _stop.Cancel();
         try { await _listener.ConfigureAwait(false); }
-        finally { _presence.Dispose(); _stop.Dispose(); }
+        finally
+        {
+            _activations.Writer.TryComplete();
+            foreach (var handle in _presence) handle.Dispose();
+            _stop.Dispose();
+        }
     }
 
     [LibraryImport("libc", EntryPoint = "geteuid")]

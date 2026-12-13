@@ -17,10 +17,18 @@ public interface IUserRegistrationStore
 public sealed class UserRegistrationStore : IUserRegistrationStore
 {
     private readonly string _stateDirectory;
+    private readonly string? _originalDirectory;
     private readonly string _registryPrefix;
+    private string? _receiptPath;
     public UserRegistrationStore(string? stateDirectory = null, string windowsRegistryPrefix = "")
     {
-        _stateDirectory = Path.GetFullPath(stateDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NetWiv", "registration"));
+        if (stateDirectory is null)
+        {
+            var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            _originalDirectory = Path.Combine(root, PersistentIdentity.Original, "registration");
+            stateDirectory = Path.Combine(root, PersistentIdentity.Neutral, "registration");
+        }
+        _stateDirectory = Path.GetFullPath(stateDirectory);
         if (windowsRegistryPrefix.Any(c => c is '\0' or '|' or '\r' or '\n') || windowsRegistryPrefix.StartsWith('\\'))
             throw new ArgumentException("Registry prefix must be an HKCU-relative key.", nameof(windowsRegistryPrefix));
         _registryPrefix = windowsRegistryPrefix.TrimEnd('\\');
@@ -28,16 +36,38 @@ public sealed class UserRegistrationStore : IUserRegistrationStore
 
     public IDisposable AcquireLock()
     {
+        if (_originalDirectory is null) return LockDirectory(_stateDirectory);
+        var first = LockDirectory(_originalDirectory);
+        try
+        {
+            var locks = new RegistrationLocks(first, LockDirectory(_stateDirectory));
+            _receiptPath = null;
+            return locks;
+        }
+        catch { first.Dispose(); throw; }
+    }
+
+    private sealed class RegistrationLocks(FileStream first, FileStream second) : IDisposable
+    {
+        public void Dispose()
+        {
+            try { second.Dispose(); }
+            finally { first.Dispose(); }
+        }
+    }
+
+    private static FileStream LockDirectory(string directory)
+    {
         if (!OperatingSystem.IsWindows())
         {
             const UnixFileMode privateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
-            if (!Directory.Exists(_stateDirectory)) Directory.CreateDirectory(_stateDirectory, privateMode);
-            if ((File.GetUnixFileMode(_stateDirectory) & ~privateMode) != 0) throw new UnauthorizedAccessException("Registration state directory must be private to the current user.");
+            if (!Directory.Exists(directory)) Directory.CreateDirectory(directory, privateMode);
+            if ((File.GetUnixFileMode(directory) & ~privateMode) != 0) throw new UnauthorizedAccessException("Registration state directory must be private to the current user.");
         }
-        else Directory.CreateDirectory(_stateDirectory);
+        else Directory.CreateDirectory(directory);
         var options = new FileStreamOptions { Mode = FileMode.OpenOrCreate, Access = FileAccess.ReadWrite, Share = FileShare.None };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        return new FileStream(Path.Combine(_stateDirectory, "registration.lock"), options);
+        return new FileStream(Path.Combine(directory, "registration.lock"), options);
     }
 
     public byte[]? Read(string address)
@@ -83,7 +113,14 @@ public sealed class UserRegistrationStore : IUserRegistrationStore
             var name = address[6..];
             if (name.Length == 0 || name.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '.' and not '-'))
                 throw new ArgumentException("Invalid registration state address.");
-            return Path.Combine(_stateDirectory, name);
+            var current = Path.Combine(_stateDirectory, name);
+            if (_originalDirectory is null) return current;
+            if (_receiptPath is not null && Path.GetFileName(_receiptPath) == name) return _receiptPath;
+            var original = Path.Combine(_originalDirectory, name);
+            if (!File.Exists(original)) return current;
+            if (File.Exists(current)) throw new IOException("Conflicting registration receipts. Resolve ownership before modifying the registration.");
+            // Keep the original receipt in place, under both locks, including on rollback.
+            return _receiptPath = original;
         }
         if (!address.StartsWith("file:", StringComparison.Ordinal) || !Path.IsPathFullyQualified(address[5..]))
             throw new ArgumentException("Invalid registration file address.");

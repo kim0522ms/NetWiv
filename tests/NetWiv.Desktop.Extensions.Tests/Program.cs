@@ -607,7 +607,15 @@ static async Task SqliteMigrations()
     await ThrowsAsync<InvalidOperationException>(() => database.ApplyMigrationsAsync([new(1, "changed", migrations[0].Sql)]));
     await ThrowsAsync<InvalidOperationException>(() => database.ApplyMigrationsAsync([migrations[0], new(2, "bad", "CREATE TABLE rolled_back(id INTEGER); COMMIT;")]));
     Check((await database.QueryAsync(new("SELECT count(*) AS count FROM sqlite_master WHERE name='rolled_back'")))[0]["count"].Integer == 0, "Failed migration escaped rollback.");
-    await ThrowsAsync<InvalidOperationException>(() => database.ExecuteAsync(new("DELETE FROM __netwiv_migrations")));
+    foreach (var table in new[] { "__netwiv_migrations", "__appweb_migrations" })
+    {
+        Check((await database.QueryAsync(new($"SELECT count(*) AS count FROM {table}")))[0]["count"].Integer == 1,
+            "Both publication modes must see the same applied history.");
+        await ThrowsAsync<InvalidOperationException>(() => database.ExecuteAsync(new($"DELETE FROM {table}")));
+    }
+    await database.ApplyMigrationsAsync([migrations[0], new(2, "append", "INSERT INTO data VALUES('second');")]);
+    Check((await database.QueryAsync(new("SELECT count(*) AS count FROM data")))[0]["count"].Integer == 2,
+        "A new migration should run once after a rolled-back attempt.");
 }
 
 static async Task SqliteLimits()

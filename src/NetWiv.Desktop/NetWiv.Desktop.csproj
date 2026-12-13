@@ -11,6 +11,8 @@
     <InternalsVisibleTo Include="NetWiv.Desktop.Linux" />
     <InternalsVisibleTo Include="NetWiv.Desktop.MacOS" />
     <InternalsVisibleTo Include="NetWiv.Desktop.Services" />
+    <InternalsVisibleTo Include="NetWiv.Desktop.Extensions" />
+    <InternalsVisibleTo Include="NetWiv.Desktop.Integration" />
     <InternalsVisibleTo Include="NetWiv.Desktop.Windows" />
   </ItemGroup>
 </Project>

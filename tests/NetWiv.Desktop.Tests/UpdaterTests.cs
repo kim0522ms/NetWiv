@@ -40,6 +40,24 @@ internal static class UpdaterTests
             var extension = OperatingSystem.IsWindows() ? ".exe" : OperatingSystem.IsMacOS() ? ".dmg" : ".deb";
             var release = new UpdateRelease("test", UpdateRelease.HostRid, new Version(2, 0),
                 new Uri("https://example.invalid/package" + extension), 3, Convert.ToHexString(SHA256.HashData(server.Package)));
+            if (automatic)
+            {
+                server.Feed = release.Sign(key);
+                var previous = directory.CreateSubdirectory("old");
+                var target = directory.CreateSubdirectory("current");
+                var name = Convert.ToHexString(SHA256.HashData("test"u8)) + extension;
+                foreach (var valid in new[] { false, true })
+                {
+                    File.WriteAllBytes(Path.Combine(previous.FullName, name), valid ? server.Package : [9, 9, 9]);
+                    var migrated = new DesktopUpdater("test", new Version(1, 0), new Uri("https://example.invalid/feed"),
+                        key.ExportSubjectPublicKeyInfoPem(), client, target.FullName, _ => { }, previous.FullName);
+                    migrated.CheckForUpdatesAsync().GetAwaiter().GetResult();
+                    if (server.Downloads != 1 || !File.ReadAllBytes(Path.Combine(target.FullName, name)).SequenceEqual(server.Package))
+                        throw new Exception("Previous cache import must verify content before reuse.");
+                    File.Delete(Path.Combine(target.FullName, name));
+                }
+                server.Downloads = 0;
+            }
             var launches = 0;
             DesktopSession? running = null;
             var updater = new DesktopUpdater("test", new Version(1, 0), new Uri("https://example.invalid/feed"),

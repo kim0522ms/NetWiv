@@ -260,7 +260,9 @@ internal static class Program
 
         // Model a dead listener whose exclusive file handle outlives the pipe.
         Task<InstanceAdmission> pending;
-        using (File.Open(Directory.GetFiles(state, "*.lock").Single(), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        var aliases = Directory.GetFiles(state, "*.lock");
+        Assert(aliases.Length == 2);
+        using (File.Open(aliases[0], FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
             pending = SingleInstanceSession.StartOrForwardAsync(identity, new([], root), state);
             Assert(!pending.IsCompleted);

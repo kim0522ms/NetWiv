@@ -39,7 +39,7 @@ public sealed partial class LinuxDesktopBackend : IDesktopBackend
         _context = context;
         _loop = Native.g_main_loop_new(Native.g_main_context_default(), 0);
         _root = GCHandle.ToIntPtr(GCHandle.Alloc(this));
-        Dispatcher = new QueuedUiDispatcher(Wake);
+        Dispatcher = new QueuedUiDispatcher(Wake) { RequestApplicationStop = RequestStop };
         Dispatcher.Faulted += Fail;
         _running = true;
         try

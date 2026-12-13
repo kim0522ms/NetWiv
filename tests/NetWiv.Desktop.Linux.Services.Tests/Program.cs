@@ -7,6 +7,7 @@ using NetWiv.Desktop.Linux;
 using NetWiv.Desktop.Services;
 
 if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException("Run these native service checks on Linux.");
+if (args.Contains("--x11-panel")) { X11PanelChecks.Run(); return; }
 if (args.Contains("--images")) { LinuxImageChecks.Run(); return; }
 if (args.Contains("--exclude-clipboard") && args.Contains("--synthetic-guest-clipboard"))
     throw new ArgumentException("Clipboard exclusion cannot be combined with the synthetic clipboard writer.");

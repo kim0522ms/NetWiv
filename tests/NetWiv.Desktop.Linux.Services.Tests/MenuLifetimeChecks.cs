@@ -77,6 +77,10 @@ internal static partial class MenuLifetimeChecks
             menus.ReleaseDetached(first, one);
             RejectAttached(second, two);
             check(true, "AppIndicator graph preparation failure preserves old root pin and successful update transfers ownership");
+            tray.Update("");
+            check(menus.NativeReferenceCount == baseline.references, "Removing an AppIndicator menu releases its native root");
+            tray.Update("", second);
+            RejectAttached(second, two);
         }
         menus.ReleaseDetached(second, two);
         check(menus.RetainedNodeCount == baseline.nodes && menus.NativeReferenceCount == baseline.references, "AppIndicator disposal releases native menu root pin");

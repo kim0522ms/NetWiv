@@ -6,6 +6,7 @@ namespace NetWiv.Desktop.Services;
 internal sealed class LinuxMenuDriver(IUiDispatcher dispatcher, Action<MenuSnapshot, long, nint>? showAbout = null) : IMenuDriver, IMenuActionDriver, IMenuPopupDriver, IApplicationMenuDriver
 {
     private readonly IUiDispatcher ui = dispatcher;
+    private readonly Action? requestStop = (dispatcher as QueuedUiDispatcher)?.RequestApplicationStop;
     private MenuSnapshot? applicationMenu;
     private void AttachDefault(INativeWindowHandle window)
     {
@@ -17,7 +18,8 @@ internal sealed class LinuxMenuDriver(IUiDispatcher dispatcher, Action<MenuSnaps
     private readonly HashSet<Popup> popups = [];
     public IReadOnlySet<MenuAction> SupportedActions { get; } = new HashSet<MenuAction>
     { MenuAction.Undo, MenuAction.Redo, MenuAction.Cut, MenuAction.Copy, MenuAction.Paste, MenuAction.SelectAll, MenuAction.Hide, MenuAction.Minimize, MenuAction.Maximize, MenuAction.Restore, MenuAction.CloseWindow }
-        .Concat(showAbout is null ? Array.Empty<MenuAction>() : new[] { MenuAction.About }).ToHashSet();
+        .Concat(showAbout is null ? Array.Empty<MenuAction>() : new[] { MenuAction.About })
+        .Concat(dispatcher is QueuedUiDispatcher { RequestApplicationStop: not null } ? new[] { MenuAction.Quit } : []).ToHashSet();
     public Action<long>? Activate { get; set; }
     public Action<nint>? WindowDestroyed { get; set; }
     public void Replace(IReadOnlyList<MenuAttachmentSnapshot> attachments)
@@ -124,7 +126,7 @@ internal sealed class LinuxMenuDriver(IUiDispatcher dispatcher, Action<MenuSnaps
             {
                 foreach (var entry in entries)
                 {
-                    if (entry.Options.Action != MenuAction.None && (!SupportedActions.Contains(entry.Options.Action) || window == 0 || entry.Submenu || entry.Separator))
+                    if (entry.Options.Action != MenuAction.None && (!SupportedActions.Contains(entry.Options.Action) || window == 0 && entry.Options.Action != MenuAction.Quit || entry.Submenu || entry.Separator))
                         throw new NotSupportedException("The GTK menu action requires a supported action on a window menu or popup item.");
                     var enabled = parentEnabled && entry.Options.Enabled;
                     var path = new CommandPath(parentPath, entry.Id);
@@ -306,6 +308,7 @@ internal sealed class LinuxMenuDriver(IUiDispatcher dispatcher, Action<MenuSnaps
         switch (state.Action)
         {
             case MenuAction.None: return;
+            case MenuAction.Quit: state.Driver.requestStop!(); return;
             case MenuAction.About: state.Driver.ShowAbout(state.Snapshot, state.Id, state.Window); return;
             case MenuAction.Hide: LinuxMenuNative.gtk_widget_hide(state.Window); return;
             case MenuAction.Minimize: LinuxMenuNative.gtk_window_iconify(state.Window); return;

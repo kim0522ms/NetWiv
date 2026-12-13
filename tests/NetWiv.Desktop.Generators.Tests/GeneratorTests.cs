@@ -14,7 +14,7 @@ public sealed partial class GeneratorTests
     [InlineData("public static int Run([Body, FromServices] System.ReadOnlyMemory<byte> body) => 1;", "NWD001")]
     [InlineData("public static T Run<T>(T args) => args;", "NWD001")]
     [InlineData("public static int Run(int args = 1) => args;", "NWD001")]
-    [InlineData("public static System.IO.Stream Run(System.IO.Stream args) => args;", "NWD001")]
+    [InlineData("public static System.IO.Stream Run(System.IO.Stream a, System.IO.Stream b) => a;", "NWD001")]
     [InlineData("public static int Run([Body] byte[] body) => 0;", "NWD001")]
     [InlineData("public static int Run([Body] System.ReadOnlyMemory<byte> a, [Body] System.ReadOnlyMemory<byte> b) => 0;", "NWD001")]
     [InlineData("public static int Run([Body] System.ReadOnlyMemory<byte> a, System.IO.Stream b) => 0;", "NWD001")]
@@ -170,10 +170,38 @@ public sealed partial class GeneratorTests
         using var schema = JsonDocument.Parse(contract.RootElement.GetProperty("schema").GetString()!);
         Assert.Equal("upload", schema.RootElement.GetProperty("endpoints")[0].GetProperty("kind").GetString());
         Assert.Equal("binary", schema.RootElement.GetProperty("endpoints")[0].GetProperty("body").GetProperty("type").GetString());
-        Assert.Contains(Run("""
-            using NetWiv.Desktop; using System.IO;
-            public static class C { [DesktopEndpoint("bad")] public static Stream Upload(bool args, Stream body) => body; }
-            """).Diagnostics, d => d.Id == "NWD001");
+    }
+
+    [Fact]
+    public void CombinesStreamedOrBufferedUploadsWithBothStreamingResponses()
+    {
+        var result = Run("""
+            using NetWiv.Desktop; using System; using System.IO; using System.Threading.Tasks;
+            using System.Collections.Generic;
+            public static class C {
+                [DesktopEndpoint("echo")] public static Stream Echo(bool flag, Stream body) => body;
+                [DesktopEndpoint("sizes")] public static async IAsyncEnumerable<int> Sizes(Stream body) { await Task.Yield(); yield return 1; }
+                [DesktopEndpoint("buffer")] public static ValueTask<Stream> Buffer([Body] ReadOnlyMemory<byte> bytes) => ValueTask.FromResult<Stream>(new MemoryStream(bytes.ToArray()));
+                [DesktopEndpoint("count")] public static async IAsyncEnumerable<int> Count([Body] ReadOnlyMemory<byte> bytes) { await Task.Yield(); yield return bytes.Length; }
+            }
+            """);
+        Assert.Empty(result.Diagnostics);
+        Assert.DoesNotContain(result.Compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var source = result.Sources.Single(s => s.Contains("class DesktopEndpoints", StringComparison.Ordinal));
+        foreach (var api in new[] { "AddUploadBinary", "AddBodyBinary", "AddUploadStream", "AddBodyStream" })
+            Assert.Contains(api + "<", source);
+        using var contract = Contract(result);
+        var ts = contract.RootElement.GetProperty("typescript").GetString();
+        Assert.Contains("defineUploadBinaryEndpoint<boolean>", ts);
+        Assert.Contains("defineUploadStreamEndpoint<Record<string, never>, number>", ts);
+        Assert.Contains("client.uploadBinary(", ts);
+        Assert.Contains("client.uploadStream(", ts);
+        using var schema = JsonDocument.Parse(contract.RootElement.GetProperty("schema").GetString()!);
+        foreach (var entry in schema.RootElement.GetProperty("endpoints").EnumerateArray())
+        {
+            Assert.Equal("binary", entry.GetProperty("body").GetProperty("type").GetString());
+            Assert.Equal(entry.GetProperty("id").GetString() is "buffer" or "count", entry.GetProperty("body").TryGetProperty("maxBytes", out _));
+        }
     }
 
     [Theory]

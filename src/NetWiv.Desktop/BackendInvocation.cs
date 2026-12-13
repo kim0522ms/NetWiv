@@ -79,6 +79,14 @@ public sealed partial class DesktopSession
         JsonElement arguments, Stream source, CancellationToken cancellation = default)
         => endpointDispatcher.InvokeUploadAsync(authorization, endpoint, arguments, source, cancellation);
 
+    public ValueTask InvokeUploadBinaryAsync(InvokeAuthorization authorization, string endpoint,
+        JsonElement arguments, Stream source, Stream destination, CancellationToken cancellation = default)
+        => endpointDispatcher.InvokeUploadBinaryAsync(authorization, endpoint, arguments, source, destination, cancellation);
+
+    public ValueTask InvokeUploadItemsAsync(InvokeAuthorization authorization, string endpoint,
+        JsonElement arguments, Stream source, Func<JsonElement, CancellationToken, ValueTask> consume, CancellationToken cancellation = default)
+        => endpointDispatcher.InvokeUploadItemsAsync(authorization, endpoint, arguments, source, consume, cancellation);
+
     public ValueTask InvokeItemsAsync(InvokeAuthorization authorization, string endpoint,
         JsonElement arguments, Func<JsonElement, CancellationToken, ValueTask> consume, CancellationToken cancellation = default)
         => endpointDispatcher.InvokeItemsAsync(authorization, endpoint, arguments, consume, cancellation);
@@ -159,6 +167,24 @@ public sealed partial class EndpointDispatcher : IDisposable
         await InvokeBackendAsync(authorization, endpoint, arguments, null, null, consume, cancellation).ConfigureAwait(false);
     }
 
+    /// <summary>Exchange binary streams. Both supplied streams remain caller-owned.</summary>
+    public async ValueTask InvokeUploadBinaryAsync(InvokeAuthorization authorization, string endpoint,
+        JsonElement arguments, Stream source, Stream destination, CancellationToken cancellation = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(destination);
+        if (ReferenceEquals(source, destination)) throw new ArgumentException("The destination must differ from the source.", nameof(destination));
+        await InvokeBackendAsync(authorization, endpoint, arguments, source, destination, null, cancellation).ConfigureAwait(false);
+    }
+
+    public async ValueTask InvokeUploadItemsAsync(InvokeAuthorization authorization, string endpoint,
+        JsonElement arguments, Stream source, Func<JsonElement, CancellationToken, ValueTask> consume, CancellationToken cancellation = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(consume);
+        await InvokeBackendAsync(authorization, endpoint, arguments, source, null, consume, cancellation).ConfigureAwait(false);
+    }
+
     private async ValueTask<JsonElement> InvokeBackendAsync(InvokeAuthorization authorization, string endpoint,
         JsonElement arguments, Stream? source, Stream? destination,
         Func<JsonElement, CancellationToken, ValueTask>? consume, CancellationToken cancellation)
@@ -169,9 +195,9 @@ public sealed partial class EndpointDispatcher : IDisposable
         if (authorization.Dispatcher != this || !authorization.Grants.TryGetValue(endpoint, out var scope)
             || !endpoints.TryGet(endpoint, out var handler) || handler.DocumentOnly)
             throw new UnauthorizedAccessException("Backend invocation denied.");
-        if (source is not null ? handler.Upload is null :
-            destination is not null ? handler.Binary is null :
-            consume is not null ? handler.Items is null : handler.Invoke is null)
+        if (destination is not null ? handler.Binary is null || handler.StreamUpload != (source is not null) :
+            consume is not null ? handler.Items is null || handler.StreamUpload != (source is not null) :
+            source is not null ? handler.Upload is null : handler.Invoke is null)
             throw new NotSupportedException("The endpoint does not support this response kind.");
 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, StoppingToken);
@@ -193,7 +219,7 @@ public sealed partial class EndpointDispatcher : IDisposable
             if (lifetime is not null) context = context with { ResponseLifetime = lifetime };
             if (consume is not null)
             {
-                await using var items = handler.Items!(approved, context, token).GetAsyncEnumerator(token);
+                await using var items = handler.Items!(approved, source, context, token).GetAsyncEnumerator(token);
                 while (true)
                 {
                     token.ThrowIfCancellationRequested();
@@ -206,7 +232,8 @@ public sealed partial class EndpointDispatcher : IDisposable
             }
             if (destination is not null)
             {
-                await using var result = await handler.Binary!(approved, context, token).ConfigureAwait(false);
+                var result = await handler.Binary!(approved, source, context, token).ConfigureAwait(false);
+                await using var owned = ReferenceEquals(result, source) ? null : result;
                 await result.CopyToAsync(destination, token).ConfigureAwait(false);
                 return default;
             }

@@ -69,6 +69,11 @@ commands['scoped.sum']({left: 1});
 // @ts-expect-error injected parameters are not part of the request
 commands['scoped.sum']({left: 1, right: 2, service: null});
 void sum; void cleared;
+const bytes: AsyncIterableIterator<Uint8Array> = commands['scoped.echo']({}, [new Uint8Array([1])]);
+const pieces: AsyncIterableIterator<number> = commands['scoped.pieces']({}, bytes);
+void pieces;
+// @ts-expect-error an upload with a streamed result still needs input
+commands['scoped.echo']({});
 commands.body(7, new Uint8Array([1, 2, 3]));
 commands['body-only']({}, new ArrayBuffer(3));
 // @ts-expect-error the body is required
@@ -215,7 +220,9 @@ const transport = {
   invoke(...args) { assert.equal(this, transport); return args; },
   stream(...args) { return ['stream', ...args]; },
   binary(...args) { return ['binary', ...args]; },
-  upload(...args) { return ['upload', ...args]; }
+  upload(...args) { return ['upload', ...args]; },
+  uploadStream(...args) { return ['uploadStream', ...args]; },
+  uploadBinary(...args) { return ['uploadBinary', ...args]; }
 };
 const commands = generated.createCommands(transport);
 const invokeOptions = { signal: new AbortController().signal };
@@ -226,6 +233,10 @@ assert.deepEqual(commands.task(1, invokeOptions), [generated.endpoints.task, 1, 
 assert.deepEqual(commands.stream(true), ['stream', generated.endpoints.stream, true, undefined]);
 assert.deepEqual(commands.binary(false), ['binary', generated.endpoints.binary, false, undefined]);
 assert.deepEqual(commands.upload(true, sourceBytes, invokeOptions), ['upload', generated.endpoints.upload, true, sourceBytes, invokeOptions]);
+for (const [id, kind] of [['scoped.echo', 'uploadBinary'], ['scoped.pieces', 'uploadStream']]) {
+  assert.equal(endpoint(id).kind, kind);
+  assert.deepEqual(commands[id]({}, sourceBytes, invokeOptions), [kind, generated.endpoints[id], {}, sourceBytes, invokeOptions]);
+}
 const failure = new Error('transport');
 await assert.rejects(generated.createCommands({ ...transport, invoke: async () => { throw failure; } }).task(1), e => e === failure);
 for (const id of ['__proto__', 'constructor', 'toString']) {

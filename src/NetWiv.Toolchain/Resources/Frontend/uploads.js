@@ -67,6 +67,13 @@ export class DesktopUpload {
             return;
         void this.pump();
     }
+    /** Response completion releases the input even when its producer is still awaiting next(). */
+    finishInput() {
+        if (this.terminal)
+            return;
+        this.complete();
+        this.resolve();
+    }
     fail(error) {
         if (this.terminal)
             return;

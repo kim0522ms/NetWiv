@@ -91,6 +91,25 @@ revoke its input buffer and admission slot even when application code ignores
 cancellation. Early handler completion disposes the native body, closes the
 guest source iterator and discards late data/credit.
 
+A single call can upload bytes and stream the response at the same time.
+Use `defineUploadStreamEndpoint<TArgs, TItem>` with `desktop.uploadStream` for
+typed items, or `defineUploadBinaryEndpoint<TArgs>` with `desktop.uploadBinary`
+for bytes. Both return async iterators.
+
+```ts
+const transform = defineUploadBinaryEndpoint<{ format: string }>('transform')
+for await (const bytes of desktop.uploadBinary(transform, { format: 'raw' }, source, { signal })) {
+  await output.write(bytes)
+}
+```
+
+Register `AddUploadStream<TArgs, TItem>` or `AddUploadBinary<TArgs>` on the
+host. The first response can arrive before the last input chunk. Each direction
+waits for its own credit. Breaking out of the loop or aborting the signal
+cancels both directions. If the host ends the response early, the client
+closes the source iterator. A buffered `[Body]` handler receives the entire
+bounded input before it starts.
+
 Opening a stream sends its admission request immediately. Applications that
 must prove server-side setup before another action should make the producer's
 first item a ready message and await that item. A retained completed iterator's
@@ -145,8 +164,8 @@ exist only when a file scope was supplied; their receipts acknowledge submission
 not display. Watch events retain OS-specific shapes and duplicates; overflow is
 an error requiring a rescan. File-transfer `upload` reads an existing host-scoped
 file and streams progress; it is not a guest `DesktopClient.upload` registration.
-Guest byte upload remains available only for application-defined `AddUpload`
-endpoints. Persisted grants, window-state/positioner, local asset servers, vault
+Guest byte upload requires an application-defined upload endpoint.
+Persisted grants, window-state/positioner, local asset servers, vault
 and OS integration currently have no portable guest endpoints and are not
 invented by these factories. These wrappers do not extend native functionality
 or claim additional platform/GUI acceptance.

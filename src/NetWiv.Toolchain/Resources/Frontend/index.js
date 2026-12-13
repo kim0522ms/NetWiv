@@ -1,5 +1,13 @@
 import { DesktopStream } from './streams.js';
 import { DesktopUpload } from './uploads.js';
+export function defineUploadStreamEndpoint(id) {
+    defineEndpoint(id);
+    return Object.freeze({ id, kind: 'uploadStream' });
+}
+export function defineUploadBinaryEndpoint(id) {
+    defineEndpoint(id);
+    return Object.freeze({ id, kind: 'uploadBinary' });
+}
 export function defineUploadEndpoint(id) {
     defineEndpoint(id);
     return Object.freeze({ id, kind: 'upload' });
@@ -84,6 +92,8 @@ export class DesktopClient {
     pending = new Map();
     streams = new Map();
     uploads = new Map();
+    // Duplex requests already occupy a streams slot. Route only their inbound credits here.
+    streamInputs = new Map();
     maxInFlight;
     idPrefix = clientPrefix();
     nextId = 0n;
@@ -201,6 +211,24 @@ export class DesktopClient {
             throw new DesktopError('invalid_endpoint_kind', 'A binary endpoint is required.');
         return this.openStream(endpoint, args, true, options);
     }
+    uploadStream(endpoint, args, source, options = {}) {
+        if (endpoint?.kind !== 'uploadStream')
+            throw new DesktopError('invalid_endpoint_kind', 'An upload stream endpoint is required.');
+        this.validateSource(source);
+        return this.openStream(endpoint, args, false, options, source);
+    }
+    uploadBinary(endpoint, args, source, options = {}) {
+        if (endpoint?.kind !== 'uploadBinary')
+            throw new DesktopError('invalid_endpoint_kind', 'An upload binary endpoint is required.');
+        this.validateSource(source);
+        return this.openStream(endpoint, args, true, options, source);
+    }
+    validateSource(source) {
+        if (!source || (!(source instanceof ArrayBuffer) && typeof source[Symbol.asyncIterator] !== 'function' &&
+            typeof source[Symbol.iterator] !== 'function')) {
+            throw new DesktopError('invalid_args', 'An upload byte source is required.');
+        }
+    }
     upload(endpoint, args, source, options = {}) {
         if (this.closed)
             return Promise.reject(this.closed);
@@ -214,10 +242,7 @@ export class DesktopClient {
             if (endpoint?.kind !== 'upload')
                 throw new DesktopError('invalid_endpoint_kind', 'An upload endpoint is required.');
             defineEndpoint(endpoint.id);
-            if (!source || (!(source instanceof ArrayBuffer) && typeof source[Symbol.asyncIterator] !== 'function' &&
-                typeof source[Symbol.iterator] !== 'function')) {
-                throw new DesktopError('invalid_args', 'An upload byte source is required.');
-            }
+            this.validateSource(source);
             jsonValue(args, new Set(), 2);
             envelope = JSON.stringify({ type: 'upload', version: 1, id, endpoint: endpoint.id, args, epoch: this.epoch });
             this.checkEnvelope(endpoint.id, envelope);
@@ -225,14 +250,7 @@ export class DesktopClient {
         catch (error) {
             return Promise.reject(error instanceof DesktopError ? error : new DesktopError('invalid_args', 'Upload arguments could not be serialized.'));
         }
-        const upload = new DesktopUpload(source, (type, fields) => {
-            try {
-                this.bridge.postMessage(JSON.stringify({ type, version: 1, id, epoch: this.epoch, ...fields }));
-            }
-            catch {
-                this.fail(new DesktopError('transport_error', 'The desktop upload transport failed.'));
-            }
-        }, () => this.uploads.delete(id));
+        const upload = this.createUpload(id, source, () => this.uploads.delete(id));
         this.uploads.set(id, upload);
         upload.bind(options.signal);
         if (this.uploads.has(id)) {
@@ -245,7 +263,17 @@ export class DesktopClient {
         }
         return upload.result;
     }
-    openStream(endpoint, args, binary, options) {
+    createUpload(id, source, release) {
+        return new DesktopUpload(source, (type, fields) => {
+            try {
+                this.bridge.postMessage(JSON.stringify({ type, version: 1, id, epoch: this.epoch, ...fields }));
+            }
+            catch {
+                this.fail(new DesktopError('transport_error', 'The desktop upload transport failed.'));
+            }
+        }, release);
+    }
+    openStream(endpoint, args, binary, options, source) {
         if (this.closed)
             throw this.closed;
         if (options.signal?.aborted)
@@ -260,7 +288,7 @@ export class DesktopClient {
         let envelope;
         try {
             jsonValue(args, new Set(), 2);
-            envelope = JSON.stringify({ type: 'stream', version: 1, id, endpoint: endpoint.id, args,
+            envelope = JSON.stringify({ type: source === undefined ? 'stream' : 'duplex', version: 1, id, endpoint: endpoint.id, args,
                 epoch: this.epoch, credits: capacity });
         }
         catch (error) {
@@ -275,8 +303,16 @@ export class DesktopClient {
             catch {
                 this.fail(new DesktopError('transport_error', 'The desktop stream transport failed.'));
             }
-        }, () => this.streams.delete(id));
+        }, () => {
+            this.streams.delete(id);
+            this.streamInputs.get(id)?.finishInput();
+        });
         this.streams.set(id, stream);
+        if (source !== undefined) {
+            const upload = this.createUpload(id, source, () => this.streamInputs.delete(id));
+            this.streamInputs.set(id, upload);
+            void upload.result.catch(error => stream.fail(error));
+        }
         stream.bind(options.signal);
         if (!this.streams.has(id))
             return stream;
@@ -315,7 +351,7 @@ export class DesktopClient {
             return;
         }
         if ((message.type === 'upload-ready' || message.type === 'upload-credit' || message.type === 'result') && typeof message.id === 'string') {
-            const upload = this.uploads.get(message.id);
+            const upload = this.uploads.get(message.id) ?? (message.type !== 'result' ? this.streamInputs.get(message.id) : undefined);
             if (upload) {
                 upload.receive(message);
                 return;

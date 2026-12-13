@@ -110,7 +110,7 @@ public sealed class EndpointRegistry
         ArgumentNullException.ThrowIfNull(arguments);
         ArgumentNullException.ThrowIfNull(item);
         ArgumentNullException.ThrowIfNull(handler);
-        Register(id, new Endpoint(null, (json, context, cancellation) =>
+        Register(id, new Endpoint(null, (json, _, context, cancellation) =>
             SerializeItems(handler(json.Deserialize(arguments)!, context, cancellation), item, cancellation), null));
     }
 
@@ -120,7 +120,7 @@ public sealed class EndpointRegistry
     {
         ArgumentNullException.ThrowIfNull(arguments);
         ArgumentNullException.ThrowIfNull(handler);
-        Register(id, new Endpoint(null, null, (json, context, cancellation) =>
+        Register(id, new Endpoint(null, null, (json, _, context, cancellation) =>
             handler(json.Deserialize(arguments)!, context, cancellation)));
     }
 
@@ -138,25 +138,71 @@ public sealed class EndpointRegistry
         }));
     }
 
+    /// <summary>Read a borrowed upload and yield response items under independent flow control.</summary>
+    public void AddUploadStream<TArgs, TItem>(string id, JsonTypeInfo<TArgs> arguments, JsonTypeInfo<TItem> item,
+        Func<TArgs, Stream, EndpointContext, CancellationToken, IAsyncEnumerable<TItem>> handler)
+    {
+        ArgumentNullException.ThrowIfNull(arguments);
+        ArgumentNullException.ThrowIfNull(item);
+        ArgumentNullException.ThrowIfNull(handler);
+        Register(id, new Endpoint(null, (json, source, context, cancellation) =>
+            SerializeItems(handler(json.Deserialize(arguments)!, source!, context, cancellation), item, cancellation), null, StreamUpload: true));
+    }
+
+    /// <summary>Read a borrowed upload and return an owned binary response. Returning the upload itself is allowed.</summary>
+    public void AddUploadBinary<TArgs>(string id, JsonTypeInfo<TArgs> arguments,
+        Func<TArgs, Stream, EndpointContext, CancellationToken, ValueTask<Stream>> handler)
+    {
+        ArgumentNullException.ThrowIfNull(arguments);
+        ArgumentNullException.ThrowIfNull(handler);
+        Register(id, new Endpoint(null, null, (json, source, context, cancellation) =>
+            handler(json.Deserialize(arguments)!, source!, context, cancellation), StreamUpload: true));
+    }
+
+    public void AddBodyStream<TArgs, TItem>(string id, JsonTypeInfo<TArgs> arguments, JsonTypeInfo<TItem> item,
+        Func<TArgs, ReadOnlyMemory<byte>, EndpointContext, CancellationToken, IAsyncEnumerable<TItem>> handler)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        AddUploadStream(id, arguments, item, ReadItems);
+        async IAsyncEnumerable<TItem> ReadItems(TArgs args, Stream stream, EndpointContext context,
+            [EnumeratorCancellation] CancellationToken token)
+        {
+            var body = await CollectAsync(stream, token).ConfigureAwait(false);
+            await foreach (var value in handler(args, body, context, token).WithCancellation(token).ConfigureAwait(false))
+                yield return value;
+        }
+    }
+
+    public void AddBodyBinary<TArgs>(string id, JsonTypeInfo<TArgs> arguments,
+        Func<TArgs, ReadOnlyMemory<byte>, EndpointContext, CancellationToken, ValueTask<Stream>> handler)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        AddUploadBinary(id, arguments, async (args, stream, context, token) =>
+            await handler(args, await CollectAsync(stream, token).ConfigureAwait(false), context, token).ConfigureAwait(false));
+    }
+
     /// <summary>Collect a bounded upload only after admission. Larger uploads should use AddUpload.</summary>
     public void AddBody<TArgs, TResult>(string id, JsonTypeInfo<TArgs> arguments, JsonTypeInfo<TResult> result,
         Func<TArgs, ReadOnlyMemory<byte>, EndpointContext, CancellationToken, ValueTask<TResult>> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
         AddUpload(id, arguments, result, async (args, stream, context, token) =>
+            await handler(args, await CollectAsync(stream, token).ConfigureAwait(false), context, token).ConfigureAwait(false));
+    }
+
+    private static async ValueTask<ReadOnlyMemory<byte>> CollectAsync(Stream stream, CancellationToken token)
+    {
+        const int limit = 1024 * 1024;
+        using var bytes = new MemoryStream();
+        var buffer = new byte[16 * 1024];
+        int count;
+        while ((count = await stream.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false)) != 0)
         {
-            const int limit = 1024 * 1024;
-            using var bytes = new MemoryStream();
-            var buffer = new byte[16 * 1024];
-            int count;
-            while ((count = await stream.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false)) != 0)
-            {
-                if (bytes.Length + count > limit) throw new PayloadTooLargeException(EndpointPayloadKind.Request, limit);
-                bytes.Write(buffer, 0, count);
-            }
-            token.ThrowIfCancellationRequested();
-            return await handler(args, bytes.GetBuffer().AsMemory(0, (int)bytes.Length), context, token).ConfigureAwait(false);
-        });
+            if (bytes.Length + count > limit) throw new PayloadTooLargeException(EndpointPayloadKind.Request, limit);
+            bytes.Write(buffer, 0, count);
+        }
+        token.ThrowIfCancellationRequested();
+        return bytes.GetBuffer().AsMemory(0, (int)bytes.Length);
     }
 
     public void AddBody<TResult>(string id, JsonTypeInfo<TResult> result,
@@ -197,10 +243,10 @@ public sealed class EndpointRegistry
     internal bool TryGet(string id, out Endpoint endpoint) => endpoints.TryGetValue(id, out endpoint!);
     internal sealed record Endpoint(
         Func<JsonElement, EndpointContext, CancellationToken, ValueTask<SerializedJson>>? Invoke,
-        Func<JsonElement, EndpointContext, CancellationToken, IAsyncEnumerable<SerializedJson>>? Items,
-        Func<JsonElement, EndpointContext, CancellationToken, ValueTask<Stream>>? Binary,
+        Func<JsonElement, Stream?, EndpointContext, CancellationToken, IAsyncEnumerable<SerializedJson>>? Items,
+        Func<JsonElement, Stream?, EndpointContext, CancellationToken, ValueTask<Stream>>? Binary,
         Func<JsonElement, Stream, EndpointContext, CancellationToken, ValueTask<SerializedJson>>? Upload = null,
-        bool DocumentOnly = false)
+        bool DocumentOnly = false, bool StreamUpload = false)
     {
         internal JsonLimits Limits { get; set; } = new(DefaultRequestBytes, DefaultResponseBytes);
     }

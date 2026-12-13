@@ -153,7 +153,9 @@ internal sealed partial class DocumentSession
                 || !root.TryGetProperty("capability", out var token) || token.ValueKind != JsonValueKind.String
                 || !root.TryGetProperty("version", out var version) || !version.TryGetInt32(out var protocol) || protocol != 1
                 || !ReadMessageType(root, out var type)) return;
-            if (bytes > MaximumMessageBytes && type is not ("invoke" or "stream" or "upload")) return;
+            bool streams = type is "stream" or "duplex";
+            bool uploads = type is "upload" or "duplex";
+            if (bytes > MaximumMessageBytes && type != "invoke" && !streams && !uploads) return;
             string requestedEpoch;
             Request? request = null;
             EndpointRegistry.Endpoint? endpoint = null;
@@ -191,7 +193,7 @@ internal sealed partial class DocumentSession
                     else if (!root.TryGetProperty("encoding", out var encoding) || encoding.ValueKind != JsonValueKind.String || !encoding.ValueEquals("base64"u8)
                         || !ReadString(root, "data", out var data) || !request.Upload.Item(sequence, data)) denial = "protocol_error";
                 }
-                else if (type is "invoke" or "stream" or "upload")
+                else if (type == "invoke" || streams || uploads)
                 {
                     if (pending.ContainsKey(id)) return; // One terminal owner per document/request ID.
                     if (!ReadString(root, "endpoint", out var endpointId) || endpointId.Length is 0 or > 256
@@ -199,16 +201,16 @@ internal sealed partial class DocumentSession
                         denial = "permission_denied";
                     else if (ExceedsLimit(root, bytes, endpoint)) denial = "message_too_large";
                     else if ((type == "invoke" && endpoint.Invoke is null) || (type == "upload" && endpoint.Upload is null)
-                        || (type == "stream" && endpoint.Items is null && endpoint.Binary is null)) denial = "invalid_endpoint_kind";
-                    else if (type == "stream" && (!root.TryGetProperty("credits", out var creditsValue)
+                        || (streams && (endpoint.StreamUpload != uploads || endpoint.Items is null && endpoint.Binary is null))) denial = "invalid_endpoint_kind";
+                    else if (streams && (!root.TryGetProperty("credits", out var creditsValue)
                         || !creditsValue.TryGetInt32(out var credits) || credits is < 1 or > 32)) denial = "invalid_arguments";
                     else if (pending.Count >= MaximumPendingRequests ||
                         (maximumEnvelope > MaximumMessageBytes && pending.Values.Sum(item => (long)item.InputBytes) + bytes > MaximumQueuedBytes))
                         denial = "busy";
-                    else if (type == "upload" && !uploadBudget.Wait(0)) denial = "busy";
+                    else if (uploads && !uploadBudget.Wait(0)) denial = "busy";
                     else
                     {
-                        request = new Request(id, epoch, type == "stream" ? root.GetProperty("credits").GetInt32() : 0,
+                        request = new Request(id, epoch, streams ? root.GetProperty("credits").GetInt32() : 0,
                             streamBudget, documentLifetime!.Token)
                         {
                             EndpointId = endpointId,
@@ -219,7 +221,7 @@ internal sealed partial class DocumentSession
                             InputDocument = json
                         };
                         json = null; // The request owns its parsed arguments until execution/iteration is finished.
-                        if (type == "upload")
+                        if (uploads)
                         {
                             var upload = request;
                             upload.Upload = new UploadBody(sequence => UploadConsumedAsync(upload, sequence),
@@ -235,7 +237,7 @@ internal sealed partial class DocumentSession
             if (type is "upload-item" or "upload-end") { if (denial is not null) request!.Fail(denial); return; }
             if (denial is not null)
             {
-                _ = SendAsync(requestedEpoch, type == "stream" ? StreamEnd(id, requestedEpoch, 0, denial)
+                _ = SendAsync(requestedEpoch, streams ? StreamEnd(id, requestedEpoch, 0, denial)
                     : Result(id, requestedEpoch, null, denial));
                 return;
             }
@@ -246,9 +248,9 @@ internal sealed partial class DocumentSession
             {
                 var admission = window.Dispatcher.InvokeAsync(() =>
                 {
-                    _ = accepted.Upload is not null ? Task.Run(() => ExecuteUploadAsync(accepted, target, args, origin!))
-                        : accepted.Credit is null ? ExecuteAsync(accepted, target, args, origin!)
-                        : Task.Run(() => ExecuteStreamAsync(accepted, target, args, origin!));
+                    _ = accepted.Credit is not null ? Task.Run(() => ExecuteStreamAsync(accepted, target, args, origin!))
+                        : accepted.Upload is not null ? Task.Run(() => ExecuteUploadAsync(accepted, target, args, origin!))
+                        : ExecuteAsync(accepted, target, args, origin!);
                     return true;
                 });
                 _ = ObserveAdmissionAsync(accepted, admission);
@@ -401,6 +403,7 @@ internal sealed partial class DocumentSession
         else if (value.ValueEquals("script-result"u8)) type = "script-result";
         else if (value.ValueEquals("stream"u8)) type = "stream";
         else if (value.ValueEquals("upload"u8)) type = "upload";
+        else if (value.ValueEquals("duplex"u8)) type = "duplex";
         else if (value.ValueEquals("credit"u8)) type = "credit";
         else if (value.ValueEquals("cancel"u8)) type = "cancel";
         else if (value.ValueEquals("upload-item"u8)) type = "upload-item";

@@ -16,7 +16,7 @@ DesktopEndpoints.Register(builder.Endpoints, services.GetRequiredService<IServic
 LargeCommands.Configure(builder.Endpoints);
 foreach (var id in new[] { "large.echo", "large.binary", "large.items" })
     builder.Permissions.AllowLocal(id);
-foreach (var name in new[] { "scoped.sum", "scoped.clear", "scoped.fail", "scoped.wait", "notify", "no-result" })
+foreach (var name in new[] { "scoped.sum", "scoped.clear", "scoped.fail", "scoped.wait", "notify", "no-result", "scoped.echo", "scoped.pieces" })
     builder.Permissions.AllowBackend("relay", name);
 var progress = JsonSerializer.Serialize(new ProgressPayload(1, 2), DesktopEndpoints.EventMetadata<ProgressPayload>("progress"));
 Check(progress == """{"completed":1,"total":2}""", "Typed event metadata must match the frontend wire contract.");

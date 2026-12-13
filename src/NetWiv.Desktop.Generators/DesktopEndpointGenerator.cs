@@ -136,15 +136,14 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
                 error = "reference Microsoft.Extensions.DependencyInjection.Abstractions to register scoped handlers";
             if (bodies.Length != 0 || method.Parameters.Any(p => Name(p.Type) == "System.IO.Stream"))
             {
-                if (kind != "invoke") error = "an upload endpoint must return a JSON value, Task<T> or ValueTask<T>";
-                kind = "upload";
+                kind = kind switch { "stream" => "uploadStream", "binary" => "uploadBinary", _ => "upload" };
             }
             if (error is not null)
             {
                 output.ReportDiagnostic(Diagnostic.Create(Signature, method.Locations.FirstOrDefault(), method.Name, error));
                 continue;
             }
-            if (args.Any(p => !codec.AddRoot(p.Type, true)) || (!noResult && kind != "binary" && !codec.AddRoot(result, false))) continue;
+            if (args.Any(p => !codec.AddRoot(p.Type, true)) || (!noResult && kind is not ("binary" or "uploadBinary") && !codec.AddRoot(result, false))) continue;
             models.Add(new Endpoint(id, method, args, result, async, kind, codec, named, scoped, noResult));
         }
         var payloads = new List<EventModel>();
@@ -253,7 +252,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
             source.Append("  [").Append(Json(endpoint.Id)).Append("]: ")
                 .Append(Descriptor(endpoint.Kind))
                 .Append('<').Append(endpoint.RequestType);
-            if (endpoint.Kind != "binary") source.Append(", ").Append(endpoint.NoResult ? "null" : codec.Ts(endpoint.Result, false));
+            if (!endpoint.Binary) source.Append(", ").Append(endpoint.NoResult ? "null" : codec.Ts(endpoint.Result, false));
             source.Append(">(").Append(Json(endpoint.Id)).AppendLine("),");
         }
         source.AppendLine("} as const);");
@@ -264,10 +263,10 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         foreach (var endpoint in endpoints)
         {
             var id = Json(endpoint.Id);
-            var upload = endpoint.Kind == "upload";
+            var upload = endpoint.Upload;
             source.Append("    [").Append(id).Append("]: (args: ").Append(endpoint.RequestType);
             if (upload) source.Append(endpoint.Buffered ? ", source: Uint8Array | ArrayBuffer" : ", source: Desktop.UploadSource");
-            source.Append(", options?: Desktop.").Append(endpoint.Kind is "stream" or "binary" ? "StreamOptions" : "InvokeOptions")
+            source.Append(", options?: Desktop.").Append(endpoint.Streams ? "StreamOptions" : "InvokeOptions")
                 .Append(") => client.").Append(endpoint.Kind).Append("(endpoints[").Append(id).Append("], args, ")
                 .Append(upload ? "source, " : "").AppendLine("options),");
         }
@@ -276,6 +275,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         static string Descriptor(string kind) => kind switch
         {
             "stream" => "defineStreamEndpoint", "binary" => "defineBinaryEndpoint",
+            "uploadStream" => "defineUploadStreamEndpoint", "uploadBinary" => "defineUploadBinaryEndpoint",
             "upload" => "defineUploadEndpoint", _ => "defineEndpoint"
         };
     }
@@ -285,8 +285,8 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         return "{\"version\":1,\"integer64\":\"per-node\",\"defaultInteger64\":\"decimal-string\",\"endpoints\":[" +
             string.Join(",", endpoints.Select(e => "{\"id\":" + Json(e.Id) + ",\"kind\":" + Json(e.Kind) +
                 ",\"request\":" + e.RequestSchema +
-                (e.Buffered ? ",\"body\":{\"type\":\"binary\",\"maxBytes\":1048576}" : e.Kind == "upload" ? ",\"body\":{\"type\":\"binary\"}" : "") +
-                ",\"result\":" + (e.Kind == "binary" ? "{\"type\":\"binary\"}" : e.NoResult ? "{\"type\":\"null\"}" : e.Codec.Schema(e.Result, false)) + "}")) +
+                (e.Buffered ? ",\"body\":{\"type\":\"binary\",\"maxBytes\":1048576}" : e.Upload ? ",\"body\":{\"type\":\"binary\"}" : "") +
+                ",\"result\":" + (e.Binary ? "{\"type\":\"binary\"}" : e.NoResult ? "{\"type\":\"null\"}" : e.Codec.Schema(e.Result, false)) + "}")) +
             "],\"events\":{" + string.Join(",", payloads.Select(p => Json(p.Name) + ":" + p.Codec.Schema(p.Type, false))) +
             "},\"definitions\":{" + string.Join(",", codecs.SelectMany(codec => new[] { true, false }.SelectMany(reading =>
                 codec.Types.Where(type => type.Kind is "object" or "union" && (reading ? type.InputUsed : type.OutputUsed))

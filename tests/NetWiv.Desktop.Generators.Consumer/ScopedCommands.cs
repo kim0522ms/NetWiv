@@ -41,6 +41,16 @@ internal sealed class ScopedCommands : IAsyncDisposable
     [DesktopEndpoint("no-result")]
     public static Task NoResult() => Task.CompletedTask;
 
+    [DesktopEndpoint("scoped.echo")]
+    public Stream Echo(Stream body) => body;
+
+    [DesktopEndpoint("scoped.pieces")]
+    public async IAsyncEnumerable<int> Pieces(Stream body, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellation)
+    {
+        byte[] part = new byte[1];
+        while (await body.ReadAsync(part, cancellation) != 0) yield return part[0];
+    }
+
     internal static async Task Verify(DesktopSession session, InvokeAuthorization relay)
     {
         static JsonElement Parse(string json)
@@ -71,5 +81,26 @@ internal sealed class ScopedCommands : IAsyncDisposable
         try { await pending; throw new Exception("Expected cancellation."); }
         catch (OperationCanceledException) { }
         if (disposed != 4) throw new Exception("Scopes must be disposed on success, failure and cancellation.");
+        using var source = new MemoryStream([1, 2, 3]);
+        using var destination = new MemoryStream();
+        await session.InvokeUploadBinaryAsync(relay, "scoped.echo", Parse("{}"), source, destination);
+        if (disposed != 5 || !source.CanRead || !destination.CanWrite || !source.ToArray().SequenceEqual(destination.ToArray()))
+            throw new Exception("Upload ownership or scope lifetime failed during binary echo.");
+        source.Position = 0;
+        using var stop = new CancellationTokenSource();
+        try
+        {
+            await session.InvokeUploadItemsAsync(relay, "scoped.pieces", Parse("{}"), source, (item, token) =>
+            {
+                if (disposed != 5 || source.Position != 1 || item.GetInt32() != 1)
+                    throw new Exception("Response items were buffered or the scope ended early.");
+                stop.Cancel();
+                return ValueTask.CompletedTask;
+            }, stop.Token);
+            throw new Exception("Expected duplex cancellation.");
+        }
+        catch (OperationCanceledException) { }
+        if (disposed != 6 || !source.CanRead || source.Position != 1)
+            throw new Exception("A cancelled upload stream lost caller ownership or leaked its scope.");
     }
 }

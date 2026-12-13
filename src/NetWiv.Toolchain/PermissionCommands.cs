@@ -146,7 +146,7 @@ public static class PermissionCommands
         {
             if (item.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Endpoint catalog entries must be objects.");
             var id = Text(item, "id"); ValidateEndpoint(id);
-            if (!ids.Add(id) || Text(item, "kind") is not ("invoke" or "stream" or "binary" or "upload"))
+            if (!ids.Add(id) || Text(item, "kind") is not ("invoke" or "stream" or "binary" or "upload" or "uploadStream" or "uploadBinary"))
                 throw new InvalidDataException("Endpoint catalog IDs must be unique and use a supported endpoint kind.");
         }
         if (rules.Any(rule => !ids.Contains(rule.Endpoint)))

@@ -65,6 +65,7 @@ internal static partial class Program
     {
         var backend = new WindowsDesktopBackend();
         var builder = DesktopApplication.CreateBuilder(backend);
+        DuplexChecks.Register(builder, SmokeJson.Default.String);
         var stalled = new LargeResourceStream(hold: true);
         var firstReady = Signal();
         var secondReady = Signal();
@@ -284,7 +285,7 @@ internal static partial class Program
         });
         """;
 
-    private static readonly string FirstPage = "<!doctype html><title>First</title><h1>Windows IPC smoke</h1><script type=module>import {connectDesktopClient,defineEndpoint,defineUploadEndpoint,defineStreamEndpoint,defineBinaryEndpoint} from '/netwiv-desktop.js';" + Helpers + """
+    private static readonly string FirstPage = "<!doctype html><title>First</title><h1>Windows IPC smoke</h1><script type=module>import {connectDesktopClient,defineEndpoint,defineUploadEndpoint,defineStreamEndpoint,defineBinaryEndpoint} from '/netwiv-desktop.js';" + DuplexChecks.Script + Helpers + """
         (async () => {
           const b = await wait();
           try {
@@ -306,6 +307,7 @@ internal static partial class Program
             const abort=new AbortController();
             async function* cancelledSource(){yield new Uint8Array([1]); await new Promise(resolve=>setTimeout(resolve,50)); abort.abort(); yield new Uint8Array([2]);}
             try { await client.upload(upload,'cancel',cancelledSource(),{signal:abort.signal}); throw 'upload cancellation'; } catch(error) { if(error.code!=='cancelled') throw error; }
+            await duplexChecks(client);
             const items=defineStreamEndpoint('outbound-items');
             let itemCount=0;
             for await(const item of client.stream(items,'full',{bufferSize:2})){if(item!==String(itemCount++))throw 'stream order';}

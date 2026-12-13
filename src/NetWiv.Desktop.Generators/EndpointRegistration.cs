@@ -46,6 +46,9 @@ public sealed partial class DesktopEndpointGenerator
         public ITypeSymbol Result { get; } = result;
         public bool Async { get; } = async;
         public string Kind { get; } = kind;
+        public bool Upload => Kind is "upload" or "uploadStream" or "uploadBinary";
+        public bool Binary => Kind is "binary" or "uploadBinary";
+        public bool Streams => Binary || Kind is "stream" or "uploadStream";
         public Codecs Codec { get; } = codec;
         public string Metadata(ITypeSymbol type) => "Contract_" + Codec.Group + ".Info_" + Codec.Index(type);
     }
@@ -77,17 +80,20 @@ public sealed partial class DesktopEndpointGenerator
     {
         var resultType = endpoint.NoResult ? Element : Type(endpoint.Result);
         var request = endpoint.Named ? Element : Type(endpoint.Args[0].Type);
-        var streamingScope = endpoint.Scoped && endpoint.Kind is "stream" or "binary";
+        var streamingScope = endpoint.Scoped && endpoint.Streams;
         var awaitable = endpoint.Async || (endpoint.Scoped && !streamingScope);
-        source.Append("        endpoints.").Append(endpoint.Buffered ? "AddBody" : endpoint.Kind switch
+        source.Append("        endpoints.").Append(endpoint.Kind switch
         {
-            "stream" => "AddStream", "binary" => "AddBinary", "upload" => "AddUpload", _ => "Add"
+            "stream" => "AddStream", "binary" => "AddBinary",
+            "upload" => endpoint.Buffered ? "AddBody" : "AddUpload",
+            "uploadStream" => endpoint.Buffered ? "AddBodyStream" : "AddUploadStream",
+            "uploadBinary" => endpoint.Buffered ? "AddBodyBinary" : "AddUploadBinary", _ => "Add"
         }).Append('<').Append(request);
-        if (endpoint.Kind != "binary") source.Append(", ").Append(resultType);
+        if (!endpoint.Binary) source.Append(", ").Append(resultType);
         source.Append(">(").Append(Literal(endpoint.Id)).Append(", ").Append(endpoint.Named ? "Json" : endpoint.Metadata(endpoint.Args[0].Type));
-        if (endpoint.Kind != "binary") source.Append(", ").Append(endpoint.NoResult ? "Json" : endpoint.Metadata(endpoint.Result));
+        if (!endpoint.Binary) source.Append(", ").Append(endpoint.NoResult ? "Json" : endpoint.Metadata(endpoint.Result));
         source.Append(endpoint.Scoped ? ", " : ", static ").Append(awaitable ? "async " : "")
-            .AppendLine(endpoint.Kind == "upload" ? "(args, body, context, cancellation) =>" : "(args, context, cancellation) =>")
+            .AppendLine(endpoint.Upload ? "(args, body, context, cancellation) =>" : "(args, context, cancellation) =>")
             .AppendLine("        {");
         if (endpoint.Named)
         {
@@ -121,7 +127,7 @@ public sealed partial class DesktopEndpointGenerator
             source.Append("            ").Append(invocation).AppendLine(";");
             invocation = "NullResult";
         }
-        if (!awaitable && endpoint.Kind != "stream")
+        if (!awaitable && endpoint.Kind is not ("stream" or "uploadStream"))
             invocation = "new global::System.Threading.Tasks.ValueTask<" + resultType + ">(" + invocation + ")";
         source.Append("            return ").Append(invocation).AppendLine(";\n        });");
     }

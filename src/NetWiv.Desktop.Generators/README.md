@@ -133,6 +133,8 @@ Both `DesktopSession` and `EndpointDispatcher` expose the following operations.
 | --- | --- | --- |
 | `InvokeAsync` | Optional cancellation token | Owned JSON element |
 | `InvokeUploadAsync` | Caller-owned readable stream, optional cancellation | Owned JSON element |
+| `InvokeUploadItemsAsync` | Caller-owned readable stream, item callback, optional cancellation | Items delivered in order |
+| `InvokeUploadBinaryAsync` | Distinct caller-owned source and destination streams, optional cancellation | Bytes copied to destination |
 | `InvokeBinaryAsync` | Caller-owned writable stream, optional cancellation | Copies until EOF and disposes the producer |
 | `InvokeItemsAsync` | Async callback for each JSON element, optional cancellation | Awaits each callback before advancing |
 
@@ -206,13 +208,22 @@ Pass `DesktopEndpoints.EventMetadata<Progress>("progress")` to
 An event declaration grants no permissions and does not validate incoming
 guest events at runtime.
 
-An additional `Stream` parameter makes a method an upload endpoint. It receives
-a borrowed body plus its typed JSON request and returns a JSON value, `Task<T>`
-or `ValueTask<T>`. Documents supply a nonseekable read-only body. Backend callers
-own the stream they pass to `InvokeUploadAsync`. Read it asynchronously with the
-injected cancellation token and do not retain or dispose it. Generated frontend code
-uses `defineUploadEndpoint<TArgs, TResult>`, and the schema describes the binary
-request body separately. Upload plus outbound streaming is not supported.
+An additional `Stream` parameter supplies a borrowed binary request body alongside
+the typed JSON request. Documents supply a nonseekable read-only stream. Backend
+callers retain ownership of their source and destination. Read asynchronously with
+the injected cancellation token and do not retain or dispose the input.
+
+| Method result | Frontend descriptor | Client method |
+| --- | --- | --- |
+| JSON value, `Task<T>` or `ValueTask<T>` | `defineUploadEndpoint` | `upload` |
+| `IAsyncEnumerable<TItem>` | `defineUploadStreamEndpoint` | `uploadStream` |
+| `Stream`, `Task<Stream>` or `ValueTask<Stream>` | `defineUploadBinaryEndpoint` | `uploadBinary` |
+
+An item or byte response can start before the upload finishes. The handler's
+scope and input remain available until response completion or cancellation.
+A returned stream belongs to the dispatcher unless it is the borrowed input
+itself. The schema describes the binary request body separately. For a small
+buffered request use `[Body] ReadOnlyMemory<byte>` with the same response types.
 
 DTOs may use accessible concrete classes/records or structs, closed generic DTOs,
 inherited public properties, and an accessible constructor matching members.

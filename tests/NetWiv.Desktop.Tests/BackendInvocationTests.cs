@@ -9,6 +9,8 @@ internal static class BackendInvocationTests
         ("backend grants are explicit, session-bound and independent of guest permissions", Grants),
         ("backend scopes snapshot selected allows and global denies before request policy", Scopes),
         ("backend invocation follows caller and session cancellation without a document lifetime", Lifetime),
+        ("JSON budgets are per endpoint, frozen and enforced after request policy", Limits),
+        ("standalone shutdown revokes in-flight calls and pending resources", StandaloneLifetime),
         ("backend resources follow one authorization, rollback and shutdown", Resources),
         ("backend calls reject document-only registrations and preserve handler errors", Isolation)
     ];
@@ -102,6 +104,63 @@ internal static class BackendInvocationTests
         Expect<OperationCanceledException>(() => shutdown.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult());
         Expect<OperationCanceledException>(() => Invoke(f.Session, grant));
         ExpandedTests.Check(f.Calls == 2, "Dispatch continued after shutdown.");
+    }
+
+    private static void Limits()
+    {
+        var registry = new EndpointRegistry();
+        var permissions = new EndpointPermissions();
+        var calls = 0;
+        foreach (var id in new[] { "limited", "normal" })
+        {
+            registry.Add(id, TestJsonContext.Default.String, TestJsonContext.Default.String, (text, _, _) =>
+            {
+                calls++;
+                return ValueTask.FromResult(text);
+            });
+            permissions.AllowBackend("relay", id);
+        }
+        Expect<ArgumentException>(() => registry.SetJsonLimits("unknown"));
+        Expect<ArgumentOutOfRangeException>(() => registry.SetJsonLimits("limited", requestBytes: 0));
+        Expect<ArgumentOutOfRangeException>(() => registry.SetJsonLimits("limited", responseBytes: int.MaxValue));
+        registry.SetJsonLimits("limited", requestBytes: 5, responseBytes: 4);
+        permissions.RequireRequestPolicy((request, _) => ValueTask.FromResult<JsonElement?>(
+            request.Arguments.GetString() == "x" ? Json("expanded") : request.Arguments));
+        using var dispatcher = new EndpointDispatcher(registry, permissions);
+        Expect<InvalidOperationException>(() => registry.SetJsonLimits("limited"));
+        Expect<InvalidOperationException>(() => permissions.AllowBackend("other", "normal"));
+        var grant = dispatcher.CreateInvokeAuthorization("relay");
+        string? Send(string value, string id = "limited") =>
+            dispatcher.InvokeAsync(grant, id, Json(value)).GetAwaiter().GetResult().GetString();
+        ExpandedTests.Check(Send("ab") == "ab", "JSON quotes count against the exact limit.");
+        Expect<UnauthorizedAccessException>(() => Send("x"));
+        try { Send("abcd"); throw new Exception("Request limit ignored."); }
+        catch (PayloadTooLargeException error) when (error.Kind == EndpointPayloadKind.Request && error.LimitBytes == 5) { }
+        ExpandedTests.Check(calls == 1, "An oversized request or policy expansion ran the handler.");
+        try { Send("abc"); throw new Exception("Response limit ignored."); }
+        catch (PayloadTooLargeException error) when (error.Kind == EndpointPayloadKind.Response && error.LimitBytes == 4) { }
+        ExpandedTests.Check(Send("abcd", "normal") == "abcd" && calls == 3, "Endpoint limits leaked.");
+    }
+
+    private static void StandaloneLifetime()
+    {
+        var registry = new EndpointRegistry();
+        var permissions = new EndpointPermissions();
+        var resource = new Resource();
+        registry.Add("wait", TestJsonContext.Default.String, TestJsonContext.Default.String, async (value, context, token) =>
+        {
+            context.BackendResources!.Add(resource);
+            await Task.Delay(Timeout.Infinite, token);
+            return value;
+        });
+        permissions.AllowBackend("relay", "wait");
+        using var dispatcher = new EndpointDispatcher(registry, permissions);
+        var grant = dispatcher.CreateInvokeAuthorization("relay");
+        var pending = dispatcher.InvokeAsync(grant, "wait", Json("input")).AsTask();
+        dispatcher.Dispose();
+        Expect<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult());
+        Expect<OperationCanceledException>(() => dispatcher.CreateInvokeAuthorization("relay"));
+        ExpandedTests.Check(resource.Disposals == 1, "Standalone shutdown lost a pending resource.");
     }
 
     private sealed class Resource(bool fail = false) : IDisposable

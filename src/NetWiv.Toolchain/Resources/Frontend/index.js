@@ -125,6 +125,11 @@ export class DesktopClient {
             return Promise.reject(new DesktopError('invalid_args', 'A browser File is required.'));
         return this.invokeRequest({ id: 'desktop.webview.getFilePath' }, {}, options, file);
     }
+    checkEnvelope(endpoint, envelope) {
+        const limit = this.bridge?.envelopeLimit?.(endpoint) ?? 1048576;
+        if (new TextEncoder().encode(envelope).byteLength > limit)
+            throw new DesktopError('message_too_large', 'The desktop request exceeds its configured limit.');
+    }
     invokeRequest(endpoint, args, options, file) {
         if (this.closed)
             return Promise.reject(this.closed);
@@ -144,9 +149,7 @@ export class DesktopClient {
             jsonValue(args, new Set(), 2);
             envelope = JSON.stringify({ type: 'invoke', version: 1, id, endpoint: endpoint.id, args,
                 epoch: this.epoch });
-            if (new TextEncoder().encode(envelope).byteLength > 1024 * 1024) {
-                throw new DesktopError('message_too_large', 'The desktop message exceeds 1 MiB.');
-            }
+            this.checkEnvelope(endpoint.id, envelope);
         }
         catch (error) {
             return Promise.reject(error instanceof DesktopError ? error : new DesktopError('invalid_args', 'Arguments could not be serialized.'));
@@ -217,8 +220,7 @@ export class DesktopClient {
             }
             jsonValue(args, new Set(), 2);
             envelope = JSON.stringify({ type: 'upload', version: 1, id, endpoint: endpoint.id, args, epoch: this.epoch });
-            if (new TextEncoder().encode(envelope).byteLength > 1048576)
-                throw new DesktopError('message_too_large', 'The desktop message exceeds 1 MiB.');
+            this.checkEnvelope(endpoint.id, envelope);
         }
         catch (error) {
             return Promise.reject(error instanceof DesktopError ? error : new DesktopError('invalid_args', 'Upload arguments could not be serialized.'));
@@ -264,8 +266,7 @@ export class DesktopClient {
         catch (error) {
             throw error instanceof DesktopError ? error : new DesktopError('invalid_args', 'Arguments could not be serialized.');
         }
-        if (new TextEncoder().encode(envelope).byteLength > 1048576)
-            throw new DesktopError('message_too_large', 'The desktop message exceeds 1 MiB.');
+        this.checkEnvelope(endpoint.id, envelope);
         const stream = new DesktopStream(capacity, binary, (type, sequence) => {
             try {
                 this.bridge.postMessage(JSON.stringify({ type, version: 1, id, epoch: this.epoch,

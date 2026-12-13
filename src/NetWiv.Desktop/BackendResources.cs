@@ -9,7 +9,7 @@ public sealed class BackendResources
     private volatile bool active = true;
 
     internal BackendResources(InvokeAuthorization owner)
-        => (this.owner, store) = (owner, owner.Session.BackendStore);
+        => (this.owner, store) = (owner, owner.Dispatcher.BackendStore);
 
     internal bool Active => active;
 
@@ -19,7 +19,7 @@ public sealed class BackendResources
         ArgumentNullException.ThrowIfNull(value);
         lock (store)
         {
-            if (active && !owner.Session.StoppingToken.IsCancellationRequested)
+            if (active && !owner.Dispatcher.StoppingToken.IsCancellationRequested)
             {
                 var id = Guid.NewGuid();
                 (pending ??= []).Add(id, value);
@@ -57,7 +57,7 @@ public sealed class BackendResources
             if (pending is null) return;
             registrations = pending;
             pending = null;
-            if (failure is null && !owner.Session.StoppingToken.IsCancellationRequested)
+            if (failure is null && !owner.Dispatcher.StoppingToken.IsCancellationRequested)
             {
                 foreach (var (id, value) in registrations) store.Add(id, (owner, value));
                 return;
@@ -80,7 +80,7 @@ public sealed class BackendResources
     }
 }
 
-public sealed partial class DesktopSession
+public sealed partial class EndpointDispatcher
 {
     internal Dictionary<Guid, (InvokeAuthorization Owner, IDisposable Value)> BackendStore { get; } = [];
 
@@ -92,7 +92,6 @@ public sealed partial class DesktopSession
             values = BackendStore.Values.Select(item => item.Value).ToArray();
             BackendStore.Clear();
         }
-        try { BackendResources.DisposeAll(values); }
-        catch (AggregateException error) { RecordFailure(error); }
+        BackendResources.DisposeAll(values);
     }
 }

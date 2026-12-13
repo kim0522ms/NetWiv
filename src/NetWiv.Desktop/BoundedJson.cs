@@ -5,21 +5,32 @@ using System.Text;
 
 namespace NetWiv.Desktop;
 
-internal sealed class PayloadTooLargeException : Exception;
+public enum EndpointPayloadKind { Request, Response }
+
+/// <summary>A bounded endpoint payload exceeded its configured UTF-8 or buffered body limit.</summary>
+public sealed class PayloadTooLargeException : Exception
+{
+    public EndpointPayloadKind Kind { get; }
+    public int LimitBytes { get; }
+
+    internal PayloadTooLargeException(EndpointPayloadKind kind, int limit)
+        : base($"Endpoint {kind} exceeds the {limit} byte limit.")
+        => (Kind, LimitBytes) = (kind, limit);
+}
 
 internal static class BoundedJson
 {
     internal static readonly Encoding Utf8 = new UTF8Encoding(false, true);
     internal static JsonElement Serialize<T>(T value, JsonTypeInfo<T> metadata, int limit)
     {
-        using var payload = SerializePayload(value, metadata, limit);
+        using var payload = SerializePayload(value, metadata, limit, EndpointPayloadKind.Request);
         using var document = JsonDocument.Parse(payload.Utf8);
         return document.RootElement.Clone();
     }
 
-    internal static SerializedJson SerializePayload<T>(T value, JsonTypeInfo<T> metadata, int limit)
+    internal static SerializedJson SerializePayload<T>(T value, JsonTypeInfo<T> metadata, int limit, EndpointPayloadKind kind = EndpointPayloadKind.Response)
     {
-        var buffer = new Buffer(limit);
+        var buffer = new Buffer(limit, kind);
         try
         {
             using (var writer = new Utf8JsonWriter(buffer)) JsonSerializer.Serialize(writer, value, metadata);
@@ -42,14 +53,14 @@ internal static class BoundedJson
         finally { ArrayPool<byte>.Shared.Return(scratch, clearArray: true); }
     }
 
-    internal sealed class Buffer(int limit) : IBufferWriter<byte>, IDisposable
+    internal sealed class Buffer(int limit, EndpointPayloadKind kind = EndpointPayloadKind.Response) : IBufferWriter<byte>, IDisposable
     {
         private byte[] bytes = ArrayPool<byte>.Shared.Rent(Math.Min(256, limit));
         private int count;
         internal ReadOnlyMemory<byte> Written => bytes.Length != 0 ? bytes.AsMemory(0, count) : throw new ObjectDisposedException(nameof(Buffer));
         public void Advance(int size)
         {
-            if (size < 0 || size > bytes.Length - count || size > limit - count) throw new PayloadTooLargeException();
+            if (size < 0 || size > bytes.Length - count || size > limit - count) throw new PayloadTooLargeException(kind, limit);
             count += size;
         }
         public Memory<byte> GetMemory(int sizeHint = 0) { Ensure(sizeHint); return bytes.AsMemory(count); }
@@ -60,8 +71,8 @@ internal static class BoundedJson
             // Utf8JsonWriter requests up to six bytes per UTF-16 character before it
             // knows the escaped output size. Bound that scratch space separately;
             // Advance enforces the actual serialized-byte limit.
-            var scratchLimit = checked(limit * 7);
-            if (sizeHint > scratchLimit - count) throw new PayloadTooLargeException();
+            var scratchLimit = Math.Max(4096, checked(limit * 7));
+            if (sizeHint > scratchLimit - count) throw new PayloadTooLargeException(kind, limit);
             if (sizeHint > bytes.Length - count)
             {
                 var replacement = ArrayPool<byte>.Shared.Rent(Math.Min(scratchLimit, Math.Max(bytes.Length * 2, count + sizeHint)));

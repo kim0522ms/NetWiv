@@ -87,6 +87,10 @@ internal static partial class Program
             Interlocked.Increment(ref echoCount);
             return ValueTask.FromResult("echo:" + value);
         });
+        builder.Endpoints.Add("large.echo", SmokeJson.Default.String, SmokeJson.Default.String,
+            (value, _, _) => ValueTask.FromResult(value));
+        builder.Endpoints.SetJsonLimits("large.echo", 1048578, 1048578);
+        builder.Permissions.AllowLocal("large.echo");
         builder.Endpoints.Add("denied", SmokeJson.Default.String, SmokeJson.Default.String, (value, _, _) =>
         { Interlocked.Increment(ref deniedCount); return ValueTask.FromResult(value); });
         builder.Endpoints.Add("policy-denied", SmokeJson.Default.String, SmokeJson.Default.String, (value, _, _) =>
@@ -278,6 +282,10 @@ internal static partial class Program
           try {
             const client = await connectDesktopClient();
             if (await client.invoke(defineEndpoint('echo'),'value') !== 'echo:sanitized') throw 'host argument sanitization';
+            const large = 'x'.repeat(1048576);
+            if (await client.invoke(defineEndpoint('large.echo'), large) !== large) throw 'large round trip';
+            try { await client.invoke(defineEndpoint('large.echo'), large + 'x'); throw 'missing input limit'; }
+            catch(e) { if(e.code !== 'message_too_large') throw e; }
             try { await client.invoke(defineEndpoint('denied'),'value'); throw 'denial'; } catch(e) { if(e.code !== 'permission_denied') throw e; }
             try { await client.invoke(defineEndpoint('policy-denied'),'value'); throw 'host policy denial'; } catch(e) { if(e.code !== 'permission_denied') throw e; }
             const bytes=Uint8Array.from({length:200003},(_,index)=>index%251);

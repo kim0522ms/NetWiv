@@ -75,9 +75,12 @@ Register instance handlers and their dependencies in the application's DI
 container. A parameter marked `[FromServices]` is also resolved from the same
 per-call scope and omitted from the wire contract. The generated handler
 awaits disposal on completion, exception and cancellation. Return materialized
-values that remain valid after disposal. Outbound streams require static
-handlers without scoped services. Static-only applications without injected
-services keep the one-argument registration and need no DI package.
+JSON values that remain valid after disposal. For a binary or item stream,
+the response consumer keeps the scope alive until the stream or iterator has
+been disposed, including failure and cancellation. Instance methods and
+static methods with injected services use the same lifetime. Static-only
+applications without injected services keep the one-argument registration
+and need no DI package.
 
 Import each referenced assembly explicitly with a marker type. The generator
 collects its public endpoints and assembly-level events at compile time.
@@ -99,7 +102,7 @@ using var input = JsonDocument.Parse("""{"name":"World","revision":"1"}""");
 var reply = await session.InvokeAsync(relay, "greet", input.RootElement);
 ```
 
-Handles belong to one session. Empty selection grants nothing. `DenyBackend`
+Handles belong to one session or standalone dispatcher. Empty selection grants nothing. `DenyBackend`
 always wins, including rules outside the selection. Handlers must interpret
 `context.BackendScope` (selected allow values plus every `DenyBackendScope`
 value). The host request policy runs after admission. `context.IsBackend` is
@@ -108,16 +111,60 @@ Caller cancellation and session shutdown apply independently of navigation.
 Handler exceptions propagate to the caller. Registered code runs in the host
 process with its privileges.
 
-Use `session.InvokeBinaryAsync(relay, id, arguments, destination)` to copy a
-binary response to a caller-owned stream. Upload and item streams require a
-document. Guest bindings, plugin registrations and endpoints added through
+A headless HTTP or WebSocket host can use the generated registration directly.
+Build one dispatcher at host startup and select grants from authenticated host
+state. Constructing the dispatcher freezes registrations and permissions.
+
+```csharp
+var endpoints = new EndpointRegistry();
+DesktopEndpoints.Register(endpoints, scopeFactory); // Omit the factory for static-only commands.
+endpoints.SetJsonLimits("echo", requestBytes: 2 * 1024 * 1024, responseBytes: 2 * 1024 * 1024);
+var permissions = new EndpointPermissions();
+permissions.AllowBackend("relay", "echo");
+using var dispatcher = new EndpointDispatcher(endpoints, permissions);
+var grant = dispatcher.CreateInvokeAuthorization("relay");
+using var args = JsonDocument.Parse("""{"text":"sample","size":6}""");
+var result = await dispatcher.InvokeAsync(grant, "echo", args.RootElement);
+```
+
+Both `DesktopSession` and `EndpointDispatcher` expose the following operations.
+
+| Method | Input after grant, ID and JSON arguments | Result |
+| --- | --- | --- |
+| `InvokeAsync` | Optional cancellation token | Owned JSON element |
+| `InvokeUploadAsync` | Caller-owned readable stream, optional cancellation | Owned JSON element |
+| `InvokeBinaryAsync` | Caller-owned writable stream, optional cancellation | Copies until EOF and disposes the producer |
+| `InvokeItemsAsync` | Async callback for each JSON element, optional cancellation | Awaits each callback before advancing |
+
+For HTTP, pass the request body or response stream and the disconnect token.
+For WebSockets, await each send in the item callback. Keep authentication,
+transport frame limits and timeouts in the adapter. Never take a capability
+name from a client. Use separate grants for unrelated resource owners.
+Disposing the dispatcher requests cancellation. Await outstanding calls before
+disposing the service provider.
+
+Set limits on the owning registry after registration and before building.
+Each JSON limit accepts 1 byte to 64 MiB. The backend counts serialized UTF-8
+arguments (1 MiB default). Document calls keep the default 1 MiB envelope,
+including authority fields. Larger argument budgets allow an extra 1024 bytes
+for framing. The JSON result limit defaults to 1 MiB minus 1024 bytes, including
+upload results. JSON escaping and field names count. A request policy's returned
+arguments must also fit, or authorization fails. Buffered bodies retain their
+1 MiB ceiling and item streams retain the 256 KiB per-item limit. Use streams
+for larger bodies and binary results. The host must enforce total transfer quotas.
+
+Catch `PayloadTooLargeException` and inspect `Kind` and `LimitBytes`. HTTP adapters
+can return 413 for `EndpointPayloadKind.Request`. An oversized response is a
+separate server-side failure. Documents receive `message_too_large`.
+
+Guest bindings, plugin registrations and endpoints added through
 `builder.Endpoints.ForDocumentsOnly()` cannot receive backend calls.
 Document permissions and backend grants are independent.
 
 `context.BackendResources.Add(value)` takes ownership of an `IDisposable` and
 returns a GUID. Expose `Close(id)` only through an authorized handler. Only
 the same handle can close a retained resource. Failed calls dispose their new
-resources and session teardown disposes remaining resources. The resource
+resources and session or dispatcher teardown disposes remaining resources. The resource
 interface on a saved context expires when the call returns.
 
 ### Injectable frontend commands
@@ -160,9 +207,10 @@ An event declaration grants no permissions and does not validate incoming
 guest events at runtime.
 
 An additional `Stream` parameter makes a method an upload endpoint. It receives
-a framework-owned, nonseekable read-only body plus its typed JSON request, and
-returns a JSON value, `Task<T>` or `ValueTask<T>`. Read it asynchronously with the
-injected cancellation token; do not retain or dispose it. Generated frontend code
+a borrowed body plus its typed JSON request and returns a JSON value, `Task<T>`
+or `ValueTask<T>`. Documents supply a nonseekable read-only body. Backend callers
+own the stream they pass to `InvokeUploadAsync`. Read it asynchronously with the
+injected cancellation token and do not retain or dispose it. Generated frontend code
 uses `defineUploadEndpoint<TArgs, TResult>`, and the schema describes the binary
 request body separately. Upload plus outbound streaming is not supported.
 

@@ -26,8 +26,10 @@ internal sealed partial class DocumentSession
         try
         {
             request.Token.ThrowIfCancellationRequested();
-            args = await permissions.ApplyRequestPolicyAsync(request.EndpointId, args, context, request.Token).ConfigureAwait(false);
+            args = await permissions.ApplyRequestPolicyAsync(request.EndpointId, args, context, request.Token, endpoint.Limits.RequestBytes).ConfigureAwait(false);
             ValidateRequest(request);
+            await using var lifetime = new ResponseLifetime();
+            context = context with { ResponseLifetime = lifetime };
             if (endpoint.Binary is { } binary)
             {
                 await using var body = await binary(args, context, request.Token).ConfigureAwait(false);

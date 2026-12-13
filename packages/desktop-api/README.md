@@ -31,7 +31,12 @@ a custom bridge grants no native authority.
 
 Each client admits at most 256 requests; `maxInFlight` can lower that limit via
 `createDesktopClient(undefined, { maxInFlight: 16 })`. Request IDs are strings
-with a random client prefix. Outbound UTF-8 envelopes are limited to 1 MiB.
+with a random client prefix. The default UTF-8 envelope budget is 1 MiB.
+The native bridge advertises the effective budget for each allowed endpoint
+through `envelopeLimit(id)`, accounting for the capability it adds. Configure
+larger JSON calls with `EndpointRegistry.SetJsonLimits` in the host. The host
+also checks the argument and response sizes. Treat `message_too_large` as a
+failure of that call. Other operations on the bridge remain available.
 Arguments must contain JSON values within the wire's 64-level nesting limit,
 including envelope metadata. Encode
 64-bit integers as decimal strings; unsafe integer numbers, bigint, undefined,

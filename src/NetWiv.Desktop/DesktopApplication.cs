@@ -196,6 +196,7 @@ public sealed partial class DesktopSession
         bool exitOnLastWindowClose = true, IReadOnlyList<IDesktopLifecycle>? lifecycles = null)
     {
         (this.backend, this.endpoints, this.permissions, this.exitOnLastWindowClose) = (backend, endpoints, permissions, exitOnLastWindowClose);
+        endpointDispatcher = new EndpointDispatcher(endpoints, permissions, StoppingToken);
         this.lifecycleParticipants = lifecycles ?? [];
     }
     public DesktopSessionState State { get { lock (gate) return state; } }
@@ -327,7 +328,8 @@ public sealed partial class DesktopSession
     internal void End()
     {
         BeginStopping();
-        CloseBackendResources();
+        try { endpointDispatcher.Dispose(); }
+        catch (AggregateException error) { RecordFailure(error); }
         dispatcher?.Stop();
         lock (gate) { state = DesktopSessionState.Stopped; windows.Clear(); }
     }

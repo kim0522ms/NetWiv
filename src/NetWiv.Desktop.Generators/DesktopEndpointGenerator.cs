@@ -132,8 +132,6 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
                 kind = "stream";
             }
             else if (Name(result) == "System.IO.Stream") kind = "binary";
-            if (scoped && kind is ("stream" or "binary"))
-                error = "streaming responses require static handlers without scoped dependencies";
             if (scoped && compilation.GetTypeByMetadataName("Microsoft.Extensions.DependencyInjection.IServiceScopeFactory") is null)
                 error = "reference Microsoft.Extensions.DependencyInjection.Abstractions to register scoped handlers";
             if (bodies.Length != 0 || method.Parameters.Any(p => Name(p.Type) == "System.IO.Stream"))

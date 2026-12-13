@@ -17,9 +17,36 @@ It cannot report raw pointer events, tooltips or icon geometry.
 panel owns the XEmbed tray selection. Check `IsX11TrayAvailable` before use.
 This path supports tooltips, visibility, icon replacement, button events and
 `TrayMenuPolicy`. `GetRectangle()` returns physical coordinates when embedded
-and null while hidden or awaiting the panel. Pointer tracking and keyboard
-activation are unavailable. StatusNotifier never selects this path implicitly.
-Wayland has no XEmbed panel in the native display connection.
+and null while hidden or awaiting the panel. StatusNotifier never selects this
+path implicitly. Wayland has no XEmbed panel in the native display connection.
+
+### X11 input
+
+Subscribe to `IInteractiveDesktopTrayIcon.PointerEvent` and inspect the icon's
+`InteractionCapabilities`. The X11 backend resolves its own
+[status icon XID](https://docs.gtk.org/gtk3/method.StatusIcon.get_x11_window_id.html)
+to a local GTK plug. When available, `PointerTracking` is true and the app
+receives `Enter`, `Move` and `Leave` with captured screen coordinates. Consecutive
+motion events can be combined while the dispatcher is busy. Tracking is scoped
+to the embedded icon, using [GTK motion events](https://docs.gtk.org/gtk3/signal.Widget.motion-notify-event.html).
+It does not monitor pointer movement elsewhere. If GTK cannot identify the
+icon's own plug, `PointerTracking` stays false.
+
+`KeyboardActivation` indicates support for keys delivered to the icon. The
+[panel must provide focus](https://specifications.freedesktop.org/xembed/latest-single/).
+GTK's [status icon implementation](https://gitlab.gnome.org/GNOME/gtk/-/blob/gtk-3-24/gtk/deprecated/gtkstatusicon.c)
+uses the same activation signal for clicks and keys. The backend checks the
+[triggering event](https://docs.gtk.org/gtk3/func.get_current_event.html) to
+distinguish them. Return and Space produce `KeyboardActivate` at the icon
+center. A menu key produces `ContextMenu`. These events have no mouse button.
+The coarse `Activated` event maps them to primary and context actions,
+respectively. `PrimaryAndContext` opens a menu for either action. `ContextOnly`
+opens it for the menu key. `None` delivers events without opening a menu.
+Mouse activation generates no additional keyboard event.
+
+The default [StatusNotifier protocol](https://specifications.freedesktop.org/status-notifier-item/latest/status-notifier-item.html)
+exposes discrete actions without a key origin or a continuous pointer stream.
+The X11 features do not change this default or add a Wayland input backend.
 
 ## Application launcher
 

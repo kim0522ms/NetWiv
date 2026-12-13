@@ -45,6 +45,7 @@ internal sealed partial class LinuxWindow : IWindowHost, IWebViewHost, IGuardedU
     internal unsafe LinuxWindow(LinuxDesktopBackend owner, WindowOptions window, WebViewOptions options, WebViewCallbacks callbacks, LinuxWindow? parent = null, LogicalRect bounds = default, bool initiallyFocused = false)
     {
         if (window.Width <= 0 || window.Height <= 0) throw new ArgumentOutOfRangeException(nameof(window));
+        if (window.ExcludeFromCapture) throw new NotSupportedException("Capture exclusion requires Windows.");
         ValidateDrop(options.ExternalDrop);
         _owner = owner;
         _callbacks = callbacks;
@@ -137,7 +138,9 @@ internal sealed partial class LinuxWindow : IWindowHost, IWebViewHost, IGuardedU
     public ValueTask FocusAsync() => Mutate(FocusWindow);
     public ValueTask CloseAsync() => new(_owner.Dispatcher.InvokeAsync(() => { CloseOnUi(); return true; }).AsTask());
     public ValueTask NavigateAsync(Uri destination) => Mutate(() => Native.webkit_web_view_load_uri(_view, destination.AbsoluteUri));
-    public async ValueTask EvaluateAsync(string script)
+    public ValueTask EvaluateAsync(string script) => EvaluateAsync(script, focus: false);
+
+    private async ValueTask EvaluateAsync(string script, bool focus)
     {
         var document = Volatile.Read(ref _document);
         if (document is null)
@@ -151,6 +154,7 @@ internal sealed partial class LinuxWindow : IWindowHost, IWebViewHost, IGuardedU
         {
             EnsureLive();
             if (expected.Navigation >= 0 && !ReferenceEquals(expected, _document)) throw new OperationCanceledException("The evaluated document was replaced.");
+            if (focus) FocusBrowser();
             return EvaluateOnUi("if(this.__NETWIV_DOCUMENT_NONCE__===" + LinuxDesktopBackend.Quote(expected.Nonce) + "){" + script + "}else{throw new Error('The evaluated document was replaced.');}");
         });
         await execution.ConfigureAwait(false);

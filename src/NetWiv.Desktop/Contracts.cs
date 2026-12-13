@@ -47,6 +47,8 @@ public sealed record WindowOptions
     public WindowSizeConstraints? SizeConstraints { get; init; }
     public bool Decorated { get; init; } = true;
     public bool Resizable { get; init; } = true;
+    /// <summary>Request WDA_EXCLUDEFROMCAPTURE for this top-level window (Windows 10 2004+). Not DRM.</summary>
+    public bool ExcludeFromCapture { get; init; }
     public bool AlwaysOnTop { get; init; }
     public bool Enabled { get; init; } = true;
     public WindowEffect Effect { get; init; } = WindowEffect.None;
@@ -61,6 +63,8 @@ public sealed record WebViewOptions
     /// <summary>Permits developer tools for this view without opening them automatically.
     /// When false, explicit host and guest requests to open developer tools are rejected.</summary>
     public bool DevTools { get; init; }
+    /// <summary>Windows WebView2 page script policy. Host-injected scripts are separate.</summary>
+    public bool? JavaScriptEnabled { get; init; }
     /// <summary>Windows browser zoom-key and Ctrl+wheel policy. Null preserves the engine default.
     /// Programmatic zoom remains available. Explicit requests reject on unsupported backends.</summary>
     public bool? ZoomHotkeysEnabled { get; init; }

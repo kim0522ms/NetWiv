@@ -22,8 +22,7 @@ internal static partial class InputChecks
                 if (!(await parent.GetSnapshotAsync()).Focused) throw new TimeoutException("The owned X11 window manager did not activate the parent.");
             }
             await view.FocusAsync();
-            try { await view.FocusAsync(WebViewFocusDirection.Next); throw new InvalidOperationException("Unimplemented browser-entry traversal was accepted."); }
-            catch (NotSupportedException) { }
+            await view.FocusAsync(WebViewFocusDirection.Next);
             var widget = await session.Dispatcher.InvokeAsync(() => gtk_window_get_focus(((INativeWindowHandle)parent.Host).Handle));
             if (widget == 0 || await session.Dispatcher.InvokeAsync(() => g_type_check_instance_is_a(widget, webkit_web_view_get_type())) == 0)
                 throw new InvalidOperationException("The native GTK keyboard target is not the requested WebView.");

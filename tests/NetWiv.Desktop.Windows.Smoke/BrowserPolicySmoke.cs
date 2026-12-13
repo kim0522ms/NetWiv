@@ -36,6 +36,14 @@ internal static partial class Program
             {
                 var defaults = await session.CreateWindowAsync(Window("policy-default"), Options());
                 await AssertPolicies(defaults.WebView, true, true);
+                var environment = Context("engine", false) with { BrowserExtensionsEnabled = true, FluentScrollbars = true };
+                var restricted = await session.CreateWindowAsync(Window("policy-engine") with { ExcludeFromCapture = true },
+                    Options(environment) with { JavaScriptEnabled = false });
+                var engine = await session.Dispatcher.InvokeAsync(() => WindowsWindow.ReadBrowserPolicies(restricted.WebView.Host));
+                PolicyAssert(!engine.JavaScriptEnabled, "WebView2 ignored the per-view script policy.");
+                await PolicyReject<InvalidOperationException>(async () =>
+                    await session.CreateWindowAsync(Window("policy-engine-conflict"), Options(environment with { FluentScrollbars = false })));
+                await restricted.CloseAsync();
                 BrowserContextOptions shared = Context("shared", false);
                 var main = await session.CreateWindowAsync(Window("policy-main"), Options(shared, false));
                 var child = await main.CreateWebViewAsync("policy-child", Options(shared, true), new(0, 0, 240, 180));

@@ -16,8 +16,22 @@ internal partial interface IEnvironmentOptions
     [PreserveSig] int SetAllowSingleSignOn(int value);
 }
 
+[GeneratedComInterface, Guid("57d29cc3-c84f-42a0-b0e2-effbd5e179de")]
+internal partial interface IEnvironmentOptions6
+{
+    [PreserveSig] int GetBrowserExtensionsEnabled(out int value);
+    [PreserveSig] int SetBrowserExtensionsEnabled(int value);
+}
+
+[GeneratedComInterface, Guid("7c7ecf51-e918-5caf-853c-e9a2bcc27775")]
+internal partial interface IEnvironmentOptions8
+{
+    [PreserveSig] int GetScrollBarStyle(out int value);
+    [PreserveSig] int SetScrollBarStyle(int value);
+}
+
 [GeneratedComClass]
-internal sealed partial class EnvironmentOptions(string? language, string? arguments) : IEnvironmentOptions
+internal sealed partial class EnvironmentOptions(string? language, string? arguments, bool extensions = false, bool fluent = false) : IEnvironmentOptions, IEnvironmentOptions6, IEnvironmentOptions8
 {
     private string? _arguments = arguments;
     private string? _language = language;
@@ -25,6 +39,13 @@ internal sealed partial class EnvironmentOptions(string? language, string? argum
     // WebView2EnvironmentOptions.h. The loader rejects a null target version.
     private string? _version = "141.0.3537.50";
     private int _signOn;
+    private int _extensions = extensions ? 1 : 0, _scrollbars = fluent ? 1 : 0;
+    internal bool ExtensionsRead { get; private set; }
+    internal bool ScrollbarsRead { get; private set; }
+    public int GetBrowserExtensionsEnabled(out int value) { ExtensionsRead = true; value = _extensions; return 0; }
+    public int SetBrowserExtensionsEnabled(int value) { _extensions = value; return 0; }
+    public int GetScrollBarStyle(out int value) { ScrollbarsRead = true; value = _scrollbars; return 0; }
+    public int SetScrollBarStyle(int value) { _scrollbars = value; return 0; }
     private static int Copy(string? source, out nint value)
     {
         value = 0;

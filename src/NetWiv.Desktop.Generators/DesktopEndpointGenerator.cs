@@ -228,8 +228,14 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
             if (!(reading ? type.InputUsed : type.OutputUsed)) continue;
             source.Append("export interface ").Append(codec.Alias(type, reading)).AppendLine(" {");
             foreach (var property in codec.ContractMembers(type, reading))
-                source.Append("  ").Append(Json(property.JsonName)).Append(reading ? codec.CanonicalRequired(property) ? ": " : "?: " : property.OptionalOutput ? "?: " : ": ")
-                    .Append(reading && !property.Input ? "unknown" : codec.Ts(property.Type, reading, codec.MemberNumbers(type, property), codec.MemberEnum(property), member: true, nullable: property.GenericNullable)).AppendLine(";");
+            {
+                bool optional = reading ? !codec.CanonicalRequired(property) : property.OptionalOutput;
+                source.Append("  ").Append(Json(property.JsonName)).Append(optional ? "?: " : ": ")
+                    .Append(reading && !property.Input ? "unknown" : codec.Ts(property.Type, reading, codec.MemberNumbers(type, property), codec.MemberEnum(property), member: true, nullable: property.GenericNullable));
+                // An omitted own property exposes Object.prototype.constructor on ordinary JS objects.
+                if (optional && property.JsonName == "constructor") source.Append(" | globalThis.Function");
+                source.AppendLine(";");
+            }
             if (codec.OpenInput(reading) || type.Extension is { } extension && (reading ? extension.Input : extension.Output)) source.AppendLine("  [key: string]: unknown;");
             source.AppendLine("}\n");
         }
@@ -352,6 +358,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         public bool InputUsed { get; set; }
         public bool OutputUsed { get; set; }
         public bool PartialConstructor { get; set; }
+        public bool InitBranches { get; set; }
         public Property? Extension => Properties.FirstOrDefault(property => property.Extension && property.Ignore != 1);
     }
 
@@ -363,7 +370,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         public bool HasErrors => failed.Count != 0;
         private readonly HashSet<string> failed = new(StringComparer.Ordinal);
         private readonly HashSet<int> roots = new();
-        public bool OpenInput(bool reading) => reading && Policy.Preset is not null && (!Policy.DisallowUnknown || Policy.CaseInsensitive);
+        public bool OpenInput(bool reading) => reading && (!Policy.DisallowUnknown || Policy.CaseInsensitive);
         public bool CanonicalRequired(Property property) => property.RequiredInput && !Policy.CaseInsensitive;
         public IEnumerable<Property> ContractMembers(WireType model, bool reading) => model.Properties.Where(property => !property.Extension &&
             (reading ? property.Ignore != 1 || Policy.Preset is not null && !model.Properties.Any(other => other.Ignore != 1 &&

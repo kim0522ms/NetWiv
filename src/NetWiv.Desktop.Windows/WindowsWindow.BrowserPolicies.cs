@@ -75,7 +75,7 @@ internal sealed partial class WindowsWindow
 
     // Native readback for friend assembly assertions; this never returns profile paths
     // or cached requested values. The caller must own the target's UI turn.
-    internal static (bool? GeneralAutofillEnabled, bool ZoomHotkeysEnabled) ReadBrowserPolicies(IWebViewHost target)
+    internal static (bool? GeneralAutofillEnabled, bool ZoomHotkeysEnabled, bool JavaScriptEnabled) ReadBrowserPolicies(IWebViewHost target)
     {
         if (target is not INativeWindowHandle window || !Windows.TryGetValue(window.Handle, out var host))
             throw new ArgumentException("The target is not a live owned Windows WebView.", nameof(target));
@@ -91,7 +91,8 @@ internal sealed partial class WindowsWindow
                 autofill = value != 0;
             }
             NativeMethods.Check(settings!.GetZoomControlEnabled(out int zoom));
-            return (autofill, zoom != 0);
+            NativeMethods.Check(settings.GetScriptEnabled(out int script));
+            return (autofill, zoom != 0, script != 0);
         }
         finally { Release(settings); }
     }

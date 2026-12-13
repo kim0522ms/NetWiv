@@ -60,7 +60,8 @@ public sealed unsafe partial class WindowsDesktopServices : IDesktopServices
             window = 0;
             throw WindowsMenuDriver.LastError("SetWindowSubclass");
         }
-        try { messageFilter = (dispatcher as INativeMessageFilterSource)?.NativeMessageFilters?.Register(PreTranslateMessage); }
+        try { messageFilter = (dispatcher as INativeMessageFilterSource)?.NativeMessageFilters?.Register((target, message, wParam, lParam) =>
+            !disposed && Volatile.Read(ref serviceStopping) == 0 && menus.PreTranslateMessage(target, message, wParam, lParam)); }
         catch
         {
             RemoveWindowSubclass(window, &WindowProc, SubclassId); Owners.TryRemove(window, out _);

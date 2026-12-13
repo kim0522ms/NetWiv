@@ -10,6 +10,32 @@ public enum WebViewFocusDirection
     /// <summary>Enter the browser at its last focusable element.</summary>
     Previous
 }
+// WebKit native responder entry does not select a document tab stop. Only inspect the
+// current top-level document; never cross an iframe or a shadow root boundary.
+internal static class WebKitFocus
+{
+    internal static string Entry(WebViewFocusDirection direction) => $$"""
+        (() => {
+          const stops = Array.from(document.querySelectorAll('*')).filter(node =>
+            node.tabIndex >= 0 && !node.matches(':disabled') && !node.closest('[inert]') &&
+            node.getClientRects().length && getComputedStyle(node).visibility === 'visible');
+          const order = node => node.tabIndex || Infinity;
+          stops.sort((a, b) => order(a) - order(b));
+          {{(direction == WebViewFocusDirection.Previous ? "stops.reverse();" : "")}}
+          for (const node of stops) {
+            node.focus();
+            if (document.activeElement === node) break;
+          }
+        })();
+        """;
+}
+
+internal enum EditCommand { Undo, Redo, Cut, Copy, Paste, SelectAll }
+internal interface IWindowEditTarget
+{
+    void ExecuteEdit(EditCommand command);
+}
+
 public enum ExternalDropMode { Browser, Disabled, NativeFiles }
 
 [Flags]

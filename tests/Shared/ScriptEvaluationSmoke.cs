@@ -84,7 +84,7 @@ internal static class ScriptEvaluationSmoke
         return pending;
     }
 
-    private static Task Ready(DesktopWebView view, string title, CancellationToken token) =>
+    internal static Task Ready(DesktopWebView view, string title, CancellationToken token) =>
         WaitFor(view, $"document.title === '{title}' && document.readyState === 'complete'", token);
 
     private static async Task WaitFor(DesktopWebView view, string expression, CancellationToken token)

@@ -40,6 +40,8 @@ internal static unsafe partial class AppleNative
     internal static partial int WindowActivateApplication(nint window);
     [LibraryImport(Library, EntryPoint = "nw_apple_webview_focus")]
     internal static partial int WebViewFocus(nint window);
+    [LibraryImport(Library, EntryPoint = "nw_apple_webview_drop_mode")]
+    internal static partial int WebViewDropMode(nint window, int mode);
     [LibraryImport(Library, EntryPoint = "nw_apple_window_focusable")]
     internal static partial int WindowFocusable(nint window, int focusable);
     [LibraryImport(Library, EntryPoint = "nw_apple_window_navigate", StringMarshalling = StringMarshalling.Utf8)]
@@ -123,6 +125,8 @@ internal static unsafe partial class AppleNative
     internal static partial uint WindowMonitor(nint window);
     [LibraryImport(Library, EntryPoint = "nw_apple_context_create", StringMarshalling = StringMarshalling.Utf8)]
     internal static partial nint ContextCreate(int ephemeral, string identifier);
+    [LibraryImport(Library, EntryPoint = "nw_apple_context_proxy", StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int ContextProxy(nint context, string host, string port, int kind);
     [LibraryImport(Library, EntryPoint = "nw_apple_bundle_identifier")]
     internal static partial nint BundleIdentifier();
     [LibraryImport(Library, EntryPoint = "nw_apple_child_create", StringMarshalling = StringMarshalling.Utf8)]

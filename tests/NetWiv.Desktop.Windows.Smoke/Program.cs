@@ -22,6 +22,7 @@ internal static partial class Program
             if (args.Length == 1 && args[0] == "--restart-check") { RunRestartCheck(); Console.WriteLine("PASS: published native application restart"); return 0; }
             if (args.Length == 1 && args[0] == "--history-zoom") { RunHistoryZoomScenario(); Console.WriteLine("PASS: native WebView history and zoom"); return 0; }
             if (args.Length == 1 && args[0] == "--engine-options") { RunEngineOptionsScenario(); Console.WriteLine("PASS: native proxy, language, browser arguments and user agent"); return 0; }
+            if (args is ["--edit-menu"]) { EditMenuSmoke.Run(); return 0; }
             if (args.Length == 1 && args[0] == "--browser-policy") { RunBrowserPolicyScenario(); Console.WriteLine("PASS: native autofill/profile and per-view zoom settings, reservation races, rollback and revoked creation; visible autofill and keyboard interaction remain unverified"); return 0; }
             if (args.Length == 1 && args[0] == "--shared-profile") { RunSharedProfileScenario(); RunStopDuringCreation(); RunStopDuringCreation(ExternalDropMode.NativeFiles); Console.WriteLine("PASS: native shared-profile close, external-peer lifetime and stopped creation cleanup"); return 0; }
             if (args.Length == 1 && args[0] == "--devtools-policy") { RunDevToolsPolicyScenario(); Console.WriteLine("PASS: native Windows per-view developer-tools permission and unsupported state/close boundaries"); return 0; }

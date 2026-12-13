@@ -5,6 +5,8 @@ namespace NetWiv.Desktop.Windows.Interop;
 
 internal static partial class NativeMethods
 {
+    [LibraryImport("user32.dll", SetLastError = true)] internal static partial int SetWindowDisplayAffinity(nint window, uint affinity);
+    [LibraryImport("user32.dll", SetLastError = true)] internal static partial int GetWindowDisplayAffinity(nint window, out uint affinity);
     [LibraryImport("user32.dll", EntryPoint = "LoadCursorW", SetLastError = true)] internal static partial nint LoadCursor(nint instance, nint resource);
     [LibraryImport("user32.dll")] internal static partial nint SetCursor(nint cursor);
     [LibraryImport("user32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] internal static partial bool SetCursorPos(int x, int y);
@@ -41,4 +43,12 @@ internal partial interface ITaskbarList3
     [PreserveSig] int MarkFullscreenWindow(nint window, [MarshalAs(UnmanagedType.Bool)] bool fullscreen);
     [PreserveSig] int SetProgressValue(nint window, ulong completed, ulong total);
     [PreserveSig] int SetProgressState(nint window, uint state);
+    [PreserveSig] int RegisterTab(nint tab, nint owner);
+    [PreserveSig] int UnregisterTab(nint tab);
+    [PreserveSig] int SetTabOrder(nint tab, nint before);
+    [PreserveSig] int SetTabActive(nint tab, nint owner, uint reserved);
+    [PreserveSig] int ThumbBarAddButtons(nint window, uint count, nint buttons);
+    [PreserveSig] int ThumbBarUpdateButtons(nint window, uint count, nint buttons);
+    [PreserveSig] int ThumbBarSetImageList(nint window, nint images);
+    [PreserveSig] int SetOverlayIcon(nint window, nint icon, [MarshalAs(UnmanagedType.LPWStr)] string? description);
 }

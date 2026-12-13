@@ -12,7 +12,7 @@ internal sealed partial class LinuxWindow : IWebViewInputHost
     private const string PendingDropWidgetKey = "netwiv-pending-file-drop-widget";
     private const int DragActionCopy = 1 << 1;
     public WebViewInputCapabilities InputCapabilities => WebViewInputCapabilities.Focus
-        | WebViewInputCapabilities.FocusEvents | WebViewInputCapabilities.DisableExternalDrop | WebViewInputCapabilities.NativeFileDrop;
+        | WebViewInputCapabilities.FocusEvents | WebViewInputCapabilities.FocusTraversal | WebViewInputCapabilities.DisableExternalDrop | WebViewInputCapabilities.NativeFileDrop;
 
     private unsafe void InitializeInput(ExternalDropMode mode)
     {
@@ -29,8 +29,8 @@ internal sealed partial class LinuxWindow : IWebViewInputHost
     public ValueTask FocusAsync(WebViewFocusDirection direction)
     {
         if (!Enum.IsDefined(direction)) throw new ArgumentOutOfRangeException(nameof(direction));
-        if (direction != WebViewFocusDirection.Programmatic) throw new NotSupportedException("GTK WebView focus traversal is not exposed by this backend.");
-        return Mutate(FocusBrowser);
+        if (direction == WebViewFocusDirection.Programmatic) return Mutate(FocusBrowser);
+        return EvaluateAsync(WebKitFocus.Entry(direction), focus: true);
     }
     public ValueTask SetExternalDropModeAsync(ExternalDropMode mode)
     {

@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
+#import <Network/Network.h>
 #include <stdlib.h>
 #include <string.h>
 #import "netwiv_apple.h"
@@ -180,8 +181,68 @@ static void emit_active_window_focus(void) {
 
 @interface NWWebView : WKWebView
 @property(nonatomic, strong) NSCursor *forcedCursor;
+@property(nonatomic, weak) NWWindow *dropOwner;
+@property(nonatomic, assign) int dropMode;
+@property(nonatomic, copy) NSArray<NSString *> *dropPaths;
+@property(nonatomic, assign) uint64_t dropNavigation;
+@property(nonatomic, assign) NSInteger dropSequence;
 @end
 @implementation NWWebView
+- (BOOL)emitDrop:(id<NSDraggingInfo>)sender kind:(int)kind {
+    NWWindow *owner = _dropOwner;
+    if (!owner || !owner.callback || !_dropPaths || _dropMode != 2 || _dropSequence != sender.draggingSequenceNumber ||
+        _dropNavigation != owner.navigationGeneration || self.window != owner.window) return NO;
+    NSView *content = owner.window.contentView;
+    NSPoint local = [self convertPoint:sender.draggingLocation fromView:nil];
+    NSPoint client = [content convertPoint:sender.draggingLocation fromView:nil];
+    if (!self.flipped) local.y = self.bounds.size.height - local.y;
+    if (!content.flipped) client.y = content.bounds.size.height - client.y;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:@[@(local.x), @(local.y), @(client.x), @(client.y), _dropPaths]
+        options:0 error:nil];
+    if (!data) return NO;
+    NSString *payload = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    [owner emit:NW_EXTERNAL_DROP value:payload.UTF8String source:NULL mainFrame:kind task:NULL];
+    return YES;
+}
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    _dropPaths = nil;
+    if (!_dropMode) return [super draggingEntered:sender];
+    if (_dropMode != 2 || !(sender.draggingSourceOperationMask & NSDragOperationCopy)) return NSDragOperationNone;
+    NSArray *urls = [sender.draggingPasteboard readObjectsForClasses:@[NSURL.class]
+        options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+    if (!urls.count || urls.count > 1024) return NSDragOperationNone;
+    NSMutableArray *paths = [NSMutableArray arrayWithCapacity:urls.count];
+    for (NSURL *url in urls) {
+        if (!url.isFileURL || !url.path.isAbsolutePath) return NSDragOperationNone;
+        [paths addObject:url.path];
+    }
+    _dropPaths = paths;
+    _dropSequence = sender.draggingSequenceNumber;
+    _dropNavigation = _dropOwner.navigationGeneration;
+    return [self emitDrop:sender kind:0] ? NSDragOperationCopy : NSDragOperationNone;
+}
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
+    if (!_dropMode) return [super draggingUpdated:sender];
+    return [self emitDrop:sender kind:1] ? NSDragOperationCopy : NSDragOperationNone;
+}
+- (void)draggingExited:(id<NSDraggingInfo>)sender {
+    if (!_dropMode) { [super draggingExited:sender]; return; }
+    [self emitDrop:sender kind:2];
+    _dropPaths = nil;
+}
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender {
+    if (!_dropMode) return [super prepareForDragOperation:sender];
+    return _dropPaths && _dropSequence == sender.draggingSequenceNumber && _dropNavigation == _dropOwner.navigationGeneration;
+}
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    if (!_dropMode) return [super performDragOperation:sender];
+    BOOL accepted = [self emitDrop:sender kind:3];
+    _dropPaths = nil;
+    return accepted;
+}
+- (void)concludeDragOperation:(id<NSDraggingInfo>)sender {
+    if (!_dropMode) [super concludeDragOperation:sender];
+}
 - (void)resetCursorRects {
     [super resetCursorRects];
     if (_forcedCursor) [self addCursorRect:self.bounds cursor:_forcedCursor];
@@ -362,6 +423,14 @@ int nw_apple_window_focus(void *window) {
         NWNativeWindow *parent = (NWNativeWindow *)owner.window;
         if (!owner.ownsWindow || !parent || !owner.webView || !parent.inputEnabled || !parent.allowsFocus || !parent.visible || parent.miniaturized) return 0;
         [parent makeKeyAndOrderFront:nil])
+}
+int nw_apple_webview_drop_mode(void *window, int mode) {
+    NW_OPERATION(NWWindow *owner = (__bridge NWWindow *)window;
+        NWWebView *view = (NWWebView *)owner.webView;
+        if (!view || mode < 0 || mode > 2) return 0;
+        view.dropPaths = nil;
+        view.dropOwner = owner;
+        view.dropMode = mode)
 }
 int nw_apple_webview_focus(void *window) {
     NW_OPERATION(NWWindow *owner = (__bridge NWWindow *)window;
@@ -590,6 +659,24 @@ int nw_apple_monitor_get(int index, nw_apple_monitor *monitor) {
             frame.origin.x, frame.origin.y, frame.size.width, frame.size.height,
             work.origin.x, work.origin.y, work.size.width, work.size.height, screen.backingScaleFactor})
 }
+int nw_apple_context_proxy(void *context, const char *host, const char *port, int kind) {
+    if (@available(macOS 14.0, *)) {
+        @try {
+            if (!context || !host || !port || kind < 1 || kind > 3) return 0;
+            WKWebsiteDataStore *store = (__bridge WKWebsiteDataStore *)context;
+            nw_endpoint_t endpoint = nw_endpoint_create_host(host, port);
+            if (!endpoint) return 0;
+            nw_protocol_options_t tls = kind == 2 ? nw_tls_create_options() : nil;
+            if (kind == 2 && !tls) return 0;
+            nw_proxy_config_t proxy = kind == 3 ? nw_proxy_config_create_socksv5(endpoint) :
+                nw_proxy_config_create_http_connect(endpoint, tls);
+            if (!proxy) return 0;
+            store.proxyConfigurations = @[proxy];
+            return store.proxyConfigurations.count == 1;
+        } @catch (NSException *exception) { (void)exception; }
+    }
+    return 0;
+}
 void *nw_apple_context_create(int ephemeral, const char *identifier) {
     @try {
         WKWebsiteDataStore *store = nil;
@@ -634,6 +721,7 @@ int nw_apple_child_reparent(void *child, void *parent, double x, double y, doubl
     NSView *previous = owner.webView.superview;
     NSRect previousFrame = owner.webView.frame;
     @try {
+        ((NWWebView *)owner.webView).dropPaths = nil;
         NSWindow *target = ((__bridge NWWindow *)parent).window;
         [owner.webView removeFromSuperview];
         owner.webView.frame = NSMakeRect(x, target.contentView.bounds.size.height - y - height, width, height);

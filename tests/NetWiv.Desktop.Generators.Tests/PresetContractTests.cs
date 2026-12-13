@@ -24,6 +24,23 @@ public sealed partial class GeneratorTests
         """;
 
     [Theory]
+    [InlineData("Skip", true)]
+    [InlineData("Disallow", false)]
+    public void ExplicitUnmappedHandlingWithoutPresetControlsInputOnly(string handling, bool open)
+    {
+        var result = Run(PresetContext("GenerationMode=JsonSourceGenerationMode.Metadata,UnmappedMemberHandling=JsonUnmappedMemberHandling." + handling) + """
+            sealed class Dto { public int Value {get;set;} }
+            static class C { [DesktopEndpoint("x",JsonContext=typeof(Context))] internal static Dto Echo(Dto value)=>value; }
+            """);
+        Assert.Empty(result.Diagnostics);
+        using var contract = Contract(result);
+        using var schema = JsonDocument.Parse(contract.RootElement.GetProperty("schema").GetString()!);
+        var definitions = schema.RootElement.GetProperty("definitions");
+        Assert.Equal(open ? JsonValueKind.Object : JsonValueKind.False, definitions.GetProperty("Dto0Input").GetProperty("additionalProperties").ValueKind);
+        Assert.False(definitions.GetProperty("Dto0Output").GetProperty("additionalProperties").GetBoolean());
+    }
+
+    [Theory]
     [InlineData("General",false)]
     [InlineData("Web",true)]
     public void NamedPresetsUseSelectedStaticMetadataAndTruthfulDirectionalShapes(string preset,bool web)

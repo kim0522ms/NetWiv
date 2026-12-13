@@ -86,6 +86,15 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
                 bounds.Right - bounds.Left, bounds.Bottom - bounds.Top, _parent?.Handle ?? 0, 0, NativeMethods.GetModuleHandle(null), 0);
             if (Handle == 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
             Windows[Handle] = this;
+            if (_options.ExcludeFromCapture)
+            {
+                if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+                    throw new NotSupportedException("Capture exclusion requires Windows 10 version 2004 or newer.");
+                if (NativeMethods.SetWindowDisplayAffinity(Handle, 0x11) == 0 ||
+                    NativeMethods.GetWindowDisplayAffinity(Handle, out var affinity) == 0)
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
+                if (affinity != 0x11) throw new NotSupportedException("Capture exclusion was not applied.");
+            }
             if (_parent is null) InitializeWindowNative(); else LayoutChild(_childBounds);
             var environmentReady = new TaskCompletionSource<ICoreWebView2Environment>(TaskCreationOptions.RunContinuationsAsynchronously);
             _environmentHandler = new EnvironmentCompletedHandler((error, environment) => Complete(environmentReady, error, environment));
@@ -101,6 +110,9 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
                 _browserExitedHandler = new BrowserProcessExitedHandler(() => _browserExited.TrySetResult());
                 NativeMethods.Check(_browserEnvironment.AddBrowserProcessExited(_browserExitedHandler, out _browserExitedToken));
             }
+            if ((_webOptions.Context?.BrowserExtensionsEnabled == true && _environmentOptions?.ExtensionsRead != true)
+                || (_webOptions.Context?.FluentScrollbars == true && _environmentOptions?.ScrollbarsRead != true))
+                throw new NotSupportedException("WebView2 did not consume the requested environment policy.");
             if (_useCompositionHosting) await CreateCompositionAsync();
             else
             {
@@ -119,7 +131,12 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
             InitializeInput();
             InitializeBrowsingData();
             NativeMethods.Check(_webView.GetSettings(out ICoreWebView2Settings? settings));
-            try { NativeMethods.Check(settings!.SetDevToolsEnabled(_webOptions.DevTools ? 1 : 0)); InitializeAppearance(settings); }
+            try
+            {
+                NativeMethods.Check(settings!.SetDevToolsEnabled(_webOptions.DevTools ? 1 : 0));
+                if (_webOptions.JavaScriptEnabled is bool script) NativeMethods.Check(settings.SetScriptEnabled(script ? 1 : 0));
+                InitializeAppearance(settings);
+            }
             finally { Release(settings); }
             if (_parent is null) SetEffectNative(_options.Effect);
             if (_webOptions.BackgroundColor is { } background) SetBackgroundNative(background);
@@ -636,7 +653,10 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
         string arguments = BrowserArguments(context);
         string optionsKey = (language ?? "") + '\0' + arguments + '\0' + (context?.GeneralAutofillEnabled switch
         { true => "autofill:on", false => "autofill:off", null => "autofill:unchanged" });
-        if (language is not null || arguments.Length != 0) _environmentOptions = new EnvironmentOptions(language, arguments.Length == 0 ? null : arguments);
+        bool extensions = context?.BrowserExtensionsEnabled == true, fluent = context?.FluentScrollbars == true;
+        if (extensions || fluent) optionsKey += $"\0extensions:{extensions}\0fluent:{fluent}";
+        if (language is not null || arguments.Length != 0 || extensions || fluent)
+            _environmentOptions = new EnvironmentOptions(language, arguments.Length == 0 ? null : arguments, extensions, fluent);
         if (context is { Ephemeral: false })
         {
             if (string.IsNullOrWhiteSpace(context.Directory)) throw new ArgumentException("A persistent browser context requires a directory.");

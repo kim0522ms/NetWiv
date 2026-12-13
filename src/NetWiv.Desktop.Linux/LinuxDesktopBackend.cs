@@ -85,12 +85,17 @@ public sealed partial class LinuxDesktopBackend : IDesktopBackend
         {
             var host = new LinuxWindow(this, window, webView, callbacks);
             _windows.Add(host);
+            Dispatcher.TopLevels.Add(host);
+            try { Dispatcher.TopLevelAdded?.Invoke(host); }
+            catch { host.CloseOnUi(notify: false); throw; }
             return host;
         }, beforeAdmission);
 
-    internal void Remove(LinuxWindow window) { _windows.Remove(window); hiddenByApplication.Remove(window); }
+    internal void Remove(LinuxWindow window) { Dispatcher.TopLevels.Remove(window); _windows.Remove(window); hiddenByApplication.Remove(window); }
     internal LinuxBrowserContext AcquireContext(WebViewOptions options)
     {
+        if (options.JavaScriptEnabled is not null || options.Context is { BrowserExtensionsEnabled: true } or { FluentScrollbars: true })
+            throw new NotSupportedException("The requested browser policy requires WebView2.");
         if (options.ZoomHotkeysEnabled is not null || options.Context?.GeneralAutofillEnabled is not null)
             throw new NotSupportedException("WebKitGTK does not expose these Windows browser autofill or zoom-hotkey policies.");
         var key = options.Context ?? (options.ProfileDirectory is { } directory

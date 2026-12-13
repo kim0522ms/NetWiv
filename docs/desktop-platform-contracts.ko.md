@@ -15,8 +15,10 @@ X11과 Wayland를 구분하지 못한다. [GTK 통합 가이드](desktop-linux-i
   지원 목록에서 빠지며 메뉴 항목 생성 시 거부된다. [Win32 창 열거](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumwindows)나
   [X11 창 목록](https://specifications.freedesktop.org/wm-spec/latest/ar01s03.html)에는
   다른 앱의 창까지 포함된다. 두 방식 모두 다른 앱이 이미 숨겨 놓은 창의 복원 의도를
-  알 수 없다. 다른 앱 제어와 [AppKit 서비스 메뉴](https://developer.apple.com/documentation/appkit/nsapplication/servicesmenu)에
-  대응하는 플랫폼별 명령 연결은 별도 검토 대상이다.
+  알 수 없다. 다른 앱의 창을 조작하지 않는다. [AppKit 서비스 메뉴](https://developer.apple.com/documentation/appkit/nsapplication/servicesmenu)는
+  macOS 전용이다. Windows와 Linux에서 파일 하나를 열 앱을 고르려면 .NET 호스트가
+  [`IOpenWithDialog.ShowOpenWithDialogAsync`](../src/NetWiv.Desktop.Services/README.md)를
+  사용한다. 사용자가 선택을 취소해도 정상 반환하므로 파일이 열렸다고 단정하지 않는다.
 - macOS의 `MacDesktopServices.SetDockProgress(TaskbarProgress)`는 앱의 Dock 아이콘
   하나를 갱신한다. 창별 진행률, 커서 가두기와 앱이 모서리를 지정해 시작하는 크기
   조절은 지원하지 않는다. 사용자는 기본 창 테두리로 크기를 조절할 수 있다.
@@ -34,9 +36,10 @@ X11과 Wayland를 구분하지 못한다. [GTK 통합 가이드](desktop-linux-i
 [ext-workspace](https://wayland.app/protocols/ext-workspace-v1)의 `assign`은 작업
 공간을 그룹에 할당한다. 창을 모든 작업 공간에 고정하는 기능은
 [KDE의 창 관리 확장](https://wayland.app/protocols/kde-plasma-window-management)처럼
-데스크톱별 프로토콜과 권한 확인이 필요하다.
+데스크톱별 프로토콜과 권한 확인이 필요하다. Sway에서 소유 창 하나를 확실히
+식별할 때는 .NET 호스트가 [번호로 지정한 작업 공간에 창을 이동](desktop-wayland-placement.ko.md)할 수 있다.
 [xdg-shell](https://wayland.app/protocols/xdg-shell)의 팝업 기준점은 부모 표면에
-상대적이다. 외부 패널의 트레이 아이콘을 전역 좌표로 변환하는 경로는 보류한다.
+상대적이다. Wayland 트레이는 전역 좌표 지정을 거부하며 패널에 연결한 메뉴를 사용한다.
 
 ### 비동기 커서 가두기
 
@@ -87,13 +90,11 @@ WebView를 이동할 수 없다. 프런트엔드 사용 시 [별도 권한](../s
 
 [StatusNotifierItem](https://specifications.freedesktop.org/status-notifier-item/latest/status-notifier-item.html)은
 활성화, 보조 활성화, 컨텍스트 메뉴와 스크롤 요청을 전달한다. 입력 장치의 종류나
-연속적인 포인터 이동을 알 수 없다. X11의 선택형 `CreateX11TrayIcon`은
-버튼과 이벤트 좌표를 제공한다. [GtkStatusIcon의 활성화 신호](https://docs.gtk.org/gtk3/signal.StatusIcon.activate.html)는
-입력 장치를 구분하지 않으며 포인터 진입·이동·이탈도 제공하지 않는다.
-따라서 `KeyboardActivation`과 `PointerTracking`은 모두 꺼져 있다.
-별도 [XEmbed](https://specifications.freedesktop.org/xembed/latest-single/) 구현은
-자체 아이콘 창에서 직접 입력을 받을 수 있으나 패널이 키보드 포커스를 전달해야 한다.
-패널 교체, 포커스 이동과 버튼 이벤트 중복 처리도 별도 검증해야 한다.
+연속적인 포인터 이동을 알 수 없다. X11의 선택형 [`CreateX11TrayIcon`](desktop-linux-integration.md)은
+아이콘을 소유한 GTK 플러그에 입력을 연결한다. `PointerTracking`이 켜지면 아이콘 위의
+진입·이동·이탈 이벤트를 제공한다. `KeyboardActivation`이 켜지고
+[XEmbed 패널](https://specifications.freedesktop.org/xembed/latest-single/)이
+아이콘에 포커스를 전달하면 Enter·Space 활성화와 메뉴 키 요청을 마우스 입력과 구분한다.
 
 ## 확인 방법
 

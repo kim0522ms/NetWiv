@@ -10,7 +10,9 @@
 
 [구현 우선순위와 결과](dotnet-toolchain-design/12-implementation-priorities.ko.md)에서
 항목별 동작과 남은 검증을 확인한다. [플랫폼 계약](desktop-platform-contracts.ko.md)은
-창·메뉴의 지원 범위와 Wayland 비동기 커서 가두기의 사용 조건을 설명한다.
+창·메뉴의 지원 범위, Windows와 Linux의 ‘연결 프로그램으로 열기’, X11의 트레이 입력과
+Wayland의 비동기 커서 가두기를 설명한다. [Sway 창 이동](desktop-wayland-placement.ko.md)은
+소유 창을 특정할 수 있는 .NET 호스트에서만 제공한다.
 
 이것은 [대체 설계](dotnet-toolchain-design/README.md)를 구현하는 독립 개발 경로다.
 기존 API·설정·프로필·Stronghold 파일 형식과 호환되지 않는다. 이전 데이터를
@@ -251,6 +253,12 @@ native library를 다운로드하지 않으며 패키지를 공개 feed로 업�
 all-RID vault는 `-SodiumNativeAssetsDirectory`의 완전한 `runtimes/` tree가 필요하다.
 
 ## WebView별 브라우저 정책
+
+Windows에서는 [개발자 도구](../src/NetWiv.Desktop.Windows/README.md#developer-tools-permission)를
+허용한 뷰에서 `SetDevToolsAsync(true)`로 열 수 있다. 닫기는 거부하며
+`DevToolsOpen`은 열기를 요청한 뒤에도 `null`이다.
+[Linux와 macOS의 WebKit 정책](desktop-webkit-policies.ko.md)은 임의 실행 인수와
+브라우저 전체 자동 완성 정책을 거부한다. 개별 뷰의 설정과 HTML 양식 힌트를 사용한다.
 
 `WebViewOptions.JavaScriptEnabled`는 페이지의 스크립트 정책이다. Linux는
 [WebKitGTK의 스크립트 마크업 설정](https://webkitgtk.org/reference/webkit2gtk/stable/property.Settings.enable-javascript-markup.html)을

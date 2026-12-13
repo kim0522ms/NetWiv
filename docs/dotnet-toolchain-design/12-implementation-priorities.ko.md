@@ -206,15 +206,17 @@ Wayland의 [비동기 커서 가두기](../../src/NetWiv.Desktop/CursorConfineme
 Weston에서 직접 호출과 WebKitGTK 페이지를 통한 요청·취소·재요청·해제를 확인했다.
 물리 포인터 분리나 실행 중 프로토콜 제거는 재현하지 않았다.
 
-### 별도 조사로 남긴 항목
+### 0.4.1 별도 조사 결과
 
-- Windows WebView2 개발자 도구 닫기·열림 상태 조회
-- Linux·macOS 브라우저 임의 실행 인수와 일반 자동 완성 정책
-- Wayland의 특정 데스크톱 워크스페이스 지정, 전역 좌표가 필요한 트레이 팝업
-- Windows·Linux 메뉴의 다른 앱 숨기기, 모두 다시 보기, OS 서비스 대안
-- Linux 트레이의 키보드 활성화와 연속 포인터 추적을 위한 다른 백엔드
+| 항목 | 구현 및 지원 범위 |
+| --- | --- |
+| [WebView2 개발자 도구](../../src/NetWiv.Desktop.Windows/README.md#developer-tools-permission) | 허용한 뷰에서 열기만 지원한다. 닫기는 거부하고 열기 요청 성공 후에도 `DevToolsOpen`은 `null`이다. |
+| [WebKitGTK·WKWebView](../desktop-webkit-policies.ko.md) | 임의 실행 인수와 일반 자동 완성 정책을 거부한다. 개별 브라우저 설정과 앱 소유 양식의 HTML `autocomplete` 힌트를 사용한다. |
+| [Wayland 작업 공간과 트레이](../desktop-wayland-placement.ko.md) | Sway에서 소유 창을 하나로 특정할 때만 .NET 호스트가 작업 공간 번호로 이동을 요청할 수 있다. 트레이 전역 좌표 지정은 거부하며 패널 메뉴를 유지한다. |
+| [Windows·Linux 메뉴](../desktop-platform-contracts.ko.md) | 다른 앱 숨기기·모두 다시 보기·서비스는 미지원이다. 파일 하나의 ‘연결 프로그램으로 열기’는 별도 .NET API `IOpenWithDialog`로 지원한다. |
+| [Linux 트레이](../desktop-linux-integration.md) | 선택형 X11 백엔드에서 아이콘 진입·이동·이탈, 실제 키 입력과 마우스 입력을 구분한다. 키보드 입력은 패널의 포커스 전달이 필요하다. 기본 AppIndicator에는 적용되지 않는다. |
 
-이 항목은 지원으로 계산하지 않는다. [Blazor](../../src/NetWiv.Desktop.Blazor/README.md)의
+[Blazor](../../src/NetWiv.Desktop.Blazor/README.md)의
 NativeAOT와 트리밍은 명시적 미지원이며 이번 구현 범위에 포함하지 않는다.
 
 ## 구현이 확인된 항목과 남은 실행 검증
@@ -282,6 +284,9 @@ AppKit 상태 항목은 실행 중인 앱 목록에서 SystemUIServer 또는 Con
 ### 검증 범위
 
 관리형과 NativeAOT의 기능별 검증 범위는 위 항목에 구분했다. Linux X11은 전용 창
-관리자에서, 네이티브 Wayland는 Weston에서 검사했다. AppKit 트레이 호스트 교체는
+관리자에서, 네이티브 Wayland는 Weston에서 검사했다. Sway 창 이동·복귀와 Waybar의
+패널 메뉴 선택은 Sway에서 관리형·NativeAOT로 검사했다. X11 트레이의 키보드 검사는
+아이콘에 직접 포커스를 전달했다. 패널 자체의 키보드 탐색과 패널 재시작은 검증하지 않았다.
+AppKit 트레이 호스트 교체는
 합성 이벤트 기반으로 검사했으며 실제 SystemUIServer 재시작은 확인하지 않았다.
 [고정 실행 판정](../desktop-replacement-coverage.json)은 전체 기준을 충족한 경우에만 변경한다.

@@ -26,6 +26,7 @@ internal static class ScriptEvaluationSmoke
                     ZoomHotkeysEnabled = true, DevTools = !OperatingSystem.IsMacOS() || OperatingSystem.IsMacOSVersionAtLeast(13, 3) };
                 var window = await session.CreateWindowAsync(new WindowOptions { Visible = false }, options);
                 await Ready(window.WebView, "policy", timeout.Token);
+                await RejectWebKitOverrides(session, window, options, timeout.Token);
                 var child = await window.CreateWebViewAsync("policy-off", options with
                     { JavaScriptEnabled = false, ZoomHotkeysEnabled = false, DevTools = false }, new LogicalRect(0, 0, 200, 160));
                 await Ready(child, "policy", timeout.Token);
@@ -40,6 +41,34 @@ internal static class ScriptEvaluationSmoke
             }
             finally { await session.StopAsync(); }
         }
+    }
+
+    private static async Task RejectWebKitOverrides(DesktopSession session, DesktopWindow window,
+        WebViewOptions options, CancellationToken token)
+    {
+        BrowserContextOptions[] unsupported =
+        [
+            new() { AdditionalBrowserArguments = ["--user-agent=unexpected"] },
+            new() { GeneralAutofillEnabled = true },
+            new() { GeneralAutofillEnabled = false }
+        ];
+        foreach (var context in unsupported)
+        {
+            var invalid = options with { Context = context };
+            try
+            {
+                await session.CreateWindowAsync(new WindowOptions { Id = "policy-rejected", Visible = false }, invalid, token);
+                throw new InvalidOperationException("WebKit silently accepted an unsupported browser policy.");
+            }
+            catch (NotSupportedException) { }
+            try
+            {
+                await window.CreateWebViewAsync("policy-off", invalid, new LogicalRect(0, 0, 200, 160), token);
+                throw new InvalidOperationException("A WebKit child silently accepted an unsupported browser policy.");
+            }
+            catch (NotSupportedException) { }
+        }
+        if (session.Windows.Count != 1) throw new InvalidOperationException("A rejected browser policy left a window registered.");
     }
 
     internal static int Run(IDesktopBackend backend)

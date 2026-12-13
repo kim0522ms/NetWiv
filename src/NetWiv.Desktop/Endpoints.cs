@@ -17,6 +17,43 @@ public sealed record EndpointContext(string WindowId, Uri Origin, string Documen
     public BackendResources? BackendResources { get; internal init; }
     /// <summary>True when an authorized managed backend issued the call without a document.</summary>
     public bool IsBackend => BackendScope is not null;
+    internal ResponseLifetime? ResponseLifetime { get; init; }
+
+    /// <summary>Generated streaming handlers transfer their DI scope to the response consumer.</summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    public T RetainResponseScope<T>(T scope) where T : IAsyncDisposable
+    {
+        if (ResponseLifetime is null) throw new InvalidOperationException("No streaming response is active.");
+        ResponseLifetime.Attach(scope);
+        return scope;
+    }
+}
+
+internal sealed class ResponseLifetime : IAsyncDisposable
+{
+    private IAsyncDisposable? scope;
+    private bool closed;
+
+    internal void Attach(IAsyncDisposable value)
+    {
+        lock (this)
+        {
+            if (closed || scope is not null) throw new InvalidOperationException("Response scope unavailable.");
+            scope = value;
+        }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        IAsyncDisposable? release;
+        lock (this)
+        {
+            closed = true;
+            release = scope;
+            scope = null;
+        }
+        return release?.DisposeAsync() ?? default;
+    }
 }
 
 /// <summary>Static registration with explicit source-generated serialization metadata.</summary>
@@ -25,6 +62,25 @@ public sealed class EndpointRegistry
     private readonly Dictionary<string, Endpoint> endpoints = new(StringComparer.Ordinal);
     private readonly EndpointRegistry? documentOwner;
     private bool frozen;
+
+    internal readonly record struct JsonLimits(int RequestBytes, int ResponseBytes);
+    internal const int DefaultRequestBytes = 1024 * 1024;
+    internal const int DefaultResponseBytes = DefaultRequestBytes - 1024;
+    internal const int MaxJsonBytes = 64 * 1024 * 1024;
+
+    /// <summary>Configure one registered endpoint before freezing. Limits apply to JSON, not streaming bodies.</summary>
+    public void SetJsonLimits(string id, int requestBytes = DefaultRequestBytes, int responseBytes = DefaultResponseBytes)
+    {
+        if (documentOwner is not null) throw new InvalidOperationException("Configure limits on the owning registry.");
+        if (frozen) throw new InvalidOperationException("Endpoint registration is closed.");
+        if (requestBytes is < 1 or > MaxJsonBytes) throw new ArgumentOutOfRangeException(nameof(requestBytes));
+        if (responseBytes is < 1 or > MaxJsonBytes) throw new ArgumentOutOfRangeException(nameof(responseBytes));
+        if (!endpoints.TryGetValue(id, out var endpoint)) throw new ArgumentException("Unknown endpoint.", nameof(id));
+        endpoint.Limits = new(requestBytes, responseBytes);
+    }
+
+    internal IEnumerable<KeyValuePair<string, Endpoint>> CustomRequests =>
+        endpoints.Where(pair => pair.Value.Limits.RequestBytes != DefaultRequestBytes);
 
     public EndpointRegistry() { }
     private EndpointRegistry(EndpointRegistry owner) => documentOwner = owner;
@@ -43,11 +99,11 @@ public sealed class EndpointRegistry
         {
             var value = json.Deserialize(arguments);
             var response = await handler(value!, context, cancellation).ConfigureAwait(false);
-            return BoundedJson.SerializePayload(response, result, 1024 * 1024 - 1024);
+            return BoundedJson.SerializePayload(response, result, (documentOwner ?? this).endpoints[id].Limits.ResponseBytes);
         }, null, null));
     }
 
-    /// <summary>The producer advances only when its document consumer has available credit.</summary>
+    /// <summary>The producer advances with document credit or after the backend consumer completes.</summary>
     public void AddStream<TArgs, TItem>(string id, JsonTypeInfo<TArgs> arguments, JsonTypeInfo<TItem> item,
         Func<TArgs, EndpointContext, CancellationToken, IAsyncEnumerable<TItem>> handler)
     {
@@ -58,7 +114,7 @@ public sealed class EndpointRegistry
             SerializeItems(handler(json.Deserialize(arguments)!, context, cancellation), item, cancellation), null));
     }
 
-    /// <summary>Transfers stream ownership to the document request. Transport uses bounded base64 chunks.</summary>
+    /// <summary>Transfers stream ownership to the request. Document transport uses bounded chunks.</summary>
     public void AddBinary<TArgs>(string id, JsonTypeInfo<TArgs> arguments,
         Func<TArgs, EndpointContext, CancellationToken, ValueTask<Stream>> handler)
     {
@@ -68,7 +124,7 @@ public sealed class EndpointRegistry
             handler(json.Deserialize(arguments)!, context, cancellation)));
     }
 
-    /// <summary>Consumes a document-bound, nonseekable upload stream with bounded native credit.</summary>
+    /// <summary>Consumes a borrowed upload stream. Document uploads use bounded native credit.</summary>
     public void AddUpload<TArgs, TResult>(string id, JsonTypeInfo<TArgs> arguments, JsonTypeInfo<TResult> result,
         Func<TArgs, Stream, EndpointContext, CancellationToken, ValueTask<TResult>> handler)
     {
@@ -78,7 +134,7 @@ public sealed class EndpointRegistry
         Register(id, new Endpoint(null, null, null, async (json, body, context, cancellation) =>
         {
             var response = await handler(json.Deserialize(arguments)!, body, context, cancellation).ConfigureAwait(false);
-            return BoundedJson.SerializePayload(response, result, 1024 * 1024 - 1024);
+            return BoundedJson.SerializePayload(response, result, (documentOwner ?? this).endpoints[id].Limits.ResponseBytes);
         }));
     }
 
@@ -95,7 +151,7 @@ public sealed class EndpointRegistry
             int count;
             while ((count = await stream.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false)) != 0)
             {
-                if (bytes.Length + count > limit) throw new PayloadTooLargeException();
+                if (bytes.Length + count > limit) throw new PayloadTooLargeException(EndpointPayloadKind.Request, limit);
                 bytes.Write(buffer, 0, count);
             }
             token.ThrowIfCancellationRequested();
@@ -144,7 +200,10 @@ public sealed class EndpointRegistry
         Func<JsonElement, EndpointContext, CancellationToken, IAsyncEnumerable<SerializedJson>>? Items,
         Func<JsonElement, EndpointContext, CancellationToken, ValueTask<Stream>>? Binary,
         Func<JsonElement, Stream, EndpointContext, CancellationToken, ValueTask<SerializedJson>>? Upload = null,
-        bool DocumentOnly = false);
+        bool DocumentOnly = false)
+    {
+        internal JsonLimits Limits { get; set; } = new(DefaultRequestBytes, DefaultResponseBytes);
+    }
 }
 
 /// <summary>Guest calls require an explicit grant. Exact origins only; denial wins.</summary>

@@ -77,7 +77,8 @@ public sealed partial class DesktopEndpointGenerator
     {
         var resultType = endpoint.NoResult ? Element : Type(endpoint.Result);
         var request = endpoint.Named ? Element : Type(endpoint.Args[0].Type);
-        var awaitable = endpoint.Async || endpoint.Scoped;
+        var streamingScope = endpoint.Scoped && endpoint.Kind is "stream" or "binary";
+        var awaitable = endpoint.Async || (endpoint.Scoped && !streamingScope);
         source.Append("        endpoints.").Append(endpoint.Buffered ? "AddBody" : endpoint.Kind switch
         {
             "stream" => "AddStream", "binary" => "AddBinary", "upload" => "AddUpload", _ => "Add"
@@ -100,7 +101,9 @@ public sealed partial class DesktopEndpointGenerator
                 source.Append("            var value").Append(p.Ordinal).Append(" = global::System.Text.Json.JsonSerializer.Deserialize(arg")
                     .Append(p.Ordinal).Append(", ").Append(endpoint.Metadata(p.Type)).AppendLine(")!;");
         }
-        if (endpoint.Scoped)
+        if (streamingScope)
+            source.Append("            var scope = context.RetainResponseScope(").Append(DI).AppendLine("ServiceProviderServiceExtensions.CreateAsyncScope(scopes));");
+        else if (endpoint.Scoped)
             source.Append("            await using var scope = ").Append(DI).AppendLine("ServiceProviderServiceExtensions.CreateAsyncScope(scopes);");
         static string Resolve(ITypeSymbol type) => DI + "ServiceProviderServiceExtensions.GetRequiredService<" +
             Type(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated)) + ">(scope.ServiceProvider)";

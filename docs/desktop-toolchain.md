@@ -378,6 +378,24 @@ TypeScript client는 비동기 bridge 준비를 기다린 뒤 사용한다. canc
 [generator](../src/NetWiv.Desktop.Generators/README.md)로 C# 등록과 TypeScript 계약을
 함께 생성할 수 있다. wire 크기와 buffering 제한은 SDK·protocol 테스트에서 확인한다.
 
+### 대용량 명령과 백엔드 호출
+
+생성된 명령을 등록한 뒤 앱을 빌드하기 전에
+`builder.Endpoints.SetJsonLimits("echo", requestBytes: 2 * 1024 * 1024, responseBytes: 2 * 1024 * 1024)`로
+해당 명령의 JSON 한도를 지정한다. 각각 1바이트부터 64 MiB까지 허용한다.
+기본 요청 한도는 백엔드 인수 또는 문서 메시지 전체 1 MiB이며, 기본 결과 한도는
+1 MiB에서 1 KiB를 뺀 값이다. UTF-8로 직렬화한 키와 따옴표도 포함한다.
+
+HTTP·WebSocket 서버는 창이나 메시지 루프 없이 `EndpointDispatcher`에 같은
+등록과 요청 정책을 사용할 수 있다. 인증 결과에 따라 호스트가 발급한 권한만
+사용하고 연결 종료 토큰을 전달한다. 백엔드는 `PayloadTooLargeException.Kind`로
+요청 초과와 응답 초과를 구분한다. 문서에서는 `message_too_large`를 받는다.
+
+큰 본문은 `InvokeUploadAsync`, 바이너리 응답은 `InvokeBinaryAsync`, JSON 항목은
+`InvokeItemsAsync`를 사용한다. 전송량과 시간 제한은 호스트가 관리한다.
+DI 범위는 응답 스트림이나 열거자가 해제될 때까지 유지된다.
+[등록 예제와 소유권 규칙](../src/NetWiv.Desktop.Generators/README.md#managed-callers)을 참고한다.
+
 사용자의 창 닫기는 `DesktopWindow.Closing`에서 취소하거나 deferral로 보류할 수 있다.
 보류 시간은 `WindowOptions.CloseDeferralTimeout`으로 제한하며, 시간 초과는 창을
 강제로 닫는 대신 오류로 알린다. 앱의 명시적 `CloseAsync`와 session 종료는 이 정책을

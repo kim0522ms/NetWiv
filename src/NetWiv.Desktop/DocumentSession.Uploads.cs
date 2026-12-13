@@ -22,7 +22,7 @@ internal sealed partial class DocumentSession
         {
             request.Token.ThrowIfCancellationRequested();
             var context = CreateContext(request, origin);
-            args = await permissions.ApplyRequestPolicyAsync(request.EndpointId, args, context, request.Token).ConfigureAwait(false);
+            args = await permissions.ApplyRequestPolicyAsync(request.EndpointId, args, context, request.Token, endpoint.Limits.RequestBytes).ConfigureAwait(false);
             ValidateRequest(request);
             if (!request.Upload!.Activate()) throw new OperationCanceledException();
             await SendAsync(request.Epoch, UploadControl("upload-ready", request, null)).ConfigureAwait(false);

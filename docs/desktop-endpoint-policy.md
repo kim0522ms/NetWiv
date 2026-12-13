@@ -37,7 +37,9 @@ not the subsequent body bytes: an approved upload handler must validate its own
 content while consuming the bounded stream.
 
 Input and output have independent JSON lifetimes. Approved output is serialized
-with a bounded writer, limited to 1 MiB and the ordinary JSON depth limit. Invalid,
+with a bounded writer using the endpoint's request limit (1 MiB by default)
+and the ordinary JSON depth limit. The same check applies to standalone
+`EndpointDispatcher` calls and session calls. Invalid,
 undefined, disposed or oversized policy output and policy exceptions deny the
 request with a generic `permission_denied` response. Private exception details are
 not sent to the document. Cancellation and navigation revoke pending decisions;

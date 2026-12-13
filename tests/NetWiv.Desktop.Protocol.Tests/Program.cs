@@ -8,7 +8,12 @@ using NetWiv.Desktop;
 if (args is ["--print-bootstrap", var source])
 {
     var owner = new DeliveryOwner(new Uri(source));
-    var document = new DocumentSession(owner, new EndpointRegistry(), new EndpointPermissions());
+    var registry = new EndpointRegistry();
+    registry.Add("large", Json.Default.Int32, Json.Default.Int32, (int value, EndpointContext _, CancellationToken _) => ValueTask.FromResult(value));
+    registry.SetJsonLimits("large", requestBytes: 2 * 1024 * 1024);
+    var grants = new EndpointPermissions();
+    grants.AllowLocal("large");
+    var document = new DocumentSession(owner, registry, grants);
     Console.WriteLine(document.Commit(owner.LocalBase, "bootstrap-nonce").BootstrapScript);
     document.Invalidate();
     return;

@@ -104,15 +104,20 @@ public sealed class LoopbackAssetServer : IAsyncDisposable
                 { await ErrorAsync(stream, 405, token).ConfigureAwait(false); return; }
                 if (!Target(requestLine[1], out var target))
                 { await ErrorAsync(stream, 400, token).ConfigureAwait(false); return; }
-                ResourceResponse response;
+                ResourceResponse? response = null;
                 try
                 {
                     response = await assets(new(new Uri(resourceOrigin, target), requestLine[0], headers.ToArray(), ReadOnlyMemory<byte>.Empty), token).ConfigureAwait(false);
-                    if (response is null || response.Status is < 200 or > 599 || response.Body.Length > maximumResponseBytes || !ResponseHeaders(response))
+                    if (response is null || response.Status is < 200 or > 599 || response.BodyLength > maximumResponseBytes || !ResponseHeaders(response))
                         throw new InvalidDataException("The asset response is invalid or exceeds its configured bound.");
                 }
                 catch (Exception error) when (error is not OperationCanceledException)
-                { await ErrorAsync(stream, 500, token).ConfigureAwait(false); return; }
+                {
+                    if (response?.BodyStream is { } invalid) await invalid.DisposeAsync().ConfigureAwait(false);
+                    await ErrorAsync(stream, 500, token).ConfigureAwait(false);
+                    return;
+                }
+                await using var body = response.BodyStream;
                 await WriteAsync(stream, response, requestLine[0] == "HEAD", token).ConfigureAwait(false);
             }
             catch (Exception error) when (error is IOException or SocketException or OperationCanceledException or ObjectDisposedException) { }
@@ -169,7 +174,7 @@ public sealed class LoopbackAssetServer : IAsyncDisposable
     private static async Task WriteAsync(Stream stream, ResourceResponse response, bool head, CancellationToken token)
     {
         var builder = new StringBuilder("HTTP/1.1 ").Append(response.Status).Append(" Response\r\nContent-Type: ")
-            .Append(response.ContentType).Append("\r\nContent-Length: ").Append(response.Body.Length.ToString(CultureInfo.InvariantCulture))
+            .Append(response.ContentType).Append("\r\nContent-Length: ").Append(response.RepresentationLength(head).ToString(CultureInfo.InvariantCulture))
             .Append("\r\nConnection: close\r\n");
         foreach (var header in response.Headers ?? [])
             if (!header.Key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase) && !header.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase) &&
@@ -177,7 +182,9 @@ public sealed class LoopbackAssetServer : IAsyncDisposable
                 builder.Append(header.Key).Append(": ").Append(header.Value).Append("\r\n");
         builder.Append("\r\n");
         await stream.WriteAsync(Encoding.ASCII.GetBytes(builder.ToString()), token).ConfigureAwait(false);
-        if (!head) await stream.WriteAsync(response.Body, token).ConfigureAwait(false);
+        if (head) return;
+        if (response.BodyStream is null) await stream.WriteAsync(response.Body, token).ConfigureAwait(false);
+        else await response.CopyStreamAsync(stream.WriteAsync, token).ConfigureAwait(false);
     }
 
     public ValueTask DisposeAsync()

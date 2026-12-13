@@ -19,6 +19,7 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
     private readonly WebViewCallbacks _callbacks;
     private readonly bool _useCompositionHosting;
     private readonly CancellationTokenSource _lifetime = new();
+    private CancellationTokenSource _resourceLifetime = new();
     private readonly Dictionary<long, PendingResource> _resources = [];
     private readonly HashSet<object> _scriptCallbacks = [];
     private ICoreWebView2Environment? _environment;
@@ -350,7 +351,12 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
     }
 
     private void Invalidate()
-    { _sequence++; _contentLoaded = false; _activatedNonce = null; _callbacks.InvalidateDocument(); RevokeCompositionInput(); }
+    {
+        var previous = _resourceLifetime;
+        if (!_closed) _resourceLifetime = new();
+        _ = CancelResourceHandlersAsync(previous);
+        _sequence++; _contentLoaded = false; _activatedNonce = null; _callbacks.InvalidateDocument(); RevokeCompositionInput();
+    }
 
     private static bool SameOrigin(Uri first, Uri second) => first.Scheme == second.Scheme && first.IdnHost == second.IdnHost && first.Port == second.Port;
     private static Uri? ReadSource(ICoreWebView2 webView)
@@ -390,32 +396,43 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
         long id = ++_requestId;
         _resources.Add(id, new PendingResource(args, deferral));
         retained = true;
-        _backend.Dispatcher.PostSystem(() => _ = ResolveResourceAsync(id, captured));
+        var token = _resourceLifetime.Token;
+        _backend.Dispatcher.PostSystem(() => _ = ResolveResourceAsync(id, captured, token));
         }
         finally { Release(request); Release(headers); if (!retained) Release(args); }
     });
 
-    private async Task ResolveResourceAsync(long id, ResourceRequest request)
+    private async Task ResolveResourceAsync(long id, ResourceRequest request, CancellationToken cancellation)
     {
         using var execution = UiExecutionContext.Suppress();
         if (!_resources.ContainsKey(id)) return;
         ResourceResponse response;
         try
         {
-            if (_closed || _backend.IsStopping) response = new(410, "text/plain", ReadOnlyMemory<byte>.Empty);
+            if (_closed || _backend.IsStopping || cancellation.IsCancellationRequested) response = new(410, "text/plain", ReadOnlyMemory<byte>.Empty);
             else if (request.Uri.Scheme != "https" || !request.Uri.IsDefaultPort) response = new(400, "text/plain", ReadOnlyMemory<byte>.Empty);
             else if (request.Method is not ("GET" or "HEAD")) response = new(405, "text/plain", ReadOnlyMemory<byte>.Empty);
             else if (_webOptions.ResourceHandler is null) response = new(404, "text/plain", ReadOnlyMemory<byte>.Empty);
-            else response = await _webOptions.ResourceHandler(request, _lifetime.Token).ConfigureAwait(false);
+            else response = await _webOptions.ResourceHandler(request, cancellation).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { response = new(410, "text/plain", ReadOnlyMemory<byte>.Empty); }
         catch { response = new(500, "text/plain", ReadOnlyMemory<byte>.Empty); }
+        bool transferred = false;
         try
         {
             await _backend.Dispatcher.InvokeSystemAsync(() =>
             {
                 if (!_resources.Remove(id, out PendingResource? pending)) return false;
-                try { Respond(pending.Args, _closed || _backend.IsStopping ? new ResourceResponse(410, "text/plain", ReadOnlyMemory<byte>.Empty) : response, request.Method == "HEAD"); }
+                try
+                {
+                    if (_closed || _backend.IsStopping || cancellation.IsCancellationRequested)
+                        Respond(pending.Args, new ResourceResponse(410, "text/plain", ReadOnlyMemory<byte>.Empty));
+                    else
+                    {
+                        bool head = request.Method == "HEAD";
+                        Respond(pending.Args, response, head, cancellation, () => transferred = true);
+                    }
+                }
                 finally
                 {
                     try { NativeMethods.Check(pending.Deferral.Complete()); }
@@ -426,21 +443,32 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
         }
         catch (InvalidOperationException) when (_closed || _backend.IsStopping) { }
         catch (Exception error) { _backend.Fail(error); }
+        finally
+        {
+            if (!transferred && response.BodyStream is { } body) await body.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
-    private void Respond(ICoreWebView2WebResourceRequestedEventArgs args, ResourceResponse response, bool head = false)
+    private void Respond(ICoreWebView2WebResourceRequestedEventArgs args, ResourceResponse response, bool head = false,
+        CancellationToken cancellation = default, Action? transfer = null)
     {
         var headers = new StringBuilder();
         AddHeader(headers, "Content-Type", response.ContentType);
-        long length = head ? response.HeadRepresentationLength ?? response.Body.Length : response.Body.Length;
-        if (length < 0) throw new InvalidOperationException("A HEAD representation length cannot be negative.");
+        long length = response.RepresentationLength(head);
         AddHeader(headers, "Content-Length", length.ToString(System.Globalization.CultureInfo.InvariantCulture));
         if (response.Headers is not null) foreach (var header in response.Headers)
             if (!header.Key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase) && !header.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)) AddHeader(headers, header.Key, header.Value);
-        var stream = new ReadOnlyComStream(head ? ReadOnlyMemory<byte>.Empty : response.Body);
-        NativeMethods.Check(_environment!.CreateWebResourceResponse(stream, response.Status, "NetWiv", headers.ToString(), out ICoreWebView2WebResourceResponse? nativeResponse));
-        try { NativeMethods.Check(args.SetResponse(nativeResponse!)); }
-        finally { Release(nativeResponse); }
+        var stream = !head && length > 0 && response.BodyStream is { } source
+            ? new ReadOnlyComStream(source, length, cancellation)
+            : new ReadOnlyComStream(head ? ReadOnlyMemory<byte>.Empty : response.Body);
+        if (!head && length > 0) transfer?.Invoke();
+        try
+        {
+            NativeMethods.Check(_environment!.CreateWebResourceResponse(stream, response.Status, "NetWiv", headers.ToString(), out ICoreWebView2WebResourceResponse? nativeResponse));
+            try { NativeMethods.Check(args.SetResponse(nativeResponse!)); }
+            finally { Release(nativeResponse); }
+        }
+        catch { stream.Abort(); throw; }
     }
 
     private static void AddHeader(StringBuilder target, string name, string value)
@@ -532,7 +560,7 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
         Exception? cursorFailure = null;
         try { ReleaseCursorClip(); } catch (Exception error) { cursorFailure = error; }
         Invalidate();
-        _ = CancelResourceHandlersAsync();
+        _ = CancelResourceHandlersAsync(_lifetime);
         // Destroying the parent during CreateCoreWebView2Controller can suppress its
         // completion callback. Keep the HWND and browser owners until creation unwinds.
         CompleteDestroy();
@@ -600,10 +628,11 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
     }
 
     private static void Release(object? value) => ComOwnership.Release(value);
-    private async Task CancelResourceHandlersAsync()
+    private async Task CancelResourceHandlersAsync(CancellationTokenSource source)
     {
-        try { await _lifetime.CancelAsync().ConfigureAwait(false); }
+        try { await source.CancelAsync().ConfigureAwait(false); }
         catch (Exception error) { _backend.Fail(error); }
+        finally { source.Dispose(); }
     }
     private void RetireProfile()
     {

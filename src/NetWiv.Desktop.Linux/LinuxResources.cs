@@ -5,6 +5,7 @@ namespace NetWiv.Desktop.Linux;
 
 internal sealed partial class LinuxWindow
 {
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<PendingResource, byte> _streaming = new();
     internal sealed record PendingResource(nint Request, long Navigation, CancellationTokenSource Cancellation);
     private sealed class HeaderCollection
     {
@@ -93,6 +94,7 @@ internal sealed partial class LinuxWindow
         }
         catch (OperationCanceledException) { response = new ResourceResponse(410, "text/plain", ReadOnlyMemory<byte>.Empty); }
         catch { response = new ResourceResponse(500, "text/plain", ReadOnlyMemory<byte>.Empty); }
+        bool transferred = false;
         try
         {
             await _owner.Dispatcher.InvokeSystemAsync(() =>
@@ -103,13 +105,19 @@ internal sealed partial class LinuxWindow
                 try
                 {
                     if (_closed || pending.Navigation != _navigation)
-                        response = new ResourceResponse(410, "text/plain", ReadOnlyMemory<byte>.Empty);
-                    FinishResource(pending.Request, response, request.Method == "HEAD");
+                        FinishResource(pending.Request, new ResourceResponse(410, "text/plain", ReadOnlyMemory<byte>.Empty));
+                    else if (request.Method == "HEAD" || response.BodyStream is null || response.BodyLength == 0)
+                        FinishResource(pending.Request, response, request.Method == "HEAD");
+                    else
+                    {
+                        StartStream(pending, response);
+                        transferred = true;
+                    }
                 }
                 finally
                 {
                     Native.g_object_unref(pending.Request);
-                    pending.Cancellation.Dispose();
+                    if (!transferred) pending.Cancellation.Dispose();
                 }
                 return true;
             });
@@ -117,10 +125,16 @@ internal sealed partial class LinuxWindow
         catch (ObjectDisposedException) { } // Close already completed and released the retained request.
         catch (InvalidOperationException) when (_closed) { }
         catch (Exception error) { _owner.Fail(error); }
+        finally
+        {
+            if (!transferred && response.BodyStream is { } body) await body.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
     private void CancelResources(long beforeNavigation = long.MaxValue)
     {
+        foreach (var stream in _streaming.Keys)
+            if (stream.Navigation < beforeNavigation) CancelReader(stream.Cancellation);
         var pendingRequests = _resources.Values.Where(item => item.Navigation < beforeNavigation).ToArray();
         foreach (var pending in pendingRequests) _resources.Remove(pending.Request);
         foreach (var pending in pendingRequests)
@@ -140,17 +154,21 @@ internal sealed partial class LinuxWindow
 
     internal static unsafe void FinishResource(nint request, ResourceResponse response, bool head = false)
     {
-        var representationLength = head ? response.HeadRepresentationLength ?? response.Body.Length : response.Body.Length;
-        if (representationLength < 0) throw new InvalidDataException("A HEAD representation length cannot be negative.");
+        var representationLength = response.RepresentationLength(head);
         // GMemoryInputStream owns a native copy. Its destroy callback runs only after WebKit is done.
         var body = head ? ReadOnlyMemory<byte>.Empty : response.Body;
         var bytes = Native.g_malloc((nuint)Math.Max(1, body.Length));
         body.Span.CopyTo(new Span<byte>((void*)bytes, body.Length));
         var stream = Native.g_memory_input_stream_new_from_data(bytes, body.Length,
             (nint)(delegate* unmanaged[Cdecl]<nint, void>)&FreeBytes);
+        FinishWithStream(request, response, stream, body.Length, representationLength);
+    }
+
+    private static void FinishWithStream(nint request, ResourceResponse response, nint stream, long count, long representationLength)
+    {
         try
         {
-            var nativeResponse = Native.webkit_uri_scheme_response_new(stream, body.Length);
+            var nativeResponse = Native.webkit_uri_scheme_response_new(stream, count);
             try
             {
                 Native.webkit_uri_scheme_response_set_status(nativeResponse, (uint)response.Status, null);

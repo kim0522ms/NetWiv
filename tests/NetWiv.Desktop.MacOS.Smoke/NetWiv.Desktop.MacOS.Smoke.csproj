@@ -5,6 +5,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/LargeResourceStream.cs" Link="LargeResourceStream.cs" />
     <Compile Include="../Shared/ScriptEvaluationSmoke.cs" Link="ScriptEvaluationSmoke.cs" />
     <ProjectReference Include="../../src/NetWiv.Desktop.MacOS/NetWiv.Desktop.MacOS.csproj" />
     <ProjectReference Include="../../src/NetWiv.Desktop.Assets/NetWiv.Desktop.Assets.csproj" />

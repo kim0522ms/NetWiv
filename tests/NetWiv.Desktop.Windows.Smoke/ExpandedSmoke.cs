@@ -209,7 +209,7 @@ internal static partial class Program
             {
                 ResourceHandler = (request, cancellation) =>
                 {
-                    if (files.Handles(request.Uri)) return files.HandleAsync(request, cancellation);
+                    if (files.Handles(request.Uri)) return files.HandleStreamAsync(request, cancellation);
                     if (FrontendAssets.TryGetValue(request.Uri.AbsolutePath, out byte[]? module)) return ValueTask.FromResult(new ResourceResponse(200, "text/javascript", module));
                     string body = "let ran=false; addEventListener('message',event=>{if(event.data==='untrusted-script-ran')ran=true;}); const frame=document.createElement('iframe'); const loaded=new Promise(resolve=>frame.onload=resolve); frame.src='" + grant.Uri.AbsolutePath + "'; document.body.append(frame); await loaded; let opaque=false; try{opaque=frame.contentDocument===null;}catch{opaque=true;} if(!opaque) throw 'granted HTML retained local origin'; await new Promise(resolve=>setTimeout(resolve,100)); if(ran)throw 'granted HTML script ran'; await report('sandbox-enforced');";
                     return ValueTask.FromResult(new ResourceResponse(200, "text/html", Encoding.UTF8.GetBytes("<!doctype html><body><script type=module>" + FeatureModule(body) + "</script>")));

@@ -92,9 +92,12 @@ internal static class MacFileAssetChecks
                     // Navigation must cancel the handler and revoke its document grants.
                     await window.WebView.EvaluateAsync("void fetch(" + Quote(replacement.Uri) + ",{headers:{'X-Synthetic-Hold':'1'}}).catch(()=>{});");
                     await main.HeldStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    await window.WebView.EvaluateAsync("void fetch('/stalled').then(r=>r.arrayBuffer()).catch(()=>{});");
+                    await main.Stalled.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
                     await window.NavigateAsync(new Uri(session.LocalAssetBase, "after.html"));
                     await Report(window.WebView, "ready");
                     await main.HeldCancelled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    await Task.WhenAll(main.Stalled.Cancelled.Task, main.Stalled.Closed.Task).WaitAsync(TimeSpan.FromSeconds(10));
                     main.ReleaseHeld.TrySetResult();
                     await main.HeldReturned.Task.WaitAsync(TimeSpan.FromSeconds(10));
                     using var fresh = main.Files.Grant(dataPath, window.WebView.DocumentLifetime);
@@ -135,6 +138,7 @@ internal static class MacFileAssetChecks
 
     private sealed class FilePage(Uri origin, int maximumOpenFiles) : IDisposable
     {
+        internal readonly LargeResourceStream Stalled = new(hold: true);
         internal readonly FileAssetRegistry Files = new(origin, maximumOpenFiles, maximumRangeBytes: 4, maximumWholeFileBytes: 256);
         internal readonly TaskCompletionSource HeldStarted = Signal(), HeldCancelled = Signal(), HeldReturned = Signal(), ReleaseHeld = Signal();
         internal readonly TaskCompletionSource<int> ForeignStatus = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -154,6 +158,8 @@ internal static class MacFileAssetChecks
                 }
                 catch { await file.DisposeAsync(); throw; }
             }
+            if (request.Uri.AbsolutePath == "/stalled")
+                return ResourceResponse.FromStream(200, "application/octet-stream", Stalled, LargeResourceStream.Size);
             if (Files.Handles(request.Uri))
             {
                 if (request.Headers.Any(header => header.Key.Equals("X-Synthetic-Hold", StringComparison.OrdinalIgnoreCase)))
@@ -163,7 +169,7 @@ internal static class MacFileAssetChecks
                     try { await ReleaseHeld.Task; return await Files.HandleAsync(request, cancellation); }
                     finally { HeldReturned.TrySetResult(); }
                 }
-                var response = await Files.HandleAsync(request, cancellation);
+                var response = await Files.HandleStreamAsync(request, cancellation);
                 if (request.Uri.Host != origin.Host) ForeignStatus.TrySetResult(response.Status);
                 return response;
             }

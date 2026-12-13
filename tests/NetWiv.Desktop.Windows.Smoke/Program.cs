@@ -65,6 +65,7 @@ internal static partial class Program
     {
         var backend = new WindowsDesktopBackend();
         var builder = DesktopApplication.CreateBuilder(backend);
+        var stalled = new LargeResourceStream(hold: true);
         var firstReady = Signal();
         var secondReady = Signal();
         var secondDone = Signal();
@@ -180,6 +181,10 @@ internal static partial class Program
                     {
                         await Task.Delay(5, cancellation).ConfigureAwait(false);
                         if (FrontendAssets.TryGetValue(request.Uri.AbsolutePath, out byte[]? script)) return new ResourceResponse(200, "text/javascript", script);
+                        if (request.Uri.AbsolutePath == "/stalled")
+                            return ResourceResponse.FromStream(200, "application/octet-stream", stalled, LargeResourceStream.Size);
+                        if (request.Uri.AbsolutePath == "/large")
+                            return ResourceResponse.FromStream(200, "application/octet-stream", new LargeResourceStream(), LargeResourceStream.Size);
                         if (request.Uri.AbsolutePath == "/head.txt") return new ResourceResponse(200, "text/plain", request.Method == "HEAD" ? ReadOnlyMemory<byte>.Empty : Encoding.UTF8.GetBytes("head representation")) { HeadRepresentationLength = 19 };
                         if (request.Uri.AbsolutePath == "/missing") return new ResourceResponse(404, "text/plain", ReadOnlyMemory<byte>.Empty);
                         string html = request.Uri.AbsolutePath == "/second.html" ? SecondPage : FirstPage;
@@ -194,7 +199,10 @@ internal static partial class Program
                 await VerifyWindowFeaturesAsync(window);
                 // This continuation and Task.Run exercise dispatch from worker threads.
                 await Task.Run(async () => { await window.SetTitleAsync("NetWiv worker dispatch"); await window.SetBoundsAsync(680, 500); });
+                await window.WebView.EvaluateAsync("void fetch('/stalled').then(r=>r.arrayBuffer()).catch(()=>{});");
+                await stalled.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 await window.NavigateAsync(new Uri(session.LocalAssetBase, "second.html"));
+                await Task.WhenAll(stalled.Cancelled.Task, stalled.Closed.Task).WaitAsync(TimeSpan.FromSeconds(10));
                 await secondReady.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 releaseSlow.TrySetResult();
                 await slowFinished.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -319,6 +327,9 @@ internal static partial class Program
             for await(const chunk of client.binary(binary,'empty'))throw 'empty binary';
             const cancelledBinary=client.binary(binary,'cancel',{bufferSize:2});
             await cancelledBinary.next();await cancelledBinary.return();
+            const big=await fetch('/large');
+            const payload=new Uint8Array(await big.arrayBuffer());
+            if(big.status!==200||payload.length!==17*1024*1024+17||payload.some((v,i)=>v!==i%251))throw Error('large resource mismatch');
             if((await fetch('/missing')).status !== 404) throw 'missing resource';
             const get = await fetch('/head.txt'), head = await fetch('/head.txt',{method:'HEAD'});
             if(get.headers.get('content-length') !== head.headers.get('content-length') || (await head.text()) !== '') throw 'HEAD representation length';

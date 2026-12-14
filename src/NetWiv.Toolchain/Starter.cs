@@ -99,8 +99,8 @@ public static partial class Starter
         File.WriteAllText(Path.Combine(root, "wwwroot", "index.html"), """
             <!doctype html>
             <html lang="en">
-            <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NetWiv desktop</title></head>
-            <body><main><h1>NetWiv desktop</h1><p>This application uses the independent .NET desktop runtime.</p><p id="status">Local assets loaded.</p></main><script type="module" src="app.js"></script></body>
+            <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NetWiv</title></head>
+            <body><main><h1>NetWiv</h1><p>This application uses the independent .NET desktop runtime.</p><p id="status">Local assets loaded.</p></main><script type="module" src="app.js"></script></body>
             </html>
             """ + "\n");
         File.WriteAllText(Path.Combine(root, "wwwroot", "app.js"), """
@@ -335,7 +335,7 @@ public static partial class Starter
                     using var app = builder.Build();
                     app.Run(async session =>
                     {
-                        await session.CreateWindowAsync(new WindowOptions { Title = "NetWiv desktop" },
+                        await session.CreateWindowAsync(new WindowOptions { Title = "NetWiv" },
                             new WebViewOptions { Source = developmentSource, LocalPath = "index.html", ResourceHandler = assets.HandleAsync });
                     });
                 }

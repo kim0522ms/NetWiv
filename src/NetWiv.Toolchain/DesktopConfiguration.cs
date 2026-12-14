@@ -41,7 +41,7 @@ public sealed class DesktopConfiguration
         (result.Deployment ?? throw new InvalidDataException("deployment must be an object.")).Validate(directory);
         if (result.Deployment.WhiteLabel)
         {
-            if (result.Application.Name == "NetWiv desktop") result.Application.Name = result.Application.ExecutableName;
+            if (result.Application.Name is "NetWiv" or "NetWiv desktop") result.Application.Name = result.Application.ExecutableName;
             foreach (var value in new[] { result.Application.ExecutableName, result.Application.Name, result.Application.Identifier,
                                           result.Application.Publisher, result.Application.Description,
                                           result.Deployment.Windows.ShortcutName }.Concat(result.Deployment.Resources))

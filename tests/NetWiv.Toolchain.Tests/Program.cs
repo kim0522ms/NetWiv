@@ -155,7 +155,11 @@ try
             Starter.Create(app, packageVersion);
             var config = Path.Combine(app, "netwiv.conf.json");
             Assert(!DesktopConfiguration.Load(app).Deployment.WhiteLabel);
+            Assert(DesktopConfiguration.Load(app).Application.Name == "NetWiv");
+            Assert(File.ReadAllText(Path.Combine(app, "wwwroot", "index.html")).Contains("<title>NetWiv</title>"));
             File.WriteAllText(config, """{"schemaVersion":1,"deployment":{"whiteLabel":true}}""");
+            Assert(DesktopConfiguration.Load(app).Application.Name == "App");
+            File.WriteAllText(config, """{"schemaVersion":1,"application":{"name":"NetWiv desktop"},"deployment":{"whiteLabel":true}}""");
             Assert(DesktopConfiguration.Load(app).Application.Name == "App");
             File.WriteAllText(config, """{"schemaVersion":1,"application":{"executableName":"MyNetWiv"},"deployment":{"whiteLabel":true}}""");
             Throws<InvalidDataException>(() => DesktopConfiguration.Load(app));
@@ -165,6 +169,7 @@ try
             AssetPipeline.Stage(source, target, true);
             AssetPipeline.Stage(source, target, true);
             Assert(sdk.SequenceEqual(File.ReadAllBytes(Path.Combine(source, "netwiv-desktop.js"))));
+            Assert(!File.ReadAllText(Path.Combine(target, "index.html")).Contains("NetWiv", StringComparison.OrdinalIgnoreCase));
             var staged = File.ReadAllText(Path.Combine(target, "_desktop-bridge.js"));
             Assert(staged.Contains("appweb-desktop/index.js", StringComparison.Ordinal));
             var client = File.ReadAllText(Path.Combine(target, "_desktop-bridge", "index.js"));
@@ -635,7 +640,7 @@ try
             {
                 var metadata = FileVersionInfo.GetVersionInfo(Path.Combine(root, "App.exe"));
                 Assert(metadata.FileVersion == "1.0.0.0");
-                Assert(metadata.ProductName == "NetWiv desktop");
+                Assert(metadata.ProductName == "NetWiv");
             }
             if (OperatingSystem.IsWindows()) Assert(File.Exists(Path.Combine(root, "WebView2Loader.dll")));
             Assert(!Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Any(path =>

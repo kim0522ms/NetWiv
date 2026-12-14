@@ -28,12 +28,12 @@ for implemented features, missing behavior and execution limits.
 
 | Project | Branch | Local .NET tool | Frontend SDK | New release tags |
 | --- | --- | --- | --- | --- |
-| NetWiv Desktop (.NET) | `main` | `NetWiv.Toolchain` | `@netwiv/desktop` | `v*` |
+| NetWiv | `main` | `NetWiv.Toolchain` | `@netwiv/desktop` | `v*` |
 | NetWiv Classic (Rust adapter) | `maintenance/rust` | `NetWiv.Cli` | `@netwiv/api` | `classic-v*` |
 
-New features ship on Desktop. Classic receives security fixes, major regression
+New features ship on NetWiv. NetWiv Classic receives security fixes, major regression
 fixes and necessary OS or dependency updates. Existing Classic apps can keep
-their current packages. Moving to Desktop requires porting the app.
+their current packages. Moving to the .NET runtime requires porting the app.
 
 Both tools provide `netwiv`. Keep one tool in each project's local manifest.
 From the app root, run `dotnet tool restore` and `dotnet tool run netwiv -- dev`.

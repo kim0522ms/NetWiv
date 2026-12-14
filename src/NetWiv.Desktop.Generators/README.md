@@ -1,4 +1,4 @@
-# NetWiv Desktop generation
+# NetWiv source generators
 
 Reference `NetWiv.Desktop.Generators` as an analyzer alongside `NetWiv.Desktop`.
 The independent generator has no legacy framework, Rust or upstream frontend

@@ -1,4 +1,4 @@
-name: Bundle NetWiv Desktop packages
+name: Bundle NetWiv packages
 
 on:
   push:
@@ -146,6 +146,6 @@ jobs:
           else
             flags=()
             [[ "$RELEASE_VERSION" != *-* ]] || flags+=(--prerelease)
-            gh release create "$RELEASE_TAG" --verify-tag --draft "${flags[@]}" --title "NetWiv Desktop $RELEASE_VERSION development preview" --notes-file release/release-notes.md
+            gh release create "$RELEASE_TAG" --verify-tag --draft "${flags[@]}" --title "NetWiv $RELEASE_VERSION" --notes-file release/release-notes.md
           fi
           gh release upload "$RELEASE_TAG" release/*.zip release/SHA256SUMS --clobber

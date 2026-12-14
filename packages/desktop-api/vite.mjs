@@ -23,15 +23,18 @@ function runtime(contract, schema) {
   return lines.join('\n')
 }
 
-export function netwivIpc({ contract: input }) {
+export function netwivIpc({ contract: input, sharedClient }) {
+  const shared = sharedClient && pathOf(resolve(sharedClient.module))
+  const helpers = new Set(sharedClient?.events ?? [])
+  const isShared = id => shared && pathOf(id) === shared
   const file = resolve(input)
   const module = pathOf(resolve(dirname(file), 'endpoints.ts'))
   const schemaPath = resolve(dirname(file), 'endpoints.schema.json')
-  let contract, schema, seen
+  let contract, schema, seen, sharedSeen
   return {
     name: 'netwiv-ipc', enforce: 'pre', apply: 'build',
     buildStart() {
-      seen = false
+      seen = sharedSeen = false
       this.addWatchFile(file)
       this.addWatchFile(schemaPath)
       contract = JSON.parse(readFileSync(file, 'utf8'))
@@ -51,8 +54,10 @@ export function netwivIpc({ contract: input }) {
       // Do not recursively resolve third-party modules through Rollup's
       // CommonJS loader. It can wait for its own transform in cyclic packages.
       if (!contract.opaque || pathOf(id).includes('/node_modules/') || !/\.[cm]?[jt]sx?$/.test(pathOf(id)) || !code.includes('import') && !code.includes('export')) return
+      const owner = isShared(id)
       const source = ts.createSourceFile(pathOf(id), code, ts.ScriptTarget.Latest, true)
-      const fail = node => this.error('Use a named import and a static generated IPC member. Dynamic access, forwarding and enumeration are unsupported.', node.getStart(source))
+      const fail = node => this.error('Unresolved IPC reference ' + node.getText(source).slice(0, 80) +
+        '. Use a named import and a static generated IPC member. Dynamic access, forwarding and enumeration are unsupported.', node.getStart(source))
       const dynamic = []
       const findDynamic = node => {
         if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword &&
@@ -62,18 +67,20 @@ export function netwivIpc({ contract: input }) {
       findDynamic(source)
       for (const node of dynamic) {
         const target = await this.resolve(node.arguments[0].text, id, { skipSelf: true })
-        if (target && pathOf(target.id) === module) fail(node)
+        if (target && (pathOf(target.id) === module || isShared(target.id))) fail(node)
       }
-      const imports = []
+      const imports = [], sharedImports = []
       for (const node of source.statements) {
         if (!ts.isImportDeclaration(node) && !ts.isExportDeclaration(node) || !node.moduleSpecifier) continue
         const target = await this.resolve(node.moduleSpecifier.text, id, { skipSelf: true })
-        if (!target || pathOf(target.id) !== module) continue
-        if (!ts.isImportDeclaration(node) || node.importClause?.name || !node.importClause?.namedBindings ||
-            !ts.isNamedImports(node.importClause.namedBindings)) fail(node)
-        if (!node.importClause.isTypeOnly) imports.push(node)
+        if (!target || pathOf(target.id) !== module && !isShared(target.id)) continue
+        if (node.isTypeOnly || node.importClause?.isTypeOnly) continue
+        if (target.id.includes('?') || !ts.isImportDeclaration(node) || node.importClause?.name ||
+            !node.importClause?.namedBindings || !ts.isNamedImports(node.importClause.namedBindings)) fail(node)
+        if (isShared(target.id)) sharedImports.push(node)
+        else imports.push(node)
       }
-      if (!imports.length) return
+      if (!imports.length && !sharedImports.length && !owner) return
       // Use lexical symbols, not spelling. A shadowing parameter with an
       // identical name must never be rewritten.
       const opts = { noLib: true, noResolve: true, allowJs: true, target: ts.ScriptTarget.Latest }
@@ -93,15 +100,52 @@ export function netwivIpc({ contract: input }) {
         }
         change(node, keep.length ? 'import {' + keep.join(',') + '} from ' + node.moduleSpecifier.getText(source) + ';' : '')
       }
+      for (const node of sharedImports) {
+        for (const spec of node.importClause.namedBindings.elements) {
+          if (spec.isTypeOnly) continue
+          const key = (spec.propertyName ?? spec.name).text
+          if (key === sharedClient.name) bindings.set(symbol(spec.name), { key: 'createCommands', client: spec.name.text })
+          if (helpers.has(key)) bindings.set(symbol(spec.name), { key: 'event' })
+        }
+      }
+      const exported = node => node.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)
+      let clientFound = false
+      const forwardedEvents = new Set()
+      if (owner && helpers.size) {
+        const functions = new Map()
+        for (const statement of source.statements.filter(exported)) {
+          if (ts.isFunctionDeclaration(statement) && statement.body && statement.name)
+            functions.set(statement.name.text, [statement.name, statement])
+          if (ts.isVariableStatement(statement) && statement.declarationList.flags & ts.NodeFlags.Const)
+            for (const { name, initializer } of statement.declarationList.declarations)
+              if (ts.isIdentifier(name) && initializer && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer)))
+                functions.set(name.text, [name, initializer])
+        }
+        for (const key of helpers) {
+          const [name, fn] = functions.get(key) ?? []
+          const parameter = fn?.parameters[0]
+          if (!parameter || !ts.isIdentifier(parameter.name) || key === sharedClient.name)
+            this.error('Invalid shared client event export: ' + key)
+          bindings.set(symbol(name), { key: 'event' })
+          forwardedEvents.add(symbol(parameter.name))
+        }
+      }
       let prefix = '__ipc_'
       while (code.includes(prefix)) prefix += '_'
       function member(node, key, client) {
         const access = node.parent
+        if (client && ts.isCallExpression(access) && access.arguments[0] === node && access.arguments.length === 2 &&
+            ts.isPropertyAccessExpression(access.expression) && access.expression.name.text === 'hasOwn' &&
+            ts.isIdentifier(access.expression.expression) && access.expression.expression.text === 'Object' &&
+            !symbol(access.expression.expression) && ts.isStringLiteralLike(access.arguments[1])) {
+          change(access, String(Object.hasOwn(contract.commands, access.arguments[1].text)))
+          return
+        }
         if (access.expression !== node || access.questionDotToken) fail(node)
         const name = ts.isPropertyAccessExpression(access) ? access.name.text :
           ts.isElementAccessExpression(access) && ts.isStringLiteralLike(access.argumentExpression) ? access.argumentExpression.text : null
         const table = contract[tables[key]]
-        if (!name || !Object.hasOwn(table, name)) fail(node)
+        if (!name || !Object.hasOwn(table, name)) fail(access)
         const wire = table[name]
         if (key.endsWith('Ids')) return change(access, JSON.stringify(wire))
         const token = (client ? 'c' : 'd') + wire.replaceAll('-', '$')
@@ -109,7 +153,11 @@ export function netwivIpc({ contract: input }) {
         change(access, prefix + token + (client ? '(' + client + ')' : ''))
       }
       const visit = fn => {
-        const walk = node => { fn(node); ts.forEachChild(node, walk) }
+        const walk = node => {
+          if (ts.isTypeNode(node)) return
+          fn(node)
+          ts.forEachChild(node, walk)
+        }
         ts.forEachChild(source, walk)
       }
       visit(node => {
@@ -118,21 +166,44 @@ export function netwivIpc({ contract: input }) {
         if (binding?.key !== 'createCommands' || binding.client) return
         const call = node.parent
         if (!ts.isCallExpression(call) || call.expression !== node || call.arguments.length !== 1 || ts.isSpreadElement(call.arguments[0])) fail(node)
-        const declaration = call.parent
+        let initializer = call
+        while (ts.isAsExpression(initializer.parent) || ts.isSatisfiesExpression(initializer.parent) ||
+               ts.isParenthesizedExpression(initializer.parent)) initializer = initializer.parent
+        const declaration = initializer.parent
         const arg = call.arguments[0]
-        if (ts.isVariableDeclaration(declaration) && declaration.initializer === call) {
-          if (!ts.isIdentifier(declaration.name) || !(declaration.parent.flags & ts.NodeFlags.Const) ||
-              declaration.parent.parent.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) fail(call)
+        if (ts.isVariableDeclaration(declaration) && declaration.initializer === initializer) {
+          if (!ts.isIdentifier(declaration.name) || !(declaration.parent.flags & ts.NodeFlags.Const)) fail(call)
+          if (exported(declaration.parent.parent)) {
+            if (!owner || declaration.parent.parent.parent !== source || declaration.name.text !== sharedClient.name) fail(call)
+            clientFound = true
+          }
           bindings.set(symbol(declaration.name), { key: binding.key, client: declaration.name.text })
-          change(call, '(' + arg.getText(source) + ')')
+          changes.push([call.getStart(source), arg.getStart(source), '('], [arg.end, call.end, ')'])
         } else member(call, binding.key, arg.getText(source))
       })
+      if (owner) {
+        if (!clientFound || id.includes('?')) this.error('Expected shared client export const ' + sharedClient.name + ' = createCommands(client)')
+        sharedSeen = true
+      }
       visit(node => {
         if (!ts.isIdentifier(node) || ts.isImportSpecifier(node.parent) ||
-            ts.isVariableDeclaration(node.parent) && node.parent.name === node) return
+            (ts.isVariableDeclaration(node.parent) || ts.isFunctionDeclaration(node.parent)) && node.parent.name === node) return
         if (ts.isExportSpecifier(node.parent) && bindings.has(checker.getExportSpecifierLocalTargetSymbol(node.parent))) fail(node)
         const binding = bindings.get(symbol(node))
-        if (binding && (binding.key !== 'createCommands' || binding.client)) member(node, binding.key, binding.client)
+        if (binding?.key === 'event') {
+          const call = node.parent
+          if (!ts.isCallExpression(call) || call.expression !== node || call.questionDotToken) fail(node)
+          const name = call.arguments[0]
+          if (!name) fail(node)
+          if (ts.isIdentifier(name) && forwardedEvents.has(symbol(name))) return
+          if ((ts.isPropertyAccessExpression(name) || ts.isElementAccessExpression(name)) &&
+              ts.isIdentifier(name.expression) && bindings.get(symbol(name.expression))?.key === 'eventIds') return
+          const declaration = ts.isIdentifier(name) && symbol(name)?.valueDeclaration
+          const value = declaration && ts.isVariableDeclaration(declaration) && declaration.parent.flags & ts.NodeFlags.Const
+            ? declaration.initializer : name
+          if (!value || !ts.isStringLiteralLike(value) || !Object.hasOwn(contract.events, value.text)) fail(name)
+          change(name, JSON.stringify(contract.events[value.text]))
+        } else if (binding && (binding.key !== 'createCommands' || binding.client)) member(node, binding.key, binding.client)
       })
       let last = code.length
       for (const [start, end, value] of changes.sort((a, b) => b[0] - a[0])) {
@@ -141,18 +212,22 @@ export function netwivIpc({ contract: input }) {
         last = start
       }
       if (needed.size) code = 'import {' + [...needed].map(([key, local]) => key + ' as ' + local).join(',') + '} from ' +
-        imports[0].moduleSpecifier.getText(source) + ';\n' + code
-      else code = 'import ' + imports[0].moduleSpecifier.getText(source) + ';\n' + code
+        (imports[0]?.moduleSpecifier.getText(source) ?? JSON.stringify(module)) + ';\n' + code
+      else if (imports.length) code = 'import ' + imports[0].moduleSpecifier.getText(source) + ';\n' + code
       return { code, map: null }
     },
     generateBundle: {
       order: 'post',
       handler(options, bundle) {
         if (!contract.opaque) return
+        if (shared && !sharedSeen) this.error('Configured shared client module was not transformed')
         if (!seen || options.sourcemap) this.error('Opaque builds require the generated module and disabled source maps')
         const files = Object.create(null)
         for (const item of Object.values(bundle)) {
-          if (item.type === 'chunk' && item.dynamicImports.some(key => bundle[key]?.facadeModuleId && pathOf(bundle[key].facadeModuleId) === module))
+          if (item.type === 'chunk' && item.dynamicImports.some(key => {
+            const id = bundle[key]?.facadeModuleId
+            return id && (pathOf(id) === module || isShared(id))
+          }))
             this.error('Dynamic IPC imports are unsupported')
           if (item.type === 'chunk' || /\.(?:html?|[cm]?js)$/i.test(item.fileName))
             files[item.fileName] = sha(item.type === 'chunk' ? item.code : item.source)

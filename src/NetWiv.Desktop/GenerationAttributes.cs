@@ -14,7 +14,13 @@ public sealed class DesktopEndpointAttribute(string id) : Attribute
 
 /// <summary>Give this member a generated IPC-only wire key. Other serializers keep their own names.</summary>
 [AttributeUsage(AttributeTargets.Property | AttributeTargets.Field)]
-public sealed class IpcFieldAttribute : Attribute;
+public sealed class IpcFieldAttribute : Attribute
+{
+    public IpcFieldAttribute() { }
+    /// <summary>Use a distinct contract identifier when the stored JSON name must stay public.</summary>
+    public IpcFieldAttribute(string name) => Name = name;
+    public string? Name { get; }
+}
 
 /// <summary>Include public endpoints and declared events from this type's assembly at compile time.</summary>
 [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]

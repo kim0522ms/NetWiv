@@ -160,6 +160,40 @@ try
     {
         count += DeploymentResourceTests.Run(directory);
         count += DeploymentPayloadTests.Run(directory);
+        await TestAsync("IPC audit distinguishes virtual defaults from build paths", async () =>
+        {
+            var input = Directory.CreateDirectory(Path.Combine(directory, "virtual-paths")).FullName;
+            var contract = Path.Combine(directory, "virtual-contract.json");
+            File.WriteAllText(contract, """{"version":1,"opaque":false,"fingerprint":"0000000000000000000000000000000000000000000000000000000000000000","commands":{},"events":{},"fields":{}}""");
+            Task<int> Audit() => ToolchainCli.RunAsync(["audit", "--published", input, "--contract", contract, "--strict"]);
+            const string home = """{PWD:"/",HOME:"/home/web_user",LANG:lang}""";
+            const string desktop = @"C:\Users\WDAGUtilityAccount\Desktop";
+            var js = Path.Combine(input, "worker.mjs");
+            var binary = Path.Combine(input, "app.exe");
+            File.WriteAllText(js, home);
+            File.WriteAllBytes(binary, [.. BitConverter.GetBytes(desktop.Length), .. System.Text.Encoding.Unicode.GetBytes(desktop), 0, 0]);
+            Assert(await Audit() == 0);
+            File.WriteAllText(js, "HOME:\"/home/web_user\"");
+            File.WriteAllBytes(binary, [.. BitConverter.GetBytes(desktop.Length), .. System.Text.Encoding.Unicode.GetBytes(desktop)[..^1], 42]);
+            Assert(await Audit() == 0);
+            File.WriteAllBytes(binary, [.. BitConverter.GetBytes(desktop.Length), .. System.Text.Encoding.Unicode.GetBytes(desktop + @"\source")]);
+            Assert(await Audit() == 1);
+            File.WriteAllBytes(binary, System.Text.Encoding.Unicode.GetBytes(desktop));
+            Assert(await Audit() == 0);
+            foreach (var path in new[] { "/home/web_user", "/home/user/src", "NOTHOME:\"/home/web_user\"",
+                "HOME:\"/home/web_user2\"", "HOME:\"/home/web_user/file\"", "sourceMappingURL=bundle.map" })
+            {
+                File.WriteAllText(js, home + ";" + path);
+                Assert(await Audit() == 1);
+            }
+            File.WriteAllText(js, home);
+            foreach (var path in new[] { desktop + "2", desktop + @"\file", @"D:\Users\WDAGUtilityAccount\Desktop",
+                @"C:\Users\Example\Desktop", "prefix" + desktop, desktop + "\0" + @"C:\Users\Example" })
+            {
+                File.WriteAllBytes(binary, System.Text.Encoding.Unicode.GetBytes(path));
+                Assert(await Audit() == 1);
+            }
+        });
         await TestAsync("IPC audit inspects frozen strings, archives and stale builds", async () =>
         {
             var input = Directory.CreateDirectory(Path.Combine(directory, "audit")).FullName;

@@ -1,10 +1,10 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Text.Json;
 using NetWiv.Desktop;
 using NetWiv.Desktop.Bindings;
 using NetWiv.Desktop.Services;
 
+var groups = 0;
 Run(false, false, async (backend, _) =>
 {
     var result = await backend.Invoke("main", "desktop.app.info", "{}");
@@ -20,7 +20,7 @@ Run(false, false, async (backend, _) =>
     Check(!(await backend.Invoke("main", "desktop.window.focusable", "{\"value\":false}")).GetProperty("ok").GetBoolean()
         && backend.Hosts["main"].FocusableMutations == 0, "Focusability registration granted itself native mutation authority.");
 });
-Console.WriteLine("PASS desktop bindings deny unspecified grants");
+Passed("desktop bindings deny unspecified grants");
 
 Run(true, false, async (backend, _) =>
 {
@@ -31,7 +31,7 @@ Run(true, false, async (backend, _) =>
     var unknown = await backend.Invoke("main", "desktop.app.info", "{\"windowId\":\"other\"}");
     Check(!unknown.GetProperty("ok").GetBoolean(), "Undeclared authority arguments must be rejected.");
 });
-Console.WriteLine("PASS own-window targeting and forged argument rejection");
+Passed("own-window targeting and forged argument rejection");
 
 Run(true, true, async (backend, _) =>
 {
@@ -40,7 +40,7 @@ Run(true, true, async (backend, _) =>
     var reverse = await backend.Invoke("other", "desktop.window.title", "{\"title\":\"Reverse\",\"windowId\":\"main\"}");
     Check(!reverse.GetProperty("ok").GetBoolean(), "A directional allowlist became symmetric.");
 });
-Console.WriteLine("PASS explicit directional window scope");
+Passed("explicit directional window scope");
 
 Run(true, false, async (backend, _) =>
 {
@@ -49,7 +49,7 @@ Run(true, false, async (backend, _) =>
     Check(fence.GetProperty("ok").GetBoolean() && backend.Hosts["main"].Title != "Stale mutation",
         "A revoked document changed native state after its endpoint was admitted.");
 });
-Console.WriteLine("PASS queued native mutation rechecks document authority");
+Passed("queued native mutation rechecks document authority");
 
 Run(true, false, async (backend, _) =>
 {
@@ -64,7 +64,7 @@ Run(true, false, async (backend, _) =>
     Check(navigate.GetProperty("ok").GetBoolean() && child.NavigatedTo?.AbsolutePath == "/child"
         && backend.Hosts["main"].NavigatedTo is null, "A child default-target request navigated its parent.");
 });
-Console.WriteLine("PASS child WebView identity isolates resources and default navigation");
+Passed("child WebView identity isolates resources and default navigation");
 
 Run(true, false, async (backend, services) =>
 {
@@ -91,7 +91,7 @@ Run(true, false, async (backend, services) =>
     var stale = await backend.Invoke("main", "desktop.tray.update", "{\"token\":\"" + oldToken + "\",\"tooltip\":\"Stale\"}");
     Check(!stale.GetProperty("ok").GetBoolean(), "A token crossed document epochs.");
 });
-Console.WriteLine("PASS opaque resource scope, binary bytes, close and navigation disposal");
+Passed("opaque resource scope, binary bytes, close and navigation disposal");
 
 Run(true, false, async (backend, services) =>
 {
@@ -104,25 +104,26 @@ Run(true, false, async (backend, services) =>
     Check(!rejected.GetProperty("ok").GetBoolean() && services.Single().Disposed,
         "Rejected resource creation leaked its native owner.");
 });
-Console.WriteLine("PASS bounded resource admission disposes failed native creation");
+Passed("bounded resource admission disposes failed native creation");
 
 Run(true, false, async (backend, services) =>
 {
     var created = await backend.Invoke("main", "desktop.tray.create", "{\"tooltip\":\"Stream\"}");
     var resource = Resource(created.GetProperty("value").GetProperty("token").GetString()!);
     var id = await backend.OpenStream("main", "desktop.tray.events", resource);
-    await Until(() => services.Single().Tray.HandlerCount == 1);
+    await backend.AfterUiTurn(() => services.Single().Tray.HandlerCount == 1);
     await backend.Cancel("main", id);
-    await Until(() => services.Single().Tray.HandlerCount == 0);
+    await backend.AfterUiTurn(() => services.Single().Tray.HandlerCount == 0);
     await backend.OpenStream("main", "desktop.tray.events", resource);
-    await Until(() => services.Single().Tray.HandlerCount == 1);
+    await backend.AfterUiTurn(() => services.Single().Tray.HandlerCount == 1);
     await backend.OnUi(() => { services.Single().Tray.Trigger(); services.Single().Tray.Trigger(); });
-    await Until(() => backend.EventItems == 2);
+    await backend.NextItem();
+    await backend.NextItem();
     await backend.Invoke("main", "desktop.resource.close", resource);
     Check(services.Single().Tray.HandlerCount == 0, "Resource close retained native handlers while stream credit was exhausted.");
     var second = await backend.Invoke("main", "desktop.tray.create", "{\"tooltip\":\"Navigation stream\"}");
     await backend.OpenStream("main", "desktop.tray.events", Resource(second.GetProperty("value").GetProperty("token").GetString()!));
-    await Until(() => services.Last().Tray.HandlerCount == 1);
+    await backend.AfterUiTurn(() => services.Last().Tray.HandlerCount == 1);
     await backend.Activate("main");
     // Stream cancellation can detach the handler before the UI processes document revocation.
     await backend.OnUi(() =>
@@ -131,7 +132,7 @@ Run(true, false, async (backend, services) =>
         Check(services.All(service => service.Disposed), "Navigation did not dispose the event resource owner.");
     });
 });
-Console.WriteLine("PASS cancelled and revoked event streams detach native handlers");
+Passed("cancelled and revoked event streams detach native handlers");
 
 Run(true, false, async (backend, services) =>
 {
@@ -152,7 +153,7 @@ Run(true, false, async (backend, services) =>
     Check(!invalid.GetProperty("ok").GetBoolean() && services.Last().Disposed,
         "An unsupported submenu state succeeded or leaked its owner.");
 });
-Console.WriteLine("PASS disabled submenu state and unsupported submenu validation");
+Passed("disabled submenu state and unsupported submenu validation");
 
 Run(true, false, async (backend, services) =>
 {
@@ -182,7 +183,7 @@ Run(true, false, async (backend, services) =>
     var unavailable = await backend.Invoke("main", "desktop.tray.rectangle", Resource(tray.GetProperty("value").GetProperty("token").GetString()!));
     Check(unavailable.GetProperty("value").ValueKind == JsonValueKind.Null, "Unavailable tray rectangle must remain absent.");
 });
-Console.WriteLine("PASS application environment, browsing data capabilities and optional tray geometry");
+Passed("application environment, browsing data capabilities and optional tray geometry");
 
 Run(true, false, async (backend, services) =>
 {
@@ -197,7 +198,7 @@ Run(true, false, async (backend, services) =>
     await backend.OnUi(() => Check(services.Last().Driver.Attachments.Single().Menu.Items.Single().Options.Icon!.Pixels.Span[0] == 1,
         "Closing an image token invalidated an owned menu icon."));
 });
-Console.WriteLine("PASS menu icon token ownership and retained immutable image lifetime");
+Passed("menu icon token ownership and retained immutable image lifetime");
 
 Run(true, false, async (backend, _) =>
 {
@@ -224,13 +225,15 @@ Run(true, false, async (backend, _) =>
     var pending = await backend.OpenEvents(main, "{}", credits: 1, waitReady: false, endpoint: endpoint);
     await pending.Read();
     await backend.CancelEvents(pending);
-    await Until(() => main.Confinement!.Disposed);
+    await main.Confinement!.Completion.WaitAsync(TimeSpan.FromSeconds(30));
+    Check(main.Confinement.Disposed, "The constraint was not disposed.");
     var revoked = await backend.OpenEvents(main, "{}", waitReady: false, endpoint: endpoint);
     await revoked.Read();
     main.Confinement!.Activate();
     await revoked.Read();
     await backend.Activate("main");
-    await Until(() => main.Confinement!.Disposed);
+    await main.Confinement!.Completion.WaitAsync(TimeSpan.FromSeconds(30));
+    Check(main.Confinement.Disposed, "The constraint was not disposed.");
 });
 Run(false, false, async (backend, _) =>
 {
@@ -240,7 +243,7 @@ Run(false, false, async (backend, _) =>
     Check(!(await denied.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(5))).GetProperty("ok").GetBoolean() && main.Confinement is null,
         "A document without permission acquired a pointer constraint.");
 });
-Console.WriteLine("PASS window confinement permissions, activation, release and revocation");
+Passed("window confinement permissions, activation, release and revocation");
 
 Run(true, false, async (backend, _) =>
 {
@@ -264,7 +267,7 @@ Run(true, false, async (backend, _) =>
     var unavailable = await backend.Invoke("main", "desktop.window.cursor", "{\"icon\":\"Wait\"}");
     Check(!unavailable.GetProperty("ok").GetBoolean() && backend.Hosts["main"].Cursor == CursorIcon.Pointer, "Unsupported interaction succeeded.");
 });
-Console.WriteLine("PASS optional window interactions validate capabilities, arguments and owner scope");
+Passed("optional window interactions validate capabilities, arguments and owner scope");
 
 Run(true, true, async (backend, _) =>
 {
@@ -275,7 +278,7 @@ Run(true, true, async (backend, _) =>
     await backend.Invoke("main", "desktop.window.owner", "{\"ownerWindowId\":null}");
     Check(backend.Hosts["main"].NativeOwner is null, "Clearing the native owner failed.");
 });
-Console.WriteLine("PASS native owner relationships require directional configured window access");
+Passed("native owner relationships require directional configured window access");
 
 Run(true, false, async (backend, _) =>
 {
@@ -296,7 +299,7 @@ Run(true, false, async (backend, _) =>
     Check(submitted.GetProperty("ok").GetBoolean() && child.PrintRequests == 1 && backend.Hosts["main"].PrintRequests == 0,
         "Print-dialog request did not reach the authenticated child.");
 });
-Console.WriteLine("PASS child appearance and print-dialog operations preserve supported capabilities and ownership");
+Passed("child appearance and print-dialog operations preserve supported capabilities and ownership");
 Run(true, false, async (backend, services) =>
 {
     var cleared = await backend.Invoke("main", "desktop.clipboard.clear", "{}");
@@ -306,7 +309,7 @@ Run(true, false, async (backend, services) =>
     Check(unknown.GetProperty("error").GetProperty("code").GetString() == "invalid_arguments" && services.Count == 1,
         "Undeclared clipboard arguments created a native service.");
 });
-Console.WriteLine("PASS explicit clipboard clearing uses an owned fake service and strict empty arguments");
+Passed("explicit clipboard clearing uses an owned fake service and strict empty arguments");
 Run(true, false, async (backend, services) =>
 {
     var known = await backend.Invoke("main", "desktop.path.knownDirectory", "{\"directory\":\"Downloads\"}");
@@ -318,7 +321,7 @@ Run(true, false, async (backend, services) =>
     Check(forged.GetProperty("error").GetProperty("code").GetString() == "invalid_arguments" && services.Count == 1,
         "Guest-supplied application identity reached a native known-directory query.");
 });
-Console.WriteLine("PASS known-directory queries validate enum values and preserve trusted application identity");
+Passed("known-directory queries validate enum values and preserve trusted application identity");
 Run(true, false, async (backend, _) =>
 {
     var current = await backend.Invoke("main", "desktop.app.currentMonitor", "{}");
@@ -335,7 +338,7 @@ Run(true, false, async (backend, _) =>
     var unsupported = await backend.Invoke("main", "desktop.app.currentMonitor", "{}");
     Check(!unsupported.GetProperty("ok").GetBoolean(), "Current-monitor query ignored an unavailable backend capability.");
 });
-Console.WriteLine("PASS current-window and point monitor queries enforce scoped capability-aware access");
+Passed("current-window and point monitor queries enforce scoped capability-aware access");
 Run(true, false, async (backend, services) =>
 {
     var message = await backend.Invoke("main", "desktop.dialog.message", """
@@ -358,7 +361,7 @@ Run(true, false, async (backend, services) =>
             && services.Last().LastApplicationId == "synthetic.app", "Extended known folders lost their trusted application identity.");
     }
 });
-Console.WriteLine("PASS custom dialog labels, multiple-folder results and extended known folders preserve authority");
+Passed("custom dialog labels, multiple-folder results and extended known folders preserve authority");
 
 Run(true, false, async (backend, _) =>
 {
@@ -372,7 +375,7 @@ Run(true, false, async (backend, _) =>
         "Window events did not reach exactly the window-scoped listeners.");
     Check((await window.Read()).GetProperty("target").GetProperty("windowId").GetString() == "main", "Resolved window routing metadata was lost.");
     await childWindow.Read();
-    Check(primaryView.Items.IsEmpty && childView.Items.IsEmpty, "Window emission spilled into WebView listeners.");
+    Check(primaryView.IsEmpty && childView.IsEmpty, "Window emission spilled into WebView listeners.");
     Check(Delivered(await backend.Invoke("main", "desktop.events.emit", EventArgs("route", "{\"kind\":\"WebView\",\"webViewId\":\"events-child\"}"))) == 1,
         "Explicit child WebView emission was not isolated.");
     Check((await childView.Read()).GetProperty("target").GetProperty("webViewId").GetString() == "events-child", "Resolved WebView target metadata was lost.");
@@ -390,15 +393,15 @@ Run(true, false, async (backend, _) =>
     Check(!(await invalid.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(5))).GetProperty("ok").GetBoolean() && !invalid.Ready.Task.IsCompleted,
         "Invalid subscription scope reported readiness.");
 });
-Console.WriteLine("PASS event readiness, Window/WebView routing and target-union authorization");
+Passed("event readiness, Window/WebView routing and target-union authorization");
 
 Run(true, false, async (backend, _) =>
 {
     var app = await backend.OpenEvents(backend.Hosts["main"], "{\"name\":\"app\",\"scope\":\"App\"}");
     var denied = await backend.Invoke("main", "desktop.events.emit", EventArgs("app", "{\"kind\":\"App\"}"));
-    Check(!denied.GetProperty("ok").GetBoolean() && app.Items.IsEmpty, "Endpoint permission implicitly granted app event fanout.");
+    Check(!denied.GetProperty("ok").GetBoolean() && app.IsEmpty, "Endpoint permission implicitly granted app event fanout.");
 });
-Console.WriteLine("PASS app event emission denies without trusted opt-in");
+Passed("app event emission denies without trusted opt-in");
 
 Run(true, false, async (backend, _) =>
 {
@@ -407,12 +410,12 @@ Run(true, false, async (backend, _) =>
     var window = await backend.OpenEvents(backend.Hosts["main"], "{\"name\":\"app\"}");
     Check(Delivered(await backend.Invoke("main", "desktop.events.emit", EventArgs("app", "{\"kind\":\"App\"}"))) == 1,
         "App fanout exceeded the source's authorized window recipients.");
-    Check((await own.Read()).GetProperty("target").GetProperty("kind").GetString() == "App" && other.Items.IsEmpty && window.Items.IsEmpty,
+    Check((await own.Read()).GetProperty("target").GetProperty("kind").GetString() == "App" && other.IsEmpty && window.IsEmpty,
         "App fanout crossed recipient or scope boundaries.");
     var reverse = await backend.Invoke("other", "desktop.events.emit", EventArgs("app", "{\"kind\":\"App\"}"));
     Check(!reverse.GetProperty("ok").GetBoolean(), "App source opt-in became symmetric.");
 }, appEvents: true);
-Console.WriteLine("PASS app fanout reports only authorized live subscriptions");
+Passed("app fanout reports only authorized live subscriptions");
 
 Run(true, true, async (backend, _) =>
 {
@@ -429,7 +432,7 @@ Run(true, true, async (backend, _) =>
     Check(Delivered(await backend.Invoke("main", "desktop.events.emit", EventArgs("app", "{\"kind\":\"App\"}"))) == 1,
         "App fanout retained a closed document subscription.");
 }, appEvents: true);
-Console.WriteLine("PASS explicit app and WebView recipients retain close cleanup boundaries");
+Passed("explicit app and WebView recipients retain close cleanup boundaries");
 
 Run(true, false, async (backend, _) =>
 {
@@ -437,7 +440,7 @@ Run(true, false, async (backend, _) =>
     Check(Delivered(await backend.Invoke("main", "desktop.events.emit", EventArgs("once"))) == 1, "Once did not enqueue its first event.");
     for (var index = 0; index < 40; index++)
         Check(Delivered(await backend.Invoke("main", "desktop.events.emit", EventArgs("once"))) == 0, "Once was not retired before later emissions.");
-    Check(once.Items.IsEmpty, "An event bypassed exhausted consumer credit.");
+    Check(once.IsEmpty, "An event bypassed exhausted consumer credit.");
     await backend.Acknowledge(once, 0); await once.Read(); await backend.Acknowledge(once, 1);
     Check((await once.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(5))).GetProperty("ok").GetBoolean(), "Once did not complete after exactly one event.");
     var bounded = await backend.OpenEvents(backend.Hosts["main"], "{\"name\":\"bounded\"}", credits: 1);
@@ -450,7 +453,7 @@ Run(true, false, async (backend, _) =>
     var oversized = await backend.Invoke("main", "desktop.events.emit", "{\"name\":\"bounded\",\"payload\":\"" + new string('x', 16 * 1024) + "\"}");
     Check(!oversized.GetProperty("ok").GetBoolean(), "The 16 KiB serialized event payload limit was bypassed.");
 });
-Console.WriteLine("PASS once retires without credit and overflowing event queues remain bounded");
+Passed("once retires without credit and overflowing event queues remain bounded");
 
 Run(true, true, async (backend, _) =>
 {
@@ -467,42 +470,61 @@ Run(true, true, async (backend, _) =>
     Check(!denied.GetProperty("ok").GetBoolean(), "An emitter reused cached authorization after target reparenting.");
     Check(Delivered(await backend.Invoke("main", "desktop.events.emit", EventArgs("moving", target))) == 1, "Reactivated child did not acquire its current parent scope.");
     await current.Read();
-    Check(old.Items.IsEmpty, "A reparented document inherited an old event queue.");
+    Check(old.IsEmpty, "A reparented document inherited an old event queue.");
 });
-Console.WriteLine("PASS event WebView targets re-resolve parent and document epoch after reparenting");
+Passed("event WebView targets re-resolve parent and document epoch after reparenting");
 
 Run(true, false, async (backend, _) =>
 {
+    var host = backend.Hosts["main"];
+    var context = new EndpointContext("main", new Uri("https://netwiv.localhost/index.html"), host.Activation.Epoch);
+    const string request = "{\"name\":\"limit\"}";
     var active = new List<TestEventStream>();
-    for (var index = 0; index < 32; index++)
+    for (var index = 0; index < 31; index++)
+        active.Add(await backend.OpenEvents(host, request, credits: 1));
+
+    // Hold the last subscription directly so a wire permit remains for the rejection.
+    await using (var last = backend.Bindings.Listen(new("limit"), context, default).GetAsyncEnumerator())
     {
-        var stream = await backend.OpenEvents(backend.Hosts["main"], "{\"name\":\"limit\"}", credits: 1);
-        active.Add(stream); await backend.Acknowledge(stream, 0);
+        Check(await last.MoveNextAsync() && last.Current.Kind == EventFrameKind.Ready, "Missing final subscription.");
+        var excess = await backend.OpenEvents(host, request, credits: 1, waitReady: false);
+        var denied = await excess.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        Check(!excess.Ready.Task.IsCompleted && !denied.GetProperty("ok").GetBoolean()
+            && denied.GetProperty("error").GetProperty("code").GetString() == "endpoint_failed",
+            "The 33rd subscription must fail before readiness.");
     }
-    var waiting = await backend.OpenEvents(backend.Hosts["main"], "{\"name\":\"limit\"}", credits: 1, waitReady: false);
-    Check(Delivered(await backend.Invoke("main", "desktop.events.emit", EventArgs("limit"))) == 32, "Document event subscriptions exceeded their admission bound.");
-    foreach (var stream in active) { await backend.CancelEvents(stream); await stream.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
-    await Task.WhenAny(waiting.Ready.Task, waiting.Terminal.Task).WaitAsync(TimeSpan.FromSeconds(5));
-    if (waiting.Ready.Task.IsCompletedSuccessfully)
+
+    // Fill all 32 wire permits. A one-shot publication retires the subscription
+    // synchronously, but its unacknowledged Ready still owns the last permit.
+    var once = await backend.OpenEvents(host, "{\"name\":\"limit\",\"once\":true}", credits: 1);
+    Check(Delivered(await backend.Invoke("main", "desktop.events.emit", EventArgs("limit"))) == 32, "Expected exactly 32 deliveries.");
+    var waiting = await backend.OpenEvents(host, request, credits: 1, waitReady: false);
+    Check(!waiting.Ready.Task.IsCompleted && !waiting.Terminal.Task.IsCompleted, "An event stream bypassed document credit.");
+    await backend.CancelEvents(once);
+    await once.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(30));
+    await waiting.Ready.Task.WaitAsync(TimeSpan.FromSeconds(30));
+    active.Add(waiting);
+    foreach (var stream in active)
     {
-        await backend.CancelEvents(waiting); await waiting.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await backend.Acknowledge(stream, 0);
+        await backend.CancelEvents(stream);
+        await stream.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(30));
     }
-    else Check(!(await waiting.Terminal.Task).GetProperty("ok").GetBoolean(), "Excess subscription admission succeeded without readiness.");
     var before = await backend.OpenEvents(backend.Hosts["main"], "{\"name\":\"navigation\"}", credits: 1);
     await backend.Activate("main");
     var after = await backend.OpenEvents(backend.Hosts["main"], "{\"name\":\"navigation\"}", credits: 1);
-    Check(Delivered(await backend.Invoke("main", "desktop.events.emit", EventArgs("navigation"))) == 1 && before.Items.IsEmpty,
+    Check(Delivered(await backend.Invoke("main", "desktop.events.emit", EventArgs("navigation"))) == 1 && before.IsEmpty,
         "Navigation retained an old event subscription or inherited readiness.");
     await backend.CancelEvents(after); await after.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(5));
     Check(Delivered(await backend.Invoke("main", "desktop.events.emit", EventArgs("navigation"))) == 0, "Explicit cancellation retained a subscription.");
     var abandoned = await backend.OpenEventsThenNavigate(backend.Hosts["main"], "{\"name\":\"pending\"}");
     var current = await backend.OpenEvents(backend.Hosts["main"], "{\"name\":\"pending\"}");
     Check(Delivered(await backend.Invoke("main", "desktop.events.emit", EventArgs("pending"))) == 1
-        && !abandoned.Ready.Task.IsCompleted && abandoned.Items.IsEmpty,
+        && !abandoned.Ready.Task.IsCompleted && abandoned.IsEmpty,
         "Navigation before subscription admission sent readiness or events to the retired document.");
     await backend.CancelEvents(current);
 });
-Console.WriteLine("PASS subscription admission, unsubscribe and navigation cleanup preserve document ownership");
+Passed("subscription admission, unsubscribe and navigation cleanup preserve document ownership");
 
 Run(false, true, async (backend, _) =>
 {
@@ -526,7 +548,7 @@ Run(true, true, async (backend, _) =>
     await backend.Activate("created");
     Check(!(await backend.Invoke("created", "desktop.window.title", "{\"windowId\":\"main\",\"title\":\"Denied\"}")).GetProperty("ok").GetBoolean(), "New windows inherited reverse access grants.");
 });
-Console.WriteLine("PASS guest window creation requires grants and finite target authority with application lifetime");
+Passed("guest window creation requires grants and finite target authority with application lifetime");
 
 Run(true, false, async (backend, _) =>
 {
@@ -547,7 +569,7 @@ Run(true, false, async (backend, _) =>
     await backend.Session.GetWindow("main").CloseAsync();
     Check(child.Closed, "Parent close did not close its native child.");
 });
-Console.WriteLine("PASS child selection, strict creation DTOs and parent lifetime preserve authority");
+Passed("child selection, strict creation DTOs and parent lifetime preserve authority");
 
 Run(true, false, async (backend, _) =>
 {
@@ -567,7 +589,7 @@ Run(true, true, async (backend, _) =>
     Check((await backend.Invoke("main", "desktop.webview.close", "{\"webViewId\":\"movable\"}")).GetProperty("ok").GetBoolean(), "Authorized child close failed.");
     Check(!(await backend.Invoke("main", "desktop.webview.close", "{}")).GetProperty("ok").GetBoolean(), "Child close destroyed a primary view.");
 });
-Console.WriteLine("PASS child reparent and close resolve current source and destination authority");
+Passed("child reparent and close resolve current source and destination authority");
 
 Run(true, false, async (backend, _) =>
 {
@@ -580,7 +602,8 @@ Run(true, false, async (backend, _) =>
         Check((await backend.Invoke("main", "desktop.webview.create", ChildArgs("limit-" + index))).GetProperty("ok").GetBoolean(), "An in-bound child was rejected.");
     parent.ChildCreationGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
     var pending = backend.Invoke("main", "desktop.webview.create", ChildArgs("pending-child"));
-    await Until(() => backend.Session.GetWindow("main").WebViews.Count == 33);
+    await parent.ChildCreationStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+    Check(backend.Session.GetWindow("main").WebViews.Count == 33, "Pending child was not reserved.");
     Check(!(await backend.Invoke("main", "desktop.webview.create", ChildArgs("excess"))).GetProperty("ok").GetBoolean(), "Pending creation bypassed the parent limit.");
     parent.ChildCreationGate.SetResult();
     Check((await pending).GetProperty("ok").GetBoolean(), "Admitted pending creation failed.");
@@ -588,7 +611,7 @@ Run(true, false, async (backend, _) =>
     await backend.Session.GetWebView("retry").CloseAsync();
     Check((await backend.Invoke("main", "desktop.webview.create", ChildArgs("excess"))).GetProperty("ok").GetBoolean(), "Closing a child did not release capacity.");
 });
-Console.WriteLine("PASS child creation bounds include in-flight work and release failed reservations");
+Passed("child creation bounds include in-flight work and release failed reservations");
 Run(true, true, async (backend, _) =>
 {
     await backend.SendThenNavigate("main", "desktop.window.create", "{\"windowId\":\"created\"}");
@@ -599,7 +622,7 @@ Run(true, true, async (backend, _) =>
     Check((await backend.Invoke("main", "desktop.webview.create", ChildArgs("stale-child"))).GetProperty("ok").GetBoolean(),
         "Rejected creation retained its reservation.");
 });
-Console.WriteLine("PASS navigation before native admission rejects creation without leaked IDs");
+Passed("navigation before native admission rejects creation without leaked IDs");
 
 Run(true, false, async (backend, _) =>
 {
@@ -627,7 +650,7 @@ Run(true, false, async (backend, _) =>
     Check((await pending).GetProperty("ok").GetBoolean() && !child.Visible,
         "Target-page navigation incorrectly revoked another caller's native-object control.");
 });
-Console.WriteLine("PASS selected mutation guards survive nested native queues and distinguish page from object ownership");
+Passed("selected mutation guards survive nested native queues and distinguish page from object ownership");
 Run(true, true, async (backend, _) =>
 {
     backend.Hosts["main"].CommitChildDocuments = false;
@@ -639,7 +662,7 @@ Run(true, true, async (backend, _) =>
     Check((await backend.Invoke("main", "desktop.webview.close", "{\"webViewId\":\"initializing\"}")).GetProperty("ok").GetBoolean() && child.Closed,
         "An initializing child could not be closed.");
 });
-Console.WriteLine("PASS initial child layout and lifetime controls work before the first document commits");
+Passed("initial child layout and lifetime controls work before the first document commits");
 Run(true, false, async (backend, _) =>
 {
     await backend.Invoke("main", "desktop.webview.create", ChildArgs("transitioning"));
@@ -659,7 +682,7 @@ Run(true, false, async (backend, _) =>
     Check(!competing.GetProperty("ok").GetBoolean(), "A competing operation captured ownership during a reparent transition.");
     child.ReparentGate.SetResult(); await moving;
 });
-Console.WriteLine("PASS native reparent transitions reject queued mutations and competing ownership capture");
+Passed("native reparent transitions reject queued mutations and competing ownership capture");
 Run(true, false, async (backend, _) =>
 {
     await backend.Invoke("main", "desktop.webview.create", ChildArgs("aba"));
@@ -674,7 +697,7 @@ Run(true, false, async (backend, _) =>
     Check(!(await pending).GetProperty("ok").GetBoolean() && child.Bounds == default && view.Parent.Id == "main",
         "Moving back to the original parent revived an old queued ownership admission.");
 });
-Console.WriteLine("PASS ownership generations reject parent ABA without relying on target document epochs");
+Passed("ownership generations reject parent ABA without relying on target document epochs");
 Run(true, false, async (backend, services) =>
 {
     Check((await backend.Invoke("main", "desktop.clipboard.readText", "{}")).GetProperty("value").GetString() == "synthetic-text", "Clipboard text did not flow through the owned service.");
@@ -698,7 +721,7 @@ Run(true, false, async (backend, services) =>
     await backend.Activate("main");
     Check(!(await backend.Invoke("main", "desktop.clipboard.writeImage", Resource(token))).GetProperty("ok").GetBoolean(), "Clipboard image authority survived document replacement.");
 }, serviceFeatures: true);
-Console.WriteLine("PASS typed clipboard routes retain image ownership, text bounds and committed writer lifetime using fakes");
+Passed("typed clipboard routes retain image ownership, text bounds and committed writer lifetime using fakes");
 Run(false, false, async (backend, services) =>
 {
     Check(!(await backend.Invoke("main", "desktop.clipboard.readText", "{}")).GetProperty("ok").GetBoolean()
@@ -719,7 +742,7 @@ Run(true, false, async (backend, services) =>
         && services.Last().LastNotification?.ApplicationId == "synthetic.app" && !services.Last().Disposed, "Notification submission changed host identity or prematurely released its presentation owner.");
     Check(!(await backend.Invoke("main", "desktop.notifications.send", "{\"applicationId\":\"forged\",\"title\":\"Title\",\"body\":\"Body\"}")).GetProperty("ok").GetBoolean(), "A guest selected notification identity.");
 }, serviceFeatures: true);
-Console.WriteLine("PASS service capabilities and explicit grants gate notification receipts with host-selected identity");
+Passed("service capabilities and explicit grants gate notification receipts with host-selected identity");
 Run(true, false, async (backend, services) =>
 {
     Check(!(await backend.Invoke("main", "desktop.shortcuts.register", "{\"key\":\"A\",\"modifiers\":\"Control\",\"windowId\":\"other\"}")).GetProperty("ok").GetBoolean(), "A shortcut used an unauthorized native parent.");
@@ -729,7 +752,7 @@ Run(true, false, async (backend, services) =>
     var owner = services.Last(); var shortcut = owner.RegisteredShortcut!;
     Check(!owner.Disposed && ReferenceEquals(owner.LastParent, backend.Hosts["main"]) && shortcut.Shortcut.Modifiers == (ShortcutModifiers.Control | ShortcutModifiers.Shift), "Registration did not preserve typed shortcut and parent ownership.");
     await backend.OpenStream("main", "desktop.shortcuts.events", Resource(token));
-    await Until(() => shortcut.HandlerCount == 2);
+    await backend.AfterUiTurn(() => shortcut.HandlerCount == 2);
     await backend.OnUi(() => { shortcut.Press(); shortcut.Release(); });
     Check(!(await backend.Invoke("other", "desktop.resource.close", Resource(token))).GetProperty("ok").GetBoolean() && !shortcut.Disposed, "A copied shortcut token disposed another document's registration.");
     await backend.Invoke("main", "desktop.resource.close", Resource(token));
@@ -738,20 +761,22 @@ Run(true, false, async (backend, services) =>
     var next = services.Last();
     next.ShortcutReleaseSupported = false;
     await backend.OpenStream("main", "desktop.shortcuts.events", Resource(second.GetProperty("value").GetProperty("token").GetString()!));
-    await Until(() => next.RegisteredShortcut!.HandlerCount == 1);
+    await backend.AfterUiTurn(() => next.RegisteredShortcut!.HandlerCount == 1);
     await backend.Activate("main");
-    await Until(() => next.Disposed && next.RegisteredShortcut!.HandlerCount == 0);
+    await next.DisposalFinished.WaitAsync(TimeSpan.FromSeconds(30));
+    Check(next.Disposed && next.RegisteredShortcut!.HandlerCount == 0, "Navigation retained shortcut handlers.");
 }, serviceFeatures: true);
-Console.WriteLine("PASS owned shortcut registration, bounded event subscription and revocation cleanup use semantic keys");
+Passed("owned shortcut registration, bounded event subscription and revocation cleanup use semantic keys");
 Run(true, false, async (backend, services) =>
 {
     backend.ShortcutRegistrationGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
     await backend.FireInvoke("main", "desktop.shortcuts.register", "{\"key\":\"A\",\"modifiers\":\"Control\"}");
-    await Until(() => services.Count > 0 && services.Last().RegisteredShortcut is not null);
+    await backend.AfterUiTurn(() => services.Count > 0 && services.Last().RegisteredShortcut is not null);
     var owner = services.Last();
     await backend.Activate("main");
     backend.ShortcutRegistrationGate.SetResult();
-    await Until(() => owner.Disposed && owner.RegisteredShortcut!.Disposed);
+    await owner.DisposalFinished.WaitAsync(TimeSpan.FromSeconds(30));
+    Check(owner.Disposed && owner.RegisteredShortcut!.Disposed, "Rejected registration retained a shortcut.");
 }, serviceFeatures: true);
 Run(true, false, async (backend, services) =>
 {
@@ -761,7 +786,7 @@ Run(true, false, async (backend, services) =>
         && services.Last().Disposed && services.Last().RegisteredShortcut!.Disposed,
         "Quota rejection retained a native shortcut registration or service.");
 }, serviceFeatures: true);
-Console.WriteLine("PASS revoked asynchronous shortcut admission disposes native results before resource publication");
+Passed("revoked asynchronous shortcut admission disposes native results before resource publication");
 Run(true, false, async (backend, services) =>
 {
     var image = await backend.Invoke("main", "desktop.image.create", "{\"width\":1,\"height\":1,\"rgba\":\"AQID/w==\"}");
@@ -787,7 +812,7 @@ Run(true, false, async (backend, services) =>
     await backend.Invoke("main", "desktop.resource.close", Resource(token));
     Check(owner.Disposed && owner.Tray.Disposed, "Closing a declarative tray leaked the service-owned graph.");
 });
-Console.WriteLine("PASS declarative tray menus reuse one owned graph across state updates, detach and reattach");
+Passed("declarative tray menus reuse one owned graph across state updates, detach and reattach");
 Run(true, false, async (backend, services) =>
 {
     var created = await backend.Invoke("main", "desktop.tray.create", "{\"tooltip\":\"Tray\",\"menuPolicy\":\"PrimaryAndContext\",\"menu\":[{\"id\":\"chosen\",\"text\":\"Chosen\"}]}");
@@ -798,20 +823,15 @@ Run(true, false, async (backend, services) =>
     await backend.Invoke("main", "desktop.tray.menuPolicy", "{\"token\":\"" + token + "\",\"policy\":\"None\"}");
     Check(owner.Tray.MenuPolicy == TrayMenuPolicy.None, "Tray menu policy did not reach the optional native interface.");
     await backend.OpenStream("main", "desktop.tray.pointerEvents", Resource(token));
-    await Until(() => owner.Tray.PointerHandlers == 1);
-    var before = backend.EventItems;
+    await backend.AfterUiTurn(() => owner.Tray.PointerHandlers == 1);
     await backend.OnUi(() => owner.Tray.TriggerPointer(new(TrayPointerEventKind.Click, new(5, 6), new(new(1, 2), new(16, 16)), TrayPointerButton.Left, TrayPointerButtonState.Released)));
-    await Until(() => backend.EventItems > before);
+    await backend.NextItem();
+    var listeners = owner.Menus.ActivationSubscriberCount;
     await backend.OpenStream("main", "desktop.tray.menuEvents", Resource(token));
+    await backend.AfterUiTurn(() => owner.Menus.ActivationSubscriberCount == listeners + 1);
     await backend.OnUi(() => Check(owner.Tray.Menu!.Items.Single().State.Enabled, "Omitted menu Enabled must default to true through generated JSON metadata."));
-    before = backend.EventItems;
-    var timer = Stopwatch.StartNew();
-    while (backend.EventItems == before && timer.Elapsed < TimeSpan.FromSeconds(5))
-    {
-        await backend.OnUi(() => owner.Driver.Activate?.Invoke(owner.Tray.Menu!.Items.Single().Id));
-        await Task.Delay(1);
-    }
-    Check(backend.EventItems > before, "Tray menu activation never reached its bounded item-ID stream.");
+    await backend.OnUi(() => owner.Driver.Activate!(owner.Tray.Menu!.Items.Single().Id));
+    Check((await backend.NextItem()).GetProperty("itemId").GetString() == "chosen", "Wrong tray menu activation.");
     await backend.Activate("main");
     await owner.DisposalFinished.WaitAsync(TimeSpan.FromSeconds(5));
     Check(owner.Disposed && owner.Tray.PointerHandlers == 0, "Navigation retained a tray pointer handler.");
@@ -828,7 +848,7 @@ Run(true, false, async (backend, services) =>
     Check(!(await backend.Invoke("main", "desktop.menu.popup", "{\"token\":\"" + menuToken + "\",\"windowId\":\"other\"}")).GetProperty("ok").GetBoolean(), "Popup ignored native parent authority.");
     Check(!(await backend.Invoke("main", "desktop.menu.popup", Resource(menuToken))).GetProperty("ok").GetBoolean(), "Unsupported popup returned success.");
 });
-Console.WriteLine("PASS tray pointer policies and activation streams preserve optional capabilities and cleanup");
+Passed("tray pointer policies and activation streams preserve optional capabilities and cleanup");
 Run(true, false, async (backend, services) =>
 {
     var rgba = Convert.ToBase64String(new byte[512 * 1024]);
@@ -851,7 +871,7 @@ Run(true, false, async (backend, services) =>
     await backend.Invoke("main", "desktop.tray.menuUpdate", "{\"token\":\"" + trayToken + "\",\"itemId\":\"item\",\"text\":\"No icon\"}");
     Check((await backend.Invoke("main", "desktop.image.create", "{\"width\":1,\"height\":1,\"rgba\":\"AQID/w==\"}")).GetProperty("ok").GetBoolean(), "Replacing the menu icon failed to release its pixel charge.");
 });
-Console.WriteLine("PASS retained tray menu and icon pixels stay charged through token close and state replacement");
+Passed("retained tray menu and icon pixels stay charged through token close and state replacement");
 Run(true, false, async (backend, services) =>
 {
     await backend.Invoke("main", "desktop.clipboard.writeHtml", "{\"text\":\"<b>owned selection</b>\"}");
@@ -867,7 +887,7 @@ Run(true, false, async (backend, services) =>
     Check((await backend.Invoke("other", "desktop.clipboard.readHtml", "{}")).GetProperty("value").ValueKind == JsonValueKind.Null,
         "Explicit clearing did not clear the owned synthetic selection.");
 }, serviceFeatures: true, afterStop: (_, services) => Check(services.All(service => service.AsyncDisposalFinished), "Shutdown did not dispose the retained clipboard writer."));
-Console.WriteLine("PASS application-owned clipboard writer preserves synthetic HTML across document replacement");
+Passed("application-owned clipboard writer preserves synthetic HTML across document replacement");
 
 Run(true, false, async (backend, services) =>
 {
@@ -875,13 +895,13 @@ Run(true, false, async (backend, services) =>
     var registered = await backend.Invoke("main", "desktop.shortcuts.register", "{\"key\":\"A\",\"modifiers\":\"Control\"}");
     var owner = services.Single();
     var close = backend.Invoke("main", "desktop.resource.close", Resource(registered.GetProperty("value").GetProperty("token").GetString()!));
-    await Until(() => owner.AsyncDisposalStarted);
+    await owner.DisposalStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
     Check(!close.IsCompleted && !owner.AsyncDisposalFinished && owner.RegisteredShortcut!.Disposed,
         "Resource close completed before native asynchronous cleanup.");
     backend.ServiceDisposalGate.SetResult();
     Check((await close).GetProperty("ok").GetBoolean() && owner.AsyncDisposalFinished, "Resource close did not await its own native cleanup result.");
 }, serviceFeatures: true);
-Console.WriteLine("PASS explicit resource close awaits native asynchronous disposal after synchronous detach");
+Passed("explicit resource close awaits native asynchronous disposal after synchronous detach");
 
 Task? stopRelease = null;
 Run(true, false, async (backend, services) =>
@@ -891,14 +911,14 @@ Run(true, false, async (backend, services) =>
     await backend.Invoke("main", "desktop.tray.create", "{\"tooltip\":\"Tray\"}");
     var registered = await backend.Invoke("main", "desktop.shortcuts.register", "{\"key\":\"A\",\"modifiers\":\"Control\"}");
     await backend.FireInvoke("main", "desktop.resource.close", Resource(registered.GetProperty("value").GetProperty("token").GetString()!));
-    await Until(() => services.Last().AsyncDisposalStarted);
+    await services.Last().DisposalStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
     await backend.Activate("main");
-    await Until(() => services.All(service => service.AsyncDisposalStarted));
+    await Task.WhenAll(services.Select(service => service.DisposalStarted.Task)).WaitAsync(TimeSpan.FromSeconds(30));
     stopRelease = ReleaseWhenStopping(backend, backend.ServiceDisposalGate, services);
 }, serviceFeatures: true, afterStop: (backend, services) => Check(backend.StopWasRequested && services.All(service => service.AsyncDisposalFinished),
     "Backend stop overtook removed/revoked native service cleanup."));
 stopRelease!.GetAwaiter().GetResult();
-Console.WriteLine("PASS navigation then immediate stop drains removed shortcut and revoked menu/tray cleanup");
+Passed("navigation then immediate stop drains removed shortcut and revoked menu/tray cleanup");
 
 var cleanupFailureObserved = false;
 Task? failureRelease = null;
@@ -912,7 +932,7 @@ try
         var registered = await backend.Invoke("main", "desktop.shortcuts.register", "{\"key\":\"A\",\"modifiers\":\"Control\"}");
         failedOwner = services.Single();
         await backend.FireInvoke("main", "desktop.resource.close", Resource(registered.GetProperty("value").GetProperty("token").GetString()!));
-        await Until(() => failedOwner.AsyncDisposalStarted);
+        await failedOwner.DisposalStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
         await backend.Activate("main");
         failureRelease = ReleaseWhenStopping(backend, backend.ServiceDisposalGate, services);
     }, serviceFeatures: true);
@@ -921,7 +941,7 @@ catch (InvalidOperationException error) when (error.ToString().Contains("synthet
 { cleanupFailureObserved = true; }
 failureRelease!.GetAwaiter().GetResult();
 Check(cleanupFailureObserved && failedOwner!.AsyncDisposalFinished, "An already-removed native cleanup failure was lost at shutdown.");
-Console.WriteLine("PASS asynchronous cleanup failures remain observed and fail application shutdown");
+Passed("asynchronous cleanup failures remain observed and fail application shutdown");
 
 Run(true, false, async (backend, services) =>
 {
@@ -934,7 +954,7 @@ Run(true, false, async (backend, services) =>
         var registered = await backend.Invoke("main", "desktop.shortcuts.register", "{\"key\":\"" + key + "\",\"modifiers\":\"" + modifier + "\"}");
         Check(registered.GetProperty("ok").GetBoolean(), "An in-bound native service owner was rejected.");
         closing.Add(backend.Invoke("main", "desktop.resource.close", Resource(registered.GetProperty("value").GetProperty("token").GetString()!)));
-        await Until(() => services.Last().AsyncDisposalStarted);
+        await services.Last().DisposalStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
     }
     var excess = await backend.Invoke("main", "desktop.shortcuts.register", "{\"key\":\"A\",\"modifiers\":\"Control\"}");
     Check(!excess.GetProperty("ok").GetBoolean() && services.Count == 128 && closing.All(task => !task.IsCompleted),
@@ -944,7 +964,7 @@ Run(true, false, async (backend, services) =>
     Check((await backend.Invoke("main", "desktop.shortcuts.register", "{\"key\":\"A\",\"modifiers\":\"Control\"}")).GetProperty("ok").GetBoolean()
         && services.Count == 129, "Completed cleanup retained admission slots.");
 }, serviceFeatures: true);
-Console.WriteLine("PASS pending asynchronous cleanup retains bounded native service admission until terminal completion");
+Passed("pending asynchronous cleanup retains bounded native service admission until terminal completion");
 var detachFailureObserved = false;
 try
 {
@@ -956,7 +976,7 @@ try
         var registered = await backend.Invoke("main", "desktop.shortcuts.register", "{\"key\":\"A\",\"modifiers\":\"Control\"}");
         var owner = services.Single();
         var close = backend.Invoke("main", "desktop.resource.close", Resource(registered.GetProperty("value").GetProperty("token").GetString()!));
-        await Until(() => owner.AsyncDisposalStarted);
+        await owner.DisposalStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
         Check(!close.IsCompleted, "A synchronous native detach failure bypassed asynchronous resource cleanup.");
         backend.ServiceDisposalGate.SetResult();
         Check(!(await close).GetProperty("ok").GetBoolean() && owner.AsyncDisposalFinished,
@@ -967,7 +987,7 @@ catch (InvalidOperationException error) when (error.ToString().Contains("synthet
     && error.ToString().Contains("synthetic deferred service failure", StringComparison.Ordinal))
 { detachFailureObserved = true; }
 Check(detachFailureObserved, "Shutdown lost synchronous detach or asynchronous native cleanup failure.");
-Console.WriteLine("PASS failed resource detachment still awaits cleanup and preserves both failures for shutdown");
+Passed("failed resource detachment still awaits cleanup and preserves both failures for shutdown");
 
 Task? rejectedRelease = null;
 FakeServices? rejectedOwner = null;
@@ -981,11 +1001,11 @@ try
         backend.ServiceDisposalGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
         backend.ServiceDisposalFailure = new InvalidOperationException("synthetic rejected service cleanup failure");
         await backend.FireInvoke("main", "desktop.shortcuts.register", "{\"key\":\"A\",\"modifiers\":\"Control\"}");
-        await Until(() => services.Count == 1 && services[0].RegisteredShortcut is not null);
+        await backend.AfterUiTurn(() => services.Count == 1 && services[0].RegisteredShortcut is not null);
         rejectedOwner = services.Single();
         await backend.Activate("main");
         backend.ShortcutRegistrationGate.SetResult();
-        await Until(() => rejectedOwner.AsyncDisposalStarted);
+        await rejectedOwner.DisposalStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
         Check(!rejectedOwner.AsyncDisposalFinished && rejectedOwner.RegisteredShortcut!.Disposed,
             "Rejected registration skipped native detach or deferred cleanup.");
         rejectedRelease = ReleaseWhenStopping(backend, backend.ServiceDisposalGate, services);
@@ -996,7 +1016,7 @@ catch (InvalidOperationException error) when (error.ToString().Contains("synthet
 { rejectedFailureObserved = true; }
 rejectedRelease!.GetAwaiter().GetResult();
 Check(rejectedFailureObserved && rejectedOwner!.AsyncDisposalFinished, "Rejected native registration cleanup was not drained before shutdown.");
-Console.WriteLine("PASS revoked registration detachment failures cannot bypass deferred service cleanup");
+Passed("revoked registration detachment failures cannot bypass deferred service cleanup");
 
 Run(true, false, async (backend, services) =>
 {
@@ -1018,7 +1038,7 @@ Run(true, false, async (backend, services) =>
     Check((await backend.Invoke("other", "desktop.clipboard.readHtml", "{}")).GetProperty("value").GetString() == "committed synthetic HTML",
         "A failed capability query discarded the committed synthetic selection.");
 }, serviceFeatures: true, afterStop: (_, services) => Check(services.All(service => service.AsyncDisposalFinished), "A capabilities failure left native service cleanup unfinished."));
-Console.WriteLine("PASS clipboard capabilities failures release only new owners and preserve the established writer");
+Passed("clipboard capabilities failures release only new owners and preserve the established writer");
 Run(true, false, async (backend, services) =>
 {
     async Task<string> PathCall(string endpoint, string arguments)
@@ -1042,7 +1062,7 @@ Run(true, false, async (backend, services) =>
     Check(!(await backend.Invoke("main", "desktop.path.join", "{\"paths\":[" + string.Join(',', Enumerable.Repeat("\"a\"", 65)) + "]}")).GetProperty("ok").GetBoolean(), "Unbounded path segments were admitted.");
     Check(services.Count == 0, "Pure path syntax created a native service or implied file access.");
 });
-Console.WriteLine("PASS pure host path operations preserve lexical and stable-base semantics without filesystem authority");
+Passed("pure host path operations preserve lexical and stable-base semantics without filesystem authority");
 
 Run(true, false, async (backend, services) =>
 {
@@ -1058,7 +1078,7 @@ Run(true, false, async (backend, services) =>
         && owner.Driver.Attachments.Single().Menu.Items.Single().Options.Action == MenuAction.Copy, "An unsupported native action changed the committed menu.");
     Check(!(await backend.Invoke("main", "desktop.menu.create", "{\"items\":[{\"id\":\"separator\",\"separator\":true,\"action\":\"Copy\"}]}")).GetProperty("ok").GetBoolean(), "A separator silently discarded a native action.");
 });
-Console.WriteLine("PASS native menu actions advertise support and reject unsupported changes transactionally");
+Passed("native menu actions advertise support and reject unsupported changes transactionally");
 
 Run(true, false, async (backend, services) =>
 {
@@ -1072,7 +1092,7 @@ Run(true, false, async (backend, services) =>
     await owner.DisposalFinished.WaitAsync(TimeSpan.FromSeconds(5));
     Check(owner.Disposed && owner.Driver.Attachments.Count == 0, "Navigation retained a document-owned application menu.");
 }, applicationMenu: true);
-Console.WriteLine("PASS application menu placement requires explicit source authority and detaches on navigation");
+Passed("application menu placement requires explicit source authority and detaches on navigation");
 Run(true, false, async (backend, services) =>
 {
     var created = await backend.Invoke("main", "desktop.menu.create", "{\"items\":[{\"id\":\"file\",\"text\":\"File\",\"children\":[{\"id\":\"a\",\"text\":\"A\"},{\"id\":\"b\",\"text\":\"B\"}]},{\"id\":\"help\",\"text\":\"Help\"}]}");
@@ -1100,7 +1120,7 @@ Run(true, false, async (backend, services) =>
     await owner.DisposalFinished.WaitAsync(TimeSpan.FromSeconds(5));
     Check(owner.Disposed && owner.Menus.RetainedNodeCount == 0, "Navigation retained structural menu owners.");
 });
-Console.WriteLine("PASS menu insert/remove/reorder/replacement enforce ownership, native rollback and bounded live graphs");
+Passed("menu insert/remove/reorder/replacement enforce ownership, native rollback and bounded live graphs");
 
 Run(true, false, async (backend, services) =>
 {
@@ -1111,32 +1131,30 @@ Run(true, false, async (backend, services) =>
     await backend.Invoke("main", "desktop.menu.attach", Resource(token));
     await backend.Invoke("main", "desktop.menu.popup", Resource(token));
     var oldId = driver.Popup!.Items.Single().Id;
+    var listeners = owner.Menus.ActivationSubscriberCount;
     await backend.OpenStream("main", "desktop.menu.events", Resource(token));
+    await backend.AfterUiTurn(() => owner.Menus.ActivationSubscriberCount == listeners + 1);
     var replace = "{\"token\":\"" + token + "\",\"items\":[{\"id\":\"same\",\"text\":\"New\"}]}";
     Check((await backend.Invoke("main", "desktop.menu.setItems", replace)).GetProperty("ok").GetBoolean() && owner.Menus.RetainedNodeCount == 2, "An active popup did not retain its exact prior node.");
     Check(!(await backend.Invoke("main", "desktop.menu.setItems", replace)).GetProperty("ok").GetBoolean() && owner.Menus.RetainedNodeCount == 2, "A pinned graph admitted an unbounded second retirement.");
-    var before = backend.EventItems;
     var currentId = owner.Driver.Attachments.Single().Menu.Items.Single().Id;
     Check(owner.Driver.Attachments.Single().Menu.Items.Single().Options.Enabled, "Replacement menu Enabled did not retain its default.");
-    var activationDeadline = Stopwatch.StartNew();
-    while (backend.EventItems == before && activationDeadline.Elapsed < TimeSpan.FromSeconds(5))
-    {
-        await backend.OnUi(() => owner.Driver.Activate!(currentId));
-        await Task.Delay(5);
-    }
-    Check(backend.EventItems > before, "Current native activation did not reach its subscription.");
-    before = backend.EventItems;
+    await backend.OnUi(() => owner.Driver.Activate!(currentId));
+    Check((await backend.NextItem()).GetProperty("itemId").GetString() == "same", "Missing current activation.");
+    // A retired native item can still activate while its popup is pinned. Only the current
+    // graph may publish to the guest. A distinct following item fences this stream's FIFO.
     await backend.OnUi(() => owner.Driver.Activate!(oldId));
-    await backend.OnUi(() => { });
-    Check(backend.EventItems == before, "A stale popup activation matched a reused logical guest ID.");
     await backend.OnUi(driver.ClosePopup);
-    Check((await backend.Invoke("main", "desktop.menu.setItems", replace)).GetProperty("ok").GetBoolean() && owner.Menus.RetainedNodeCount == 1, "Closed popup references could not be reclaimed on retry.");
+    var final = replace.Replace("\"same\"", "\"sentinel\"", StringComparison.Ordinal);
+    Check((await backend.Invoke("main", "desktop.menu.setItems", final)).GetProperty("ok").GetBoolean() && owner.Menus.RetainedNodeCount == 1, "Closed popup references could not be reclaimed on retry.");
+    await backend.OnUi(() => owner.Driver.Activate!(owner.Driver.Attachments.Single().Menu.Items.Single().Id));
+    Check((await backend.NextItem()).GetProperty("itemId").GetString() == "sentinel", "A stale popup activation matched a reused logical guest ID.");
     await backend.Invoke("main", "desktop.menu.popup", Resource(token));
     await backend.Activate("main");
     await owner.DisposalFinished.WaitAsync(TimeSpan.FromSeconds(5));
     Check(driver.PopupClosed && owner.Menus.RetainedNodeCount == 0 && owner.Menus.NativeReferenceCount == 0, "Navigation failed to close native popup pins and both graphs.");
 });
-Console.WriteLine("PASS popup-pinned retirement stays bounded and stale native identities cannot activate replacement IDs");
+Passed("popup-pinned retirement stays bounded and stale native identities cannot activate replacement IDs");
 
 Run(true, false, async (backend, services) =>
 {
@@ -1153,7 +1171,9 @@ Run(true, false, async (backend, services) =>
     Check(!(await backend.Invoke("main", "desktop.tray.setMenu", prefix + "\"items\":[{\"id\":\"bad\",\"text\":\"Native rejects\"}]}")).GetProperty("ok").GetBoolean()
         && ReferenceEquals(owner.Tray.Menu, previous) && owner.Menus.RetainedNodeCount == 1, "Failed native tray replacement changed its prior graph or leaked preparation.");
     Check(!(await backend.Invoke("other", "desktop.tray.setMenu", replacement)).GetProperty("ok").GetBoolean(), "Tray replacement crossed document ownership.");
+    var listeners = owner.Menus.ActivationSubscriberCount;
     await backend.OpenStream("main", "desktop.tray.menuEvents", Resource(token));
+    await backend.AfterUiTurn(() => owner.Menus.ActivationSubscriberCount == listeners + 1);
     Check((await backend.Invoke("main", "desktop.tray.setMenu", prefix + "\"items\":null}")).GetProperty("ok").GetBoolean()
         && owner.Tray.Menu is null && owner.Menus.RetainedNodeCount == 0 && owner.Menus.NativeReferenceCount == 0, "Removing a tray menu retained a native graph pin.");
     Check((await backend.Invoke("main", "desktop.tray.setMenu", replacement)).GetProperty("ok").GetBoolean(), "An empty tray could not receive a new graph.");
@@ -1161,7 +1181,7 @@ Run(true, false, async (backend, services) =>
     await owner.DisposalFinished.WaitAsync(TimeSpan.FromSeconds(5));
     Check(owner.Disposed && owner.Menus.RetainedNodeCount == 0 && owner.Menus.NativeReferenceCount == 0, "Navigation retained a replaced tray graph.");
 }, serviceFeatures: true);
-Console.WriteLine("PASS tray graphs replace, detach and recover transactionally without lifetime node accumulation");
+Passed("tray graphs replace, detach and recover transactionally without lifetime node accumulation");
 
 Run(true, false, async (backend, services) =>
 {
@@ -1180,7 +1200,7 @@ Run(true, false, async (backend, services) =>
     Check((await backend.Invoke("main", "desktop.menu.reorder", "{\"token\":\"" + token + "\",\"itemIds\":[\"current\"]}")).GetProperty("ok").GetBoolean(), "A completed popup retirement could not be reclaimed.");
     Check((await backend.Invoke("main", "desktop.image.create", large)).GetProperty("ok").GetBoolean(), "Reclaimed graph pixels retained their document quota charge.");
 });
-Console.WriteLine("PASS retired popup graph pixels remain charged until exact native pin reclamation");
+Passed("retired popup graph pixels remain charged until exact native pin reclamation");
 Run(true, false, async (backend, services) =>
 {
     var first = (await backend.Invoke("main", "desktop.menu.create", "{\"items\":[{\"id\":\"first\"}]}" )).GetProperty("value").GetProperty("token").GetString()!;
@@ -1201,7 +1221,7 @@ Run(true, false, async (backend, services) =>
     var third = (await backend.Invoke("main", "desktop.menu.create", "{\"items\":[{\"id\":\"third\"}]}" )).GetProperty("value").GetProperty("token").GetString()!;
     Check((await backend.Invoke("main", "desktop.menu.attachApplication", Resource(third))).GetProperty("ok").GetBoolean(), "Navigation retained a stale application attachment claim.");
 }, applicationMenu: true);
-Console.WriteLine("PASS independent menu resources share exclusive exact-window and application attachment authority");
+Passed("independent menu resources share exclusive exact-window and application attachment authority");
 Run(true, false, async (backend, services) =>
 {
     var baseline = await backend.Invoke("main", "desktop.notifications.send", "{\"title\":\"Title\",\"body\":\"Body\"}");
@@ -1225,7 +1245,7 @@ Run(true, false, async (backend, services) =>
         Check(!(await backend.Invoke("main", "desktop.notifications.send", "{\"title\":\"Title\",\"body\":\"Body\"," + suffix + "}")).GetProperty("ok").GetBoolean(), "An invalid notification option reached submission.");
     Check(services.Sum(service => service.NotificationSubmissionCount) == submitted && services.Count == 1 && !services.Single().Disposed, "Rejected notification options changed submission ownership or disposed its retained presentation owner.");
 }, serviceFeatures: true, afterStop: (_, services) => Check(services.All(service => service.AsyncDisposalFinished), "Shutdown retained a notification presentation owner."));
-Console.WriteLine("PASS notification sound/presentation defaults, bounded theme names and strict option shapes preserve host identity");
+Passed("notification sound/presentation defaults, bounded theme names and strict option shapes preserve host identity");
 
 Run(true, false, async (backend, services) =>
 {
@@ -1241,7 +1261,7 @@ Run(true, false, async (backend, services) =>
     Check(!(await backend.Invoke("main", "desktop.notifications.send", arguments)).GetProperty("ok").GetBoolean(), "A closed image token still supplied a notification icon.");
     Check(services.Sum(service => service.NotificationSubmissionCount) == submitted && services.Count == 1 && !services.Single().Disposed, "Failed image ownership/size validation submitted a notification or revoked its presentation owner.");
 }, serviceFeatures: true, afterStop: (_, services) => Check(services.All(service => service.AsyncDisposalFinished), "Shutdown retained a notification pixel-icon service."));
-Console.WriteLine("PASS notification pixel icons require current opaque image ownership and 256-pixel dimension bounds");
+Passed("notification pixel icons require current opaque image ownership and 256-pixel dimension bounds");
 
 Task? notificationStopRelease = null;
 Run(true, false, async (backend, services) =>
@@ -1267,7 +1287,7 @@ Run(true, false, async (backend, services) =>
 }, serviceFeatures: true, afterStop: (backend, services) => Check(backend.StopWasRequested && services.All(service => service.AsyncDisposalFinished),
     "Backend pump shutdown overtook retained notification service disposal."));
 notificationStopRelease!.GetAwaiter().GetResult();
-Console.WriteLine("PASS delayed foreground notification delivery survives receipt, unrelated cleanup and navigation with one shutdown-drained host owner");
+Passed("delayed foreground notification delivery survives receipt, unrelated cleanup and navigation with one shutdown-drained host owner");
 
 Run(true, false, async (backend, services) =>
 {
@@ -1284,7 +1304,7 @@ Run(true, false, async (backend, services) =>
     await backend.OnUi(() => Check(owner.DeliverForegroundNotification() == NotificationForegroundPresentation.Banner,
         "A later capability failure destroyed a previously queued foreground delivery."));
 }, serviceFeatures: true, afterStop: (_, services) => Check(services.All(service => service.AsyncDisposalFinished), "Notification capability errors leaked services beyond shutdown."));
-Console.WriteLine("PASS notification capability failures release only new owners and preserve previously queued delivery");
+Passed("notification capability failures release only new owners and preserve previously queued delivery");
 Run(true, true, async (backend, _) =>
 {
     backend.SupportsWindowFocusPolicy = false;
@@ -1311,7 +1331,7 @@ Run(true, true, async (backend, _) =>
     Check((await backend.Invoke("main", "desktop.webview.create", focusedChild.Replace("focus-child", "explicit-focus-child", StringComparison.Ordinal))).GetProperty("ok").GetBoolean()
         && parent.LastChildInitiallyFocused, "Explicit child initial focus did not reach the eligible-parent backend contract.");
 });
-Console.WriteLine("PASS guest focus creation preserves startup defaults, explicit child entry and unsupported-policy rollback");
+Passed("guest focus creation preserves startup defaults, explicit child entry and unsupported-policy rollback");
 
 Run(true, false, async (backend, _) =>
 {
@@ -1332,7 +1352,7 @@ Run(true, false, async (backend, _) =>
     Check(info.GetProperty("snapshot").GetProperty("focusable").ValueKind == JsonValueKind.Null, "Unknown native focusability was coerced into a boolean.");
     Check(!(await backend.Invoke("main", "desktop.window.focusable", "{\"value\":1}")).GetProperty("ok").GetBoolean(), "A nonboolean focusability argument was accepted.");
 });
-Console.WriteLine("PASS guest focusability mutations require scoped capability authority and preserve nullable native observation");
+Passed("guest focusability mutations require scoped capability authority and preserve nullable native observation");
 
 Run(true, false, async (backend, _) =>
 {
@@ -1345,7 +1365,7 @@ Run(true, false, async (backend, _) =>
     await host.MutationFinished.Task.WaitAsync(TimeSpan.FromSeconds(5));
     Check(host.FocusableMutations == 0 && host.ObservedFocusable == true, "A retired caller document changed focusability on a later native turn.");
 });
-Console.WriteLine("PASS queued focusability rechecks the exact caller document at final native admission");
+Passed("queued focusability rechecks the exact caller document at final native admission");
 
 Run(true, true, async (backend, _) =>
 {
@@ -1362,7 +1382,7 @@ Run(true, true, async (backend, _) =>
     Check((await backend.Invoke("main", "desktop.window.focusable", "{\"windowId\":\"other\",\"value\":false}")).GetProperty("ok").GetBoolean()
         && replacement.ObservedFocusable == false, "Fresh authorized work could not resolve the replacement window.");
 });
-Console.WriteLine("PASS focusability target ownership rejects closed exact objects and permits freshly resolved authorized replacements");
+Passed("focusability target ownership rejects closed exact objects and permits freshly resolved authorized replacements");
 Run(true, false, async (backend, services) =>
 {
     var image = await AllocateImage(backend, 4);
@@ -1389,7 +1409,7 @@ Run(true, false, async (backend, services) =>
     await backend.Invoke("main", "desktop.resource.close", Resource(image));
     Check(metadata.Icon is { Width: 1, Height: 1 } && metadata.Icon.Pixels.Length == 4, "Closing the image token invalidated retained About metadata pixels.");
 });
-Console.WriteLine("PASS About metadata, immutable authors, owned icon aliases and additional semantic roles project without automatic presentation");
+Passed("About metadata, immutable authors, owned icon aliases and additional semantic roles project without automatic presentation");
 
 Run(true, false, async (backend, services) =>
 {
@@ -1410,7 +1430,7 @@ Run(true, false, async (backend, services) =>
         Check(!(await backend.Invoke("main", "desktop.menu.create", "{\"items\":[" + item + "]}")).GetProperty("ok").GetBoolean(), "A non-About leaf silently accepted About metadata.");
     Check(services.All(service => service.AsyncDisposalFinished && service.Menus.RetainedNodeCount == 0), "Failed About preparation retained native owners or graph nodes.");
 });
-Console.WriteLine("PASS About strict DTOs and shared metadata limits reject forged ownership, raw native data and non-About placements");
+Passed("About strict DTOs and shared metadata limits reject forged ownership, raw native data and non-About placements");
 
 Run(true, false, async (backend, services) =>
 {
@@ -1446,7 +1466,7 @@ Run(true, false, async (backend, services) =>
     await AllocateImage(backend, 4);
     Check(!(await backend.Invoke("main", "desktop.image.create", ImageArgs(4))).GetProperty("ok").GetBoolean(), "Closing the native About pin refunded pixel quota more than once.");
 });
-Console.WriteLine("PASS same-node About replacement keeps exact popup-to-panel pixels charged through rollback, token close and native panel release");
+Passed("same-node About replacement keeps exact popup-to-panel pixels charged through rollback, token close and native panel release");
 
 Run(true, false, async (backend, services) =>
 {
@@ -1466,7 +1486,7 @@ Run(true, false, async (backend, services) =>
     var closing = await backend.StartInvoke("main", "desktop.resource.close", Resource(token));
     try
     {
-        await Until(() => owner.AsyncDisposalStarted);
+        await owner.DisposalStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
         await backend.Cancel("main", closing.Id);
         Check(!owner.Disposed && owner.Driver.PresentedAbout?.Icon is not null, "The deferred native cleanup fixture discarded its payload before terminal completion.");
         Check(!(await backend.Invoke("main", "desktop.resource.close", Resource(token))).GetProperty("ok").GetBoolean(), "A duplicate close succeeded while its native payload was pending.");
@@ -1482,7 +1502,7 @@ Run(true, false, async (backend, services) =>
     Check(!(await backend.Invoke("main", "desktop.resource.close", Resource(token))).GetProperty("ok").GetBoolean()
         && !(await backend.Invoke("main", "desktop.image.create", ImageArgs(4))).GetProperty("ok").GetBoolean(), "Repeated removal refunded quota twice or left a negative pending charge.");
 });
-Console.WriteLine("PASS cancelled fire-and-forget close keeps active pixel budget until native About cleanup terminal and refunds exactly once");
+Passed("cancelled fire-and-forget close keeps active pixel budget until native About cleanup terminal and refunds exactly once");
 
 var failedPixelCleanupObserved = false;
 try
@@ -1501,7 +1521,7 @@ try
         var close = backend.Invoke("main", "desktop.resource.close", Resource(token));
         try
         {
-            await Until(() => owner.AsyncDisposalStarted);
+            await owner.DisposalStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
             Check(!(await backend.Invoke("main", "desktop.image.create", ImageArgs(4))).GetProperty("ok").GetBoolean(), "A pending cleanup failure released its payload charge before native termination.");
         }
         finally { nativeCleanup.TrySetResult(); }
@@ -1512,8 +1532,14 @@ try
 }
 catch (InvalidOperationException error) when (error.ToString().Contains("synthetic About native cleanup failure", StringComparison.Ordinal)) { failedPixelCleanupObserved = true; }
 Check(failedPixelCleanupObserved, "Removed payload cleanup errors disappeared before application shutdown.");
-Console.WriteLine("PASS native cleanup failure preserves pending pixel charge until terminal and remains observable at shutdown");
-Console.WriteLine("PASS 72 desktop guest binding checks (headless managed/native-AOT consumer)");
+Passed("native cleanup failure preserves pending pixel charge until terminal and remains observable at shutdown");
+Console.WriteLine($"PASS {groups} desktop guest binding groups (headless managed/native-AOT consumer)");
+
+void Passed(string name)
+{
+    groups++;
+    Console.WriteLine("PASS " + name);
+}
 
 static string Resource(string token) => "{\"token\":\"" + token + "\"}";
 static string ImageArgs(int bytes) => "{\"width\":1,\"height\":" + (bytes / 4) + ",\"rgba\":\"" + Convert.ToBase64String(new byte[bytes]) + "\"}";
@@ -1537,17 +1563,14 @@ static int Delivered(JsonElement response)
     return response.GetProperty("value").GetProperty("delivered").GetInt32();
 }
 static void Check(bool value, string message) { if (!value) throw new InvalidOperationException(message); }
-static async Task Until(Func<bool> condition)
-{
-    var timeout = Stopwatch.StartNew();
-    while (!condition() && timeout.Elapsed < TimeSpan.FromSeconds(5)) await Task.Delay(1);
-    Check(condition(), "An asynchronous resource lifetime transition did not complete.");
-}
 static async Task ReleaseWhenStopping(TestBackend backend, TaskCompletionSource gate, List<FakeServices> services)
 {
     try
     {
-        await Until(() => backend.Session.State == DesktopSessionState.Stopping);
+        var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = backend.Session.StoppingToken.Register(() => stopping.TrySetResult());
+        await stopping.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        Check(backend.Session.State == DesktopSessionState.Stopping, "Cleanup must still be pending during shutdown.");
         Check(!backend.StopWasRequested && services.All(service => !service.AsyncDisposalFinished), "Native pump stop preceded pending cleanup completion.");
     }
     finally { gate.TrySetResult(); }
@@ -1601,6 +1624,7 @@ static void Run(bool grant, bool crossWindow, Func<TestBackend, List<FakeService
     app.Run(async session =>
     {
         backend.Session = session;
+        backend.Bindings = bindings;
         await session.CreateWindowAsync(new() { Id = "main" });
         await session.CreateWindowAsync(new() { Id = "other" });
         await backend.Activate("main"); await backend.Activate("other");
@@ -1621,6 +1645,7 @@ sealed class TestBackend : IDesktopBackend, IDesktopEnvironmentHost, IDisposable
     private int nextId;
     public Dictionary<string, TestWindow> Hosts { get; } = new(StringComparer.Ordinal);
     public DesktopSession Session { get; set; } = null!;
+    public DesktopGuestBindings Bindings { get; set; } = null!;
     public TestWindow? LastChild { get; private set; }
     public TaskCompletionSource? ShortcutRegistrationGate { get; set; }
     public TaskCompletionSource? ServiceDisposalGate { get; set; }
@@ -1633,7 +1658,21 @@ sealed class TestBackend : IDesktopBackend, IDesktopEnvironmentHost, IDisposable
     public int NativeWindowCreates { get; private set; }
     public WindowOptions? LastWindowOptions { get; private set; }
     public WebViewOptions? LastWindowWebOptions { get; private set; }
-    public int EventItems;
+    private readonly System.Threading.Channels.Channel<JsonElement> events = System.Threading.Channels.Channel.CreateUnbounded<JsonElement>();
+    public Task<JsonElement> NextItem() => events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30));
+
+    // Observe fake state on its owner thread, once at registration and after each UI turn.
+    private readonly List<(Func<bool> Condition, TaskCompletionSource Ready)> observers = [];
+    public async Task AfterUiTurn(Func<bool> condition)
+    {
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await OnUi(() =>
+        {
+            if (condition()) ready.SetResult();
+            else observers.Add((condition, ready));
+        });
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(30));
+    }
     public bool Visible { get; private set; } = true;
     public DesktopCapabilities EnvironmentCapabilities { get; set; } = DesktopCapabilities.Monitors | DesktopCapabilities.ApplicationVisibility
         | DesktopCapabilities.CurrentMonitor | DesktopCapabilities.MonitorFromPoint;
@@ -1654,10 +1693,18 @@ sealed class TestBackend : IDesktopBackend, IDesktopEnvironmentHost, IDisposable
     {
         dispatcher = new QueuedUiDispatcher(() => wake.Set());
         context.Start(dispatcher, new Uri("https://netwiv.localhost/"));
-        var timeout = Stopwatch.StartNew();
-        while (!stopped && timeout.Elapsed < TimeSpan.FromSeconds(60))
-        { wake.WaitOne(20); dispatcher.Drain(); }
-        if (!stopped) throw new TimeoutException("The test backend failed to stop.");
+        while (!stopped)
+        {
+            if (!wake.WaitOne(TimeSpan.FromSeconds(30))) throw new TimeoutException("No UI wake or stop request.");
+            dispatcher.Drain();
+            for (var i = observers.Count - 1; i >= 0; i--)
+            {
+                var observer = observers[i];
+                if (!observer.Condition()) continue;
+                observers.RemoveAt(i);
+                observer.Ready.SetResult();
+            }
+        }
         context.Stopping(); context.Stopped();
     }
     public ValueTask<IWindowHost> CreateWindowAsync(WindowOptions window, WebViewOptions webView, WebViewCallbacks callbacks,
@@ -1770,13 +1817,13 @@ sealed class TestBackend : IDesktopBackend, IDesktopEnvironmentHost, IDisposable
             if (kind == "stream-item")
             {
                 if (root.TryGetProperty("data", out var data)) binary[id].AddRange(Convert.FromBase64String(data.GetString()!));
-                else Interlocked.Increment(ref EventItems);
+                else if (!eventStreams.ContainsKey(id)) events.Writer.TryWrite(root.GetProperty("value").Clone());
                 if (eventStreams.TryGetValue(id, out var stream))
                 {
                     var frame = root.GetProperty("value");
-                    if (frame.ValueKind == JsonValueKind.String) stream.Items.Enqueue(frame.Clone());
+                    if (frame.ValueKind == JsonValueKind.String) stream.Publish(frame.Clone());
                     else if (frame.GetProperty("kind").GetString() == "Ready") stream.Ready.TrySetResult();
-                    else stream.Items.Enqueue(frame.GetProperty("event").Clone());
+                    else stream.Publish(frame.GetProperty("event").Clone());
                 }
             }
             if (kind == "stream-end" && eventStreams.TryGetValue(id, out var ended)) ended.Terminal.TrySetResult(root.Clone());
@@ -1793,17 +1840,10 @@ sealed class TestEventStream(string id, TestWindow host)
     public TestWindow Host { get; } = host;
     public TaskCompletionSource Ready { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public TaskCompletionSource<JsonElement> Terminal { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    public ConcurrentQueue<JsonElement> Items { get; } = new();
-    public async Task<JsonElement> Read()
-    {
-        var timeout = Stopwatch.StartNew();
-        while (timeout.Elapsed < TimeSpan.FromSeconds(5))
-        {
-            if (Items.TryDequeue(out var item)) return item;
-            await Task.Delay(1);
-        }
-        throw new TimeoutException("The expected event was not delivered.");
-    }
+    private readonly System.Threading.Channels.Channel<JsonElement> items = System.Threading.Channels.Channel.CreateUnbounded<JsonElement>();
+    public bool IsEmpty => !items.Reader.TryPeek(out _);
+    public void Publish(JsonElement item) => items.Writer.TryWrite(item);
+    public Task<JsonElement> Read() => items.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30));
 }
 
 sealed class TestConfinement : ICursorConfinement
@@ -1887,6 +1927,7 @@ sealed class TestWindow(WebViewCallbacks callbacks, Action<string> receive) : IW
     public Uri? NavigatedTo { get; private set; }
     public IWindowHost Parent { get; private set; } = null!;
     public Action<TestWindow>? ChildCreated { get; init; }
+    public TaskCompletionSource ChildCreationStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public TaskCompletionSource? ChildCreationGate { get; set; }
     public TaskCompletionSource? MutationGate { get; set; }
     public TaskCompletionSource MutationQueued { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1945,7 +1986,7 @@ sealed class TestWindow(WebViewCallbacks callbacks, Action<string> receive) : IW
         var child = new TestWindow(childCallbacks, receive) { Parent = this, NativeDispatch = NativeDispatch, CommitChildDocuments = CommitChildDocuments };
         if (CommitChildDocuments) child.Activation = childCallbacks.CommitDocument(new Uri("https://netwiv.localhost/index.html"), Guid.NewGuid().ToString("N"));
         ChildCreated?.Invoke(child);
-        if (ChildCreationGate is { } gate) await gate.Task.ConfigureAwait(false);
+        if (ChildCreationGate is { } gate) { ChildCreationStarted.TrySetResult(); await gate.Task.ConfigureAwait(false); }
         return child;
     }
     public ValueTask EvaluateAsync(string script) => throw new NotSupportedException();
@@ -2104,7 +2145,8 @@ sealed class FakeServices : IDesktopServices
     public string GetDirectory(DesktopFolder folder, string? applicationId = null) { LastApplicationId = applicationId; return "synthetic/" + folder; }
     public TaskCompletionSource? DisposalGate { get; init; }
     public Exception? DisposalFailure { get; init; }
-    public bool AsyncDisposalStarted { get; private set; }
+    public TaskCompletionSource DisposalStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public bool AsyncDisposalStarted => DisposalStarted.Task.IsCompleted;
     // Disposed is set before the UI thread clears the menu dictionaries. Readers must wait for teardown.
     private readonly TaskCompletionSource disposalFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public Task DisposalFinished => disposalFinished.Task;
@@ -2119,7 +2161,7 @@ sealed class FakeServices : IDesktopServices
     public ValueTask DisposeAsync() => new(disposalCompletion ??= DisposeCoreAsync());
     private async Task DisposeCoreAsync()
     {
-        AsyncDisposalStarted = true;
+        DisposalStarted.TrySetResult();
         try
         {
             if (DisposalGate is { } gate) await gate.Task.ConfigureAwait(false);

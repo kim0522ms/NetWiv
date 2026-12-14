@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
@@ -243,8 +242,9 @@ static Task WatchGuestLifetime()
             && files.ActiveWatchCount == 0, "A guest watch selected an ungranted scope.");
         var item = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
         backend.StreamItemReceived = value => item.TrySetResult(value);
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var receiving = backend.StreamAsync(session, "files.watch", "{}");
-        await WaitUntilAsync(() => files.ActiveWatchCount == 1);
+        await files.WaitForWatchCountAsync(1, guard.Token);
         await File.WriteAllTextAsync(System.IO.Path.Combine(temporary.Path, "guest.bin"), "synthetic");
         var first = await item.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var value = first.GetProperty("value");
@@ -258,22 +258,15 @@ static Task WatchGuestLifetime()
 
         item = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var navigating = backend.StreamAsync(session, "files.watch", "{}");
-        await WaitUntilAsync(() => files.ActiveWatchCount == 1);
+        await files.WaitForWatchCountAsync(1, guard.Token);
         await File.WriteAllTextAsync(System.IO.Path.Combine(temporary.Path, "navigate.bin"), "synthetic");
         await item.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await backend.CommitNewDocumentAsync(session);
         await ThrowsAsync<OperationCanceledException>(() => navigating);
-        await WaitUntilAsync(() => files.ActiveWatchCount == 0);
+        await files.WaitForWatchCountAsync(0, guard.Token);
         await session.StopAsync();
     });
     return Task.CompletedTask;
-}
-
-static async Task WaitUntilAsync(Func<bool> condition)
-{
-    var timeout = Stopwatch.StartNew();
-    while (!condition() && timeout.Elapsed < TimeSpan.FromSeconds(5)) await Task.Delay(10);
-    Check(condition(), "The expected bounded resource transition did not complete.");
 }
 
 static async Task Store()
@@ -321,13 +314,20 @@ static async Task HttpRedirect()
 
 static async Task HttpTimeout()
 {
+    var prefix = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     await using var server = new LoopbackServer(async (_, stream, token) =>
     {
         await WriteAsync(stream, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nx", token);
+        prefix.SetResult();
         await Task.Delay(Timeout.InfiniteTimeSpan, token);
     });
-    using var client = new ScopedHttpClient([server.Origin], timeout: TimeSpan.FromMilliseconds(250));
-    await ThrowsAsync<OperationCanceledException>(() => client.SendAsync(HttpMethod.Get, server.Origin).WaitAsync(TimeSpan.FromSeconds(5)));
+    var deadline = new ManualDeadline();
+    using var client = deadline.Client(server.Origin);
+    var pending = client.SendAsync(HttpMethod.Get, server.Origin);
+    await prefix.Task.WaitAsync(TimeSpan.FromSeconds(30));
+    Check(!pending.IsCompleted, "An incomplete response body was accepted.");
+    deadline.Expire();
+    await ThrowsAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(30)));
 }
 
 static async Task HttpStreaming()
@@ -397,9 +397,12 @@ static async Task HttpResponseLifetime()
         await WriteAsync(stream, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nx", token);
         await ResponseDisconnected(stream, request.StartsWith("GET /idle ", StringComparison.Ordinal) ? idleClosed : ownerClosed, token);
     });
-    using (var client = new ScopedHttpClient([server.Origin], timeout: TimeSpan.FromMilliseconds(250)))
+    var deadline = new ManualDeadline();
+    using (var client = deadline.Client(server.Origin))
     await using (var response = await client.SendStreamingAsync(HttpMethod.Get, new(server.Origin, "/idle")))
     {
+        Check(!idleClosed.Task.IsCompleted, "Response closed before expiry.");
+        deadline.Expire();
         await idleClosed.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await ThrowsAsync<OperationCanceledException>(() => response.Body.ReadAsync(new byte[1]).AsTask());
     }
@@ -416,6 +419,8 @@ static async Task HttpResponseLifetime()
 
 static async Task HttpGuestStreaming()
 {
+    var expected = new byte[65536];
+    for (var i = 0; i < expected.Length; i++) expected[i] = (byte)(i % 251);
     var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var last = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -426,9 +431,9 @@ static async Task HttpGuestStreaming()
         if (request.StartsWith("GET /data ", StringComparison.Ordinal))
         {
             await first.Task.WaitAsync(token);
-            await stream.WriteAsync(new byte[32768], token);
+            await stream.WriteAsync(expected.AsMemory(0, 32768), token);
             await last.Task.WaitAsync(token);
-            await stream.WriteAsync(new byte[32768], token);
+            await stream.WriteAsync(expected.AsMemory(32768), token);
         }
         else await ResponseDisconnected(stream, request.StartsWith("GET /cancel ", StringComparison.Ordinal) ? cancelled : navigated, token);
     });
@@ -457,12 +462,13 @@ static async Task HttpGuestStreaming()
         var bodyItem = await body.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Check(bodyItem.GetProperty("value").GetProperty("data").GetBytesFromBase64().Length is > 0 and <= 32768 && !receiving.IsCompleted,
             "The first guest body item waited for EOF or exceeded the chunk bound.");
-        backend.AutoCredit = true;
         last.SetResult();
-        await backend.CreditAsync(session, bodyItem);
+        await backend.CreditAsync(session, bodyItem, resumeAutomatic: true);
         var complete = await receiving;
-        Check(complete.Where(item => item.TryGetProperty("value", out var value) && value.GetProperty("kind").GetString() == "body")
-            .Sum(item => item.GetProperty("value").GetProperty("data").GetBytesFromBase64().Length) == 65536, "Incremental guest body bytes were lost.");
+        Check(complete[^1].GetProperty("ok").GetBoolean(), "The HTTP stream ended with an error: " + complete[^1]);
+        var received = complete.Where(item => item.TryGetProperty("value", out var value) && value.GetProperty("kind").GetString() == "body")
+            .SelectMany(item => item.GetProperty("value").GetProperty("data").GetBytesFromBase64());
+        Check(received.SequenceEqual(expected), "Incremental guest body bytes were dropped, duplicated or reordered.");
 
         backend.AutoCredit = false;
         headers = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -624,8 +630,9 @@ static async Task SqliteLimits()
     using var files = new ScopedFileSystem(temporary.Path, FilePermissions.Read | FilePermissions.Write);
     await using var database = await SqliteDatabase.OpenAsync(files, "limits.sqlite", maximumRows: 2);
     await ThrowsAsync<IOException>(() => database.QueryAsync(new("SELECT 1 AS value UNION ALL SELECT 2 UNION ALL SELECT 3")));
-    using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
-    await ThrowsAsync<OperationCanceledException>(() => database.QueryAsync(new("WITH RECURSIVE sequence(value) AS (SELECT 0 UNION ALL SELECT value+1 FROM sequence WHERE value<100000000) SELECT sum(value) AS sum FROM sequence"), cancellation.Token));
+    using var cancellation = new CancellationTokenSource();
+    using (new SqliteProgress(database.NativeHandle, cancellation))
+        await ThrowsAsync<OperationCanceledException>(() => database.QueryAsync(new("WITH RECURSIVE sequence(value) AS (SELECT 0 UNION ALL SELECT value+1 FROM sequence WHERE value<1000) SELECT sum(value) AS sum FROM sequence"), cancellation.Token));
     Check((await database.QueryAsync(new("SELECT 42 AS value")))[0]["value"].Integer == 42, "Cancelled query poisoned the connection.");
 }
 
@@ -796,17 +803,21 @@ static async Task SharedStores()
 {
     using var temporary = new TempDirectory();
     using var files = new ScopedFileSystem(temporary.Path, FilePermissions.Read | FilePermissions.Write);
+    var interval = TimeSpan.FromMinutes(1);
+    var clock = new ManualTick(interval);
     await using var stores = new SharedJsonStores(new Dictionary<string, SharedStoreDefinition>
     {
-        ["settings"] = new(files, "state.json", Json("{\"initial\":1}"), TimeSpan.FromMilliseconds(20)),
+        ["settings"] = new(files, "state.json", Json("{\"initial\":1}"), interval),
         ["manual"] = new(files, "manual.json", Json("{}"))
-    });
+    }) { Clock = clock };
     await using var first = await stores.OpenAsync("settings");
     await using var second = await stores.OpenAsync("settings");
     await first.SetAsync("value", Json("42"));
     Check((await second.SnapshotAsync()).GetProperty("value").GetInt32() == 42, "Shared handles did not share state.");
-    var deadline = Stopwatch.StartNew();
-    while ((await first.StatusAsync()).Dirty && deadline.Elapsed < TimeSpan.FromSeconds(5)) await Task.Delay(10);
+    Check((await first.StatusAsync()).Dirty && !File.Exists(Path.Combine(temporary.Path, "state.json")), "Saved before a tick.");
+    var saved = first.NextAutosaveAsync();
+    clock.Fire();
+    await saved.WaitAsync(TimeSpan.FromSeconds(30));
     Check(!(await first.StatusAsync()).Dirty && File.Exists(System.IO.Path.Combine(temporary.Path, "state.json")), "Autosave did not flush its snapshot.");
     await first.DisposeAsync();
     await second.SetAsync("afterClose", Json("true"));
@@ -875,7 +886,7 @@ static Task LogOutputs()
     Check(File.ReadAllText(System.IO.Path.Combine(temporary.Path, "app.log")).Contains("\\nline", StringComparison.Ordinal), "Embedded newlines forged log records.");
     var delivered = false;
     var mixed = DesktopLogOutputs.Combine(_ => throw new IOException("synthetic"), _ => delivered = true);
-    Throws<AggregateException>(() => mixed(new(DateTimeOffset.UtcNow, DesktopLogLevel.Information, "test", "synthetic")));
+    Throws<AggregateException>(() => mixed(new(DateTimeOffset.UnixEpoch, DesktopLogLevel.Information, "test", "synthetic")));
     Check(delivered, "An output failure prevented another selected sink from receiving the entry.");
     return Task.CompletedTask;
 }
@@ -905,20 +916,23 @@ static async Task ConcurrentServiceDisposal()
     await Task.WhenAll(first, second);
 }
 
-static async Task SocketAdmission()
+static Task SocketAdmission()
 {
-    // Model the exact publication gap: one connected resource is published while its pending reservation still exists.
-    using var barrier = new Barrier(2);
-    var contender = Task.Run(() => { barrier.SignalAndWait(); return WebSocketPlugin.CapacityReached(1, 1, 1); });
-    barrier.SignalAndWait();
-    Check(await contender, "The publication gap admitted another connection above its limit.");
-    Check(WebSocketPlugin.CapacityReached(1, 0, 1) && !WebSocketPlugin.CapacityReached(0, 0, 1), "Ordinary socket admission bounds changed.");
+    foreach (var (published, pending, limit, full) in new[]
+    {
+        (0, 0, 1, false), (1, 0, 1, true), (0, 1, 1, true),
+        (1, 1, 1, true), (1, 1, 2, true), (1, 1, 3, false),
+        (int.MaxValue, 1, int.MaxValue, true)
+    })
+        Check(WebSocketPlugin.CapacityReached(published, pending, limit) == full,
+            $"Incorrect socket admission for {published} published, {pending} pending and limit {limit}.");
+    return Task.CompletedTask;
 }
 
 static async Task SynchronousFileDisposal()
 {
     using var temporary = new TempDirectory();
-    var context = new NonPumpingContext();
+    var context = new RecordingContext();
     var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var thread = new Thread(() =>
     {
@@ -939,14 +953,7 @@ static async Task SynchronousFileDisposal()
         finally { SynchronizationContext.SetSynchronizationContext(null); }
     }) { IsBackground = true };
     thread.Start();
-    try { await finished.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
-    catch (TimeoutException)
-    {
-        // Allow a broken implementation to release its synthetic handles before reporting failure.
-        var cleanup = Stopwatch.StartNew();
-        while (!finished.Task.IsCompleted && cleanup.Elapsed < TimeSpan.FromSeconds(5)) { context.Drain(); await Task.Delay(10); }
-        throw new InvalidOperationException("Synchronous file cleanup required the blocked UI queue.");
-    }
+    await finished.Task.WaitAsync(TimeSpan.FromSeconds(30));
     Check(thread.Join(TimeSpan.FromSeconds(5)), "The synthetic UI owner did not finish disposal.");
     Check(context.PostCount == 0, "File cleanup posted back to the UI context.");
 }
@@ -1088,8 +1095,17 @@ static async Task FileTransfers()
     using (var cancellation = new CancellationTokenSource())
         await ThrowsAsync<OperationCanceledException>(() => client.DownloadFileAsync(new(server.Origin, "/data"), files, "stable.bin",
             (value, token) => { if (value.Transferred != 0) cancellation.Cancel(); return ValueTask.CompletedTask; }, cancellation: cancellation.Token));
-    using (var stalled = new ScopedHttpClient([server.Origin], timeout: TimeSpan.FromMilliseconds(250)))
-        await ThrowsAsync<OperationCanceledException>(() => stalled.DownloadFileAsync(new(server.Origin, "/stall"), files, "stable.bin"));
+    var deadline = new ManualDeadline();
+    using (var stalled = deadline.Client(server.Origin))
+    {
+        var prefix = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var download = stalled.DownloadFileAsync(new(server.Origin, "/stall"), files, "stable.bin",
+            (value, _) => { if (value.Transferred > 0) prefix.TrySetResult(); return ValueTask.CompletedTask; });
+        await prefix.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        Check(!download.IsCompleted, "Partial body committed before the deadline.");
+        deadline.Expire();
+        await ThrowsAsync<OperationCanceledException>(() => download.WaitAsync(TimeSpan.FromSeconds(30)));
+    }
     using (var uploadCancellation = new CancellationTokenSource())
         await ThrowsAsync<OperationCanceledException>(() => client.UploadFileAsync(HttpMethod.Post, new(server.Origin, "/upload"), files, "download.bin",
             (value, token) => { if (value.Transferred != 0) uploadCancellation.Cancel(); return ValueTask.CompletedTask; }, cancellation: uploadCancellation.Token));
@@ -1271,6 +1287,20 @@ static async Task ThrowsAsync<T>(Func<Task> action) where T : Exception
     throw new InvalidOperationException("Expected " + typeof(T).Name);
 }
 
+internal sealed class ManualDeadline
+{
+    private CancellationTokenSource? pending;
+    internal ScopedHttpClient Client(Uri origin) => new([origin], timeout: TimeSpan.FromMinutes(3))
+    {
+        ScheduleTimeout = (source, timeout) =>
+        {
+            if (timeout != TimeSpan.FromMinutes(3) || pending is not null)
+                throw new InvalidOperationException("Unexpected HTTP operation deadline.");
+            pending = source;
+        }
+    };
+    internal void Expire() => (pending ?? throw new InvalidOperationException("Missing deadline.")).Cancel();
+}
 internal sealed record StoreState(int Counter);
 internal sealed class ResponseProbeStream(byte[] bytes) : MemoryStream(bytes, false)
 {
@@ -1289,13 +1319,16 @@ internal sealed class TempDirectory : IDisposable
 }
 internal sealed class OwnedService(List<string> events) : IDisposable { public void Dispose() => events.Add("disposed"); }
 internal sealed class ServiceCycle;
-internal sealed class NonPumpingContext : SynchronizationContext
+internal sealed class RecordingContext : SynchronizationContext
 {
-    private readonly System.Collections.Concurrent.ConcurrentQueue<(SendOrPostCallback Callback, object? State)> queued = new();
     private int posted;
     public int PostCount => Volatile.Read(ref posted);
-    public override void Post(SendOrPostCallback callback, object? state) { Interlocked.Increment(ref posted); queued.Enqueue((callback, state)); }
-    public void Drain() { while (queued.TryDequeue(out var work)) work.Callback(work.State); }
+    public override void Post(SendOrPostCallback callback, object? state)
+    {
+        Interlocked.Increment(ref posted);
+        // Let a regression release its handles; any captured continuation fails the assertion.
+        ThreadPool.QueueUserWorkItem(_ => callback(state));
+    }
 }
 internal sealed class SlowOwnedService : IAsyncDisposable
 {
@@ -1324,15 +1357,15 @@ internal sealed class NeverBackend : IDesktopBackend
 internal sealed class LifecycleBackend : IDesktopBackend
 {
     private readonly AutoResetEvent wake = new(false);
-    private bool stopping;
+    private volatile bool stopping;
     public void Run(DesktopBackendContext context)
     {
         var dispatcher = new QueuedUiDispatcher(() => wake.Set());
         context.Start(dispatcher, new("https://netwiv.localhost/"));
         while (!stopping)
         {
+            if (!wake.WaitOne(TimeSpan.FromSeconds(30))) throw new TimeoutException("No lifecycle UI wake.");
             dispatcher.Drain();
-            wake.WaitOne(20);
         }
         context.Stopping();
     }
@@ -1403,7 +1436,7 @@ internal sealed class GuestBackend : IDesktopBackend, IWindowHost, IWebViewHost
     private readonly Dictionary<string, List<JsonElement>> messages = [];
     private WebViewCallbacks callbacks = null!;
     private DocumentActivation activation = null!;
-    private bool stopping;
+    private volatile bool stopping;
     private static readonly Uri Local = new("https://netwiv.localhost/");
     public int InitialCredits { get; init; } = 4;
     public bool AutoCredit { get; set; } = true;
@@ -1413,9 +1446,11 @@ internal sealed class GuestBackend : IDesktopBackend, IWindowHost, IWebViewHost
     {
         var dispatcher = new QueuedUiDispatcher(() => wake.Set());
         context.Start(dispatcher, Local);
-        var timeout = Stopwatch.StartNew();
-        while (!stopping && timeout.Elapsed < TimeSpan.FromSeconds(20)) { dispatcher.Drain(); wake.WaitOne(10); }
-        if (!stopping) throw new InvalidOperationException("The portable guest test timed out.");
+        while (!stopping)
+        {
+            if (!wake.WaitOne(TimeSpan.FromSeconds(30))) throw new TimeoutException("No UI wake or stop request.");
+            dispatcher.Drain();
+        }
         context.Stopping();
     }
     public void RequestStop() { stopping = true; wake.Set(); }
@@ -1436,8 +1471,14 @@ internal sealed class GuestBackend : IDesktopBackend, IWindowHost, IWebViewHost
         messages.Clear();
         return true;
     });
-    public async Task CreditAsync(DesktopSession session, JsonElement item) => await session.Dispatcher.InvokeAsync(() =>
-    { Control("credit", item); return true; });
+    public async Task CreditAsync(DesktopSession session, JsonElement item, bool resumeAutomatic = false) =>
+        await session.Dispatcher.InvokeAsync(() =>
+        {
+            // Switch modes only after the previous delivery has returned. Never acknowledge it twice.
+            AutoCredit = resumeAutomatic;
+            Control("credit", item);
+            return true;
+        });
     public async Task CancelAsync(DesktopSession session, JsonElement item) => await session.Dispatcher.InvokeAsync(() =>
     { Control("cancel", item); return true; });
     private void Control(string type, JsonElement item) => callbacks.MessageReceived(new("{\"version\":1,\"type\":\"" + type + "\",\"id\":\"" + item.GetProperty("id").GetString()

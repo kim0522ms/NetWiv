@@ -22,7 +22,7 @@ internal static class BackendInvocationTests
         using var f = new Fixture(p => p.AllowBackend("relay", "echo"));
         var grant = f.Session.CreateInvokeAuthorization("relay");
         f.Send("guest");
-        f.Until(() => f.Host.Scripts.Count != 0);
+        f.Pump.Until(() => f.Host.Scripts.Count != 0);
         ExpandedTests.Check(f.Host.Scripts.Single().Contains("permission_denied"), "Backend grant leaked to the document.");
         Expect<ArgumentException>(() => f.Session.CreateInvokeAuthorization("relay", "unknown"));
         Expect<ArgumentException>(() => f.Session.CreateInvokeAuthorization(" "));

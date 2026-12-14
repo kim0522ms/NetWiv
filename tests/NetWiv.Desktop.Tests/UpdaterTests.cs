@@ -208,6 +208,9 @@ internal static class UpdaterTests
                 }
                 server.Downloads = 0;
             }
+            var interval = TimeSpan.FromHours(1);
+            var clock = new ManualTick(interval);
+            var firstError = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var launches = 0;
             DesktopSession? running = null;
             var updater = new DesktopUpdater("test", new Version(1, 0), new Uri("https://example.invalid/feed"),
@@ -218,7 +221,7 @@ internal static class UpdaterTests
                     launches++;
                 })
             {
-                CheckInterval = automatic ? TimeSpan.FromMilliseconds(50) : null,
+                Clock = clock, CheckInterval = automatic ? interval : null,
                 AutoDownload = automatic, AutoInstallOnQuit = automatic
             };
             var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -226,7 +229,7 @@ internal static class UpdaterTests
             updater.StatusChanged += status =>
             {
                 if (status.State == UpdateState.Downloaded) ready.TrySetResult();
-                if (status.State == UpdateState.Error) errors++;
+                if (status.State == UpdateState.Error) { errors++; firstError.TrySetResult(); }
             };
             void Check() => updater.CheckForUpdatesAsync().GetAwaiter().GetResult();
             void Download() => updater.DownloadUpdateAsync().GetAwaiter().GetResult();
@@ -264,7 +267,13 @@ internal static class UpdaterTests
             app.Run(async session =>
             {
                 running = session;
-                await ready.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                if (automatic)
+                {
+                    await firstError.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                    if (ready.Task.IsCompleted || server.Downloads != 0) throw new Exception("Retried before a timer tick.");
+                    clock.Fire();
+                }
+                await ready.Task.WaitAsync(TimeSpan.FromSeconds(30));
                 if (automatic) session.RequestStop();
                 else updater.QuitAndInstall(session);
             });

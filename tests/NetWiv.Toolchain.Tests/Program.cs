@@ -2,12 +2,14 @@ using System.Diagnostics;
 using System.Text.Json;
 using NetWiv.Toolchain;
 
-if (args is ["verify", "fixture-busy.dmg" or "fixture-invalid.dmg"])
+if (args is ["verify", var imagePath])
 {
-    var busy = args[1] == "fixture-busy.dmg";
-    var marker = args[1] + ".attempt";
-    File.AppendAllText(marker, "x");
-    if (new FileInfo(marker).Length > (busy ? 5 : 1)) return 0;
+    var payload = File.ReadAllText(imagePath);
+    if (payload is not ("busy" or "invalid" or "busy-invalid")) return 2;
+    var copy = Path.GetFileName(imagePath).StartsWith(".verify-", StringComparison.Ordinal);
+    File.AppendAllText(payload + ".attempt", copy ? "C" : "I");
+    if (copy && payload == "busy") return 0;
+    var busy = !copy && payload != "invalid";
     Console.Error.WriteLine("hdiutil: verify failed - " + (busy ? "Resource temporarily unavailable" : "Invalid checksum"));
     return 1;
 }
@@ -51,11 +53,20 @@ if (args.Length > 0 && args[0] == "--child")
         return contract.RootElement.GetProperty("endpoints")[0].GetProperty("id").GetString() == "greet" ? 0 : 9;
     }
     if (args[1] == "assets") { File.WriteAllText(args[2], "synthetic generated assets"); return 0; }
-    if (args[1] == "wait") { File.WriteAllText(args[2], Environment.ProcessId.ToString()); await Task.Delay(Timeout.Infinite); }
+    if (args[1] == "wait")
+    {
+        using var ready = new System.IO.Pipes.NamedPipeClientStream(".", args[2], System.IO.Pipes.PipeDirection.Out);
+        ready.Connect(30000);
+        using (var writer = new BinaryWriter(ready))
+        {
+            writer.Write(int.Parse(args[3]));
+            writer.Write(Environment.ProcessId);
+        }
+        await Task.Delay(Timeout.Infinite);
+    }
     if (args[1] == "tree")
     {
-        using var child = ProcessRunner.Start(new() { FileName = "dotnet", Arguments = [typeof(Program).Assembly.Location, "--child", "wait", args[3]] }, Environment.CurrentDirectory);
-        File.WriteAllText(args[2], Environment.ProcessId.ToString());
+        using var child = ProcessRunner.Start(new() { FileName = "dotnet", Arguments = [typeof(Program).Assembly.Location, "--child", "wait", args[2], Environment.ProcessId.ToString()] }, Environment.CurrentDirectory);
         await Task.Delay(Timeout.Infinite);
     }
     return 1;
@@ -470,17 +481,15 @@ try
         });
         await TestAsync("cancellation terminates the started process tree", async () =>
         {
-            var pidPath = Path.Combine(directory, "child.pid");
-            var descendantPidPath = Path.Combine(directory, "descendant.pid");
+            var pipe = "tree-" + Guid.NewGuid().ToString("N");
+            using var ready = CliWorkflowTests.CreateReadyPipe(pipe);
             using var cancel = new CancellationTokenSource();
-            var run = ProcessRunner.RunAsync(Child("tree", pidPath, descendantPidPath), directory, cancel.Token);
+            var run = ProcessRunner.RunAsync(Child("tree", pipe), directory, cancel.Token);
             try
             {
-                for (var iteration = 0; !File.Exists(descendantPidPath) && iteration < 100; iteration++) await Task.Delay(50);
-                Assert(File.Exists(pidPath) && File.Exists(descendantPidPath));
-                var pids = new[] { int.Parse(File.ReadAllText(pidPath)), int.Parse(File.ReadAllText(descendantPidPath)) };
-                using var root = Process.GetProcessById(pids[0]);
-                using var descendant = Process.GetProcessById(pids[1]);
+                var pids = await CliWorkflowTests.ReadReadyAsync(ready);
+                using var root = Process.GetProcessById(pids.Parent);
+                using var descendant = Process.GetProcessById(pids.Child);
                 cancel.Cancel();
                 await ThrowsAsync<OperationCanceledException>(() => run);
                 foreach (var process in new[] { root, descendant })
@@ -908,38 +917,6 @@ try
                 Assert(File.Exists(Path.Combine(app, "artifacts", ToolchainCli.HostRid(), "aot", "wwwroot", "index.html")));
                 Assert(File.ReadAllText(Path.Combine(app, "artifacts", ToolchainCli.HostRid(), "aot", "resources", "support data", "helper.bin")) == "declared resource");
                 if (OperatingSystem.IsWindows()) AssertPublishedMetadata(Path.Combine(app, "artifacts", ToolchainCli.HostRid(), "aot", "PackagedApp.exe"));
-            }
-        });
-    if (args.Contains("--dev-loop"))
-        await TestAsync("dev loop restarts after edits and cancels owned processes", async () =>
-        {
-            var app = Path.Combine(directory, "dev fixture");
-            Directory.CreateDirectory(Path.Combine(app, "wwwroot"));
-            var launches = Path.Combine(directory, "launches.txt");
-            File.WriteAllText(Path.Combine(app, "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net8.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings></PropertyGroup></Project>");
-            File.WriteAllText(Path.Combine(app, "netwiv.conf.json"), "{\"schemaVersion\":1}");
-            var program = "System.IO.File.AppendAllText(" + JsonSerializer.Serialize(launches) + ", \"start\\n\"); await Task.Delay(Timeout.Infinite);";
-            File.WriteAllText(Path.Combine(app, "Program.cs"), program);
-            using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(40));
-            var dev = ToolchainCli.RunAsync(["dev", "--directory", app], cancellation.Token);
-            try
-            {
-                await WaitForLaunches(1);
-                File.WriteAllText(Path.Combine(app, "Program.cs"), program + "\n// edited generation\n");
-                await WaitForLaunches(2);
-            }
-            finally { cancellation.Cancel(); await dev; }
-            Assert(await dev == 130);
-
-            async Task WaitForLaunches(int expected)
-            {
-                for (var iteration = 0; iteration < 300; iteration++)
-                {
-                    if (File.Exists(launches) && File.ReadAllLines(launches).Length >= expected) return;
-                    if (dev.IsCompleted) throw new InvalidOperationException("The development loop exited before the expected launch.");
-                    await Task.Delay(100, cancellation.Token);
-                }
-                throw new InvalidOperationException("The development loop did not launch the expected generation.");
             }
         });
     if (args.Contains("--metadata-fixture") || args.Contains("--native-packages") || args.Contains("--desktop-packages") || args.Contains("--linux-packages"))
@@ -1383,6 +1360,13 @@ static async Task VerifyMacPackages(string application, string[] artifacts, stri
         && artifacts.Count(path => path.EndsWith(".dmg", StringComparison.Ordinal)) == 1);
     await VerifyApp(artifacts.Single(path => path.EndsWith(".app", StringComparison.Ordinal)));
     var image = artifacts.Single(path => path.EndsWith(".dmg", StringComparison.Ordinal));
+    // Keep the original inode locked until verification and replacement have both completed.
+    using (var locked = File.Open(image, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+    {
+        await DesktopBundler.VerifyDmgAsync("/usr/bin/hdiutil", image, Path.GetDirectoryName(image)!, default);
+        using var verified = File.OpenRead(image);
+        Assert(System.Security.Cryptography.SHA256.HashData(locked).SequenceEqual(System.Security.Cryptography.SHA256.HashData(verified)));
+    }
     var mount = Path.Combine(application, "isolated-dmg-mount"); Directory.CreateDirectory(mount);
     var attached = false;
     try

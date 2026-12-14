@@ -15,8 +15,7 @@ public sealed partial class ScopedHttpClient
         ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         ArgumentNullException.ThrowIfNull(files);
         files.ResolveChild(path, FilePermissions.Write);
-        using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellation, lifetime.Token);
-        operation.CancelAfter(timeout);
+        using var operation = CreateOperation(cancellation);
         var exchange = await OpenResponseAsync(HttpMethod.Get, destination, () => null, headers, operation.Token).ConfigureAwait(false);
         using var response = exchange.Response;
         response.EnsureSuccessStatusCode();
@@ -42,8 +41,7 @@ public sealed partial class ScopedHttpClient
         var metadata = files.Stat(path);
         if (metadata.Kind != FileEntryKind.File || metadata.Length is not { } length || length > maximumBytes || length > files.MaximumBytes)
             throw new IOException("The source exceeds the configured transfer bound or is not a file.");
-        using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellation, lifetime.Token);
-        operation.CancelAfter(timeout);
+        using var operation = CreateOperation(cancellation);
         var attempt = 0;
         var exchange = await OpenResponseAsync(method, destination, () => new ScopedFileContent(files, path, length, ++attempt, progress), headers, operation.Token).ConfigureAwait(false);
         using var response = exchange.Response;

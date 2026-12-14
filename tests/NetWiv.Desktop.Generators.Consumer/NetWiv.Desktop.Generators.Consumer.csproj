@@ -10,6 +10,7 @@
     <CompilerGeneratedFilesOutputPath Condition="'$(RuntimeIdentifier)' != ''">$(CompilerGeneratedFilesOutputPath)/$(RuntimeIdentifier)</CompilerGeneratedFilesOutputPath>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Support/UiTestPump.cs" Link="UiTestPump.cs" />
     <!-- Modern ignore directions are tested explicitly; generated runtime code remains net8-compatible. -->
     <PackageReference Include="System.Text.Json" Version="10.0.16" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />

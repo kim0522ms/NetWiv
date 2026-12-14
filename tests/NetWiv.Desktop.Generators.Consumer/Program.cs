@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
@@ -248,7 +247,7 @@ internal static class SamplePlugins
 
 internal static class SampleEndpoints
 {
-    internal static volatile bool WaitEntered;
+    internal static readonly TaskCompletionSource WaitEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal static bool BinaryDisposed;
 
     [DesktopEndpoint("integer-keys")]
@@ -304,7 +303,7 @@ internal static class SampleEndpoints
 
     [DesktopEndpoint("wait")]
     internal static async Task<bool> Wait(bool value, CancellationToken cancellation)
-    { WaitEntered = true; await Task.Delay(Timeout.InfiniteTimeSpan, cancellation); return value; }
+    { WaitEntered.SetResult(); await Task.Delay(Timeout.InfiniteTimeSpan, cancellation); return value; }
 }
 
 internal sealed class TestBackend : IDesktopBackend, IWindowHost, IWebViewHost
@@ -312,28 +311,20 @@ internal sealed class TestBackend : IDesktopBackend, IWindowHost, IWebViewHost
     private static readonly Uri Origin = new("https://netwiv.localhost/");
     private WebViewCallbacks callbacks = null!;
     private DocumentActivation activation = null!;
-    private bool stop;
-    private bool cancellationSent;
+    private UiTestPump pump = null!;
+    private volatile bool stop;
     public List<string> Results { get; } = [];
     public List<string> StreamMessages { get; } = [];
     public IWebViewHost WebView => this;
     public void Run(DesktopBackendContext context)
     {
-        var dispatcher = new QueuedUiDispatcher(() => { });
+        pump = new();
+        var dispatcher = pump.Dispatcher;
         context.Start(dispatcher, Origin);
-        var timeout = Stopwatch.StartNew();
-        while (!stop && timeout.Elapsed < TimeSpan.FromSeconds(10))
-        {
-            dispatcher.Drain();
-            if (!cancellationSent && SampleEndpoints.WaitEntered)
-            {
-                cancellationSent = true;
-                callbacks.MessageReceived(new("{\"version\":1,\"type\":\"cancel\",\"id\":\"wait\",\"epoch\":\"" +
-                    activation.Epoch + "\",\"capability\":\"" + activation.Capability + "\"}", Origin, NativeFrameKind.MainFrame));
-            }
-            if (Results.Count == 35 + PolicyScenarios.Results + StandardWireScenarios.Results + ModernWireScenarios.Results + ReadOnlyScenarios.Results + PresetScenarios.Results && StreamMessages.Count == 10) break;
-            Thread.Sleep(1);
-        }
+        pump.Until(SampleEndpoints.WaitEntered.Task);
+        callbacks.MessageReceived(new("{\"version\":1,\"type\":\"cancel\",\"id\":\"wait\",\"epoch\":\"" +
+            activation.Epoch + "\",\"capability\":\"" + activation.Capability + "\"}", Origin, NativeFrameKind.MainFrame));
+        pump.Until(() => stop || (Results.Count == 35 + PolicyScenarios.Results + StandardWireScenarios.Results + ModernWireScenarios.Results + ReadOnlyScenarios.Results + PresetScenarios.Results && StreamMessages.Count == 10));
         context.Stopping();
         dispatcher.Stop();
         context.Stopped();
@@ -343,7 +334,7 @@ internal sealed class TestBackend : IDesktopBackend, IWindowHost, IWebViewHost
         ",\"credits\":32,\"epoch\":\"" + activation.Epoch + "\",\"capability\":\"" + activation.Capability + "\"}", Origin, NativeFrameKind.MainFrame));
     public ValueTask<IWindowHost> CreateWindowAsync(WindowOptions window, WebViewOptions webView, WebViewCallbacks value, CancellationToken beforeAdmission = default)
     { callbacks = value; activation = value.CommitDocument(Origin, "test-document"); return ValueTask.FromResult<IWindowHost>(this); }
-    public void RequestStop() => stop = true;
+    public void RequestStop() { stop = true; pump.Signal(); }
     public ValueTask EvaluateAsync(string script)
     {
         if (script.Contains("\"type\":\"result\"", StringComparison.Ordinal)) Results.Add(script);

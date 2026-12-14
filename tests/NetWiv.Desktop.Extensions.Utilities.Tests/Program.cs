@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -26,7 +25,7 @@ static async Task PersistedGrants()
         "Stored paths must not bypass host reapproval.");
     var approved = await store.RestoreAsync((item, _) => ValueTask.FromResult(item == grant));
     Check(approved.Count == 1 && approved[0].Permissions == FilePermissions.Read, "The host approves the exact recorded permissions.");
-    await store.RememberAsync(grant with { Id = "expired", ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1) });
+    await store.RememberAsync(grant with { Id = "expired", ExpiresAt = DateTimeOffset.UnixEpoch });
     approvals = 0;
     Check((await store.RestoreAsync((_, _) => { approvals++; return ValueTask.FromResult(true); })).Count == 1 && approvals == 1,
         "Expired selections must not be presented as restorable authority.");
@@ -195,20 +194,23 @@ sealed class TemporaryFiles : IDisposable
 sealed class UtilityBackend : IDesktopBackend, IWindowHost, IWebViewHost, IWindowFeaturesHost
 {
     private WebViewCallbacks callbacks = null!;
-    private bool stop;
+    private readonly AutoResetEvent wake = new(false);
+    private volatile bool stop;
     public WindowSnapshot Snapshot { get; private set; } = new(new(-900, 150), new(520, 440), new(500, 400), 1, WindowState.Normal, true, true, true, true, false, true);
     public WindowCapabilities Capabilities { get; set; } = WindowCapabilities.Position | WindowCapabilities.Maximize | WindowCapabilities.Fullscreen | WindowCapabilities.Visibility | WindowCapabilities.Decorations;
     public IWebViewHost WebView => this;
     public void Run(DesktopBackendContext context)
     {
-        var dispatcher = new QueuedUiDispatcher(() => { });
+        var dispatcher = new QueuedUiDispatcher(() => wake.Set());
         context.Start(dispatcher, new Uri("https://netwiv.localhost/"));
-        var timeout = Stopwatch.StartNew();
-        while (!stop && timeout.Elapsed < TimeSpan.FromSeconds(15)) { dispatcher.Drain(); Thread.Sleep(1); }
-        if (!stop) throw new Exception("Utility backend timed out.");
+        while (!stop)
+        {
+            if (!wake.WaitOne(TimeSpan.FromSeconds(30))) throw new TimeoutException("No UI wake or stop request.");
+            dispatcher.Drain();
+        }
         context.Stopping();
     }
-    public void RequestStop() => stop = true;
+    public void RequestStop() { stop = true; wake.Set(); }
     public ValueTask<IWindowHost> CreateWindowAsync(WindowOptions window, WebViewOptions webView, WebViewCallbacks callbacks, CancellationToken beforeAdmission = default)
     { this.callbacks = callbacks; callbacks.CommitDocument(new Uri("https://netwiv.localhost/"), "synthetic-utility-nonce"); return ValueTask.FromResult<IWindowHost>(this); }
     public void Change(WindowSnapshot snapshot) { Snapshot = snapshot; callbacks.WindowChanged?.Invoke(new(WindowEventKind.GeometryChanged, snapshot)); }

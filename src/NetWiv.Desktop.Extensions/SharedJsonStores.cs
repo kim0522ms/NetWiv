@@ -15,6 +15,7 @@ public sealed class SharedJsonStores : IAsyncDisposable
     private readonly object disposalGate = new();
     private bool disposed;
     private Task? disposal;
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
     public SharedJsonStores(IReadOnlyDictionary<string, SharedStoreDefinition> definitions)
     {
         ArgumentNullException.ThrowIfNull(definitions);
@@ -41,7 +42,7 @@ public sealed class SharedJsonStores : IAsyncDisposable
             if (!definitions.TryGetValue(alias, out var definition)) throw new UnauthorizedAccessException("The store alias is not declared by the host.");
             if (!entries.TryGetValue(alias, out var entry))
             {
-                var state = new SharedStoreState(definition);
+                var state = new SharedStoreState(definition, Clock);
                 await state.InitializeAsync(cancellation).ConfigureAwait(false);
                 entry = new(state);
                 entries.Add(alias, entry);
@@ -105,6 +106,7 @@ public sealed class SharedStoreLease : IAsyncDisposable
     public Task ClearAsync(CancellationToken cancellation = default) { Check(); return state.ClearAsync(cancellation); }
     public Task ResetAsync(CancellationToken cancellation = default) { Check(); return state.ResetAsync(cancellation); }
     public Task FlushAsync(CancellationToken cancellation = default) { Check(); return state.FlushAsync(cancellation); }
+    internal Task NextAutosaveAsync() => state.NextAutosaveAsync();
     public Task<SharedStoreStatus> StatusAsync(CancellationToken cancellation = default) { Check(); return state.StatusAsync(cancellation); }
     public ValueTask DisposeAsync()
     {
@@ -118,7 +120,7 @@ public sealed class SharedStoreLease : IAsyncDisposable
     private async Task ReleaseAsync() { await Task.Yield(); await release().ConfigureAwait(false); }
 }
 
-internal sealed class SharedStoreState(SharedStoreDefinition definition) : IAsyncDisposable
+internal sealed class SharedStoreState(SharedStoreDefinition definition, TimeProvider clock) : IAsyncDisposable
 {
     private readonly SemaphoreSlim gate = new(1);
     private readonly CancellationTokenSource lifetime = new();
@@ -195,9 +197,17 @@ internal sealed class SharedStoreState(SharedStoreDefinition definition) : IAsyn
         try { ObjectDisposedException.ThrowIf(disposed, this); return new(dirty, saveFailed); }
         finally { gate.Release(); }
     }
+    private TaskCompletionSource? nextAutosave;
+
+    internal Task NextAutosaveAsync()
+    {
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        return (Interlocked.CompareExchange(ref nextAutosave, completion, null) ?? completion).Task;
+    }
+
     private async Task AutosaveAsync(TimeSpan interval)
     {
-        using var timer = new PeriodicTimer(interval);
+        using var timer = new PeriodicTimer(interval, clock);
         try
         {
             while (await timer.WaitForNextTickAsync(lifetime.Token).ConfigureAwait(false))
@@ -205,6 +215,7 @@ internal sealed class SharedStoreState(SharedStoreDefinition definition) : IAsyn
                 try { await FlushAsync(lifetime.Token).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { break; }
                 catch { /* Flush records failure for explicit status/flush; future ticks can retry. */ }
+                Interlocked.Exchange(ref nextAutosave, null)?.TrySetResult();
             }
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }

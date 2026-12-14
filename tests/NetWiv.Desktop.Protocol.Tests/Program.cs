@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -22,11 +21,11 @@ if (args is ["--print-deliveries"])
 {
     using var unary = new Fixture(registry => registry.Add("items", Json.Default.Int32, Json.Default.Int32,
         (int value, EndpointContext _, CancellationToken _) => ValueTask.FromResult(value)));
-    unary.Send("reply", "invoke"); unary.Until(() => unary.Results == 1);
+    unary.Send("reply", "invoke"); unary.Pump.Until(() => unary.Results == 1);
     using var binary = new Fixture(registry => registry.AddBinary("items", Json.Default.Int32,
         (int _, EndpointContext _, CancellationToken _) => ValueTask.FromResult<Stream>(new MemoryStream([0, 1, 255]))));
-    binary.Send("bytes", credits: 2); binary.Until(() => binary.Ends == 1);
-    unary.Activate(); unary.Until(() => unary.Evaluations.Any(script => script.Contains("type:'closed'", StringComparison.Ordinal)));
+    binary.Send("bytes", credits: 2); binary.Pump.Until(() => binary.Ends == 1);
+    unary.Activate(); unary.Pump.Until(() => unary.Evaluations.Any(script => script.Contains("type:'closed'", StringComparison.Ordinal)));
     Console.WriteLine(JsonSerializer.Serialize(new[] {
         unary.Evaluations.First(script => script.Contains("\"type\":\"result\"", StringComparison.Ordinal)),
         binary.Evaluations.First(script => script.Contains("\"encoding\":\"base64\"", StringComparison.Ordinal)),
@@ -69,7 +68,7 @@ static void Backpressure()
     Check(moved == 3 && f.Items == 3, "One credit permits one advance.");
     f.Send("s", "credit", sequence: "1"); f.WaitForCredit(1, 4);
     Check(moved == 4 && f.Items == 4 && f.Ends == 0, "EOF also requires credit.");
-    f.Send("s", "credit", sequence: "2"); f.Until(() => f.Ends == 1);
+    f.Send("s", "credit", sequence: "2"); f.Pump.Until(() => f.Ends == 1);
     Check(f.Frames.Last().GetProperty("sequence").GetString() == "4", "EOF sequence must equal emitted item count.");
     f.Send("s", "credit", sequence: "3"); f.Drain();
     Check(f.Ends == 1, "Late credit cannot create another terminal.");
@@ -80,13 +79,13 @@ static void Admission()
     var moved = 0;
     using var f = new Fixture(registry => registry.AddStream("items", Json.Default.Int32, Json.Default.Int32,
         (int count, EndpointContext _, CancellationToken cancellation) => Items(count, () => Interlocked.Increment(ref moved), cancellation)));
-    f.Send("bad", credits: 0); f.Until(() => f.Ends == 1);
+    f.Send("bad", credits: 0); f.Pump.Until(() => f.Ends == 1);
     Check(f.Error == "invalid_arguments" && moved == 0, "Invalid credit must fail before enumeration.");
     f.Send("forged", capability: "forged");
     f.Send("frame", frame: NativeFrameKind.Subframe);
     f.Send("origin", source: new Uri("https://remote.invalid/"));
     f.Drain(); Check(f.Frames.Count == 1 && moved == 0, "Native provenance cannot be forged by the envelope.");
-    f.Send("empty", args: "0"); f.Until(() => f.Ends == 2);
+    f.Send("empty", args: "0"); f.Pump.Until(() => f.Ends == 2);
     Check(f.Frames.Last().GetProperty("sequence").GetString() == "0", "Empty streams complete at sequence zero.");
 }
 
@@ -96,28 +95,28 @@ static void InvalidCredit()
     {
         using var f = new Fixture(registry => registry.AddStream("items", Json.Default.Int32, Json.Default.Int32,
             (int count, EndpointContext _, CancellationToken cancellation) => Items(count, null, cancellation)));
-        f.Send("s", credits: 1, args: "5"); f.Until(() => f.Items == 1);
-        f.Send("s", "credit", sequence: sequence); f.Until(() => f.Ends == 1);
+        f.Send("s", credits: 1, args: "5"); f.Pump.Until(() => f.Items == 1);
+        f.Send("s", "credit", sequence: sequence); f.Pump.Until(() => f.Ends == 1);
         Check(f.Error == "protocol_error", "Out-of-order/unsent credit must fail.");
     }
     using var duplicate = new Fixture(registry => registry.AddStream("items", Json.Default.Int32, Json.Default.Int32,
         (int count, EndpointContext _, CancellationToken cancellation) => Items(count, null, cancellation)));
-    duplicate.Send("s", credits: 1, args: "5"); duplicate.Until(() => duplicate.Items == 1);
-    duplicate.Send("s", "credit", sequence: "0"); duplicate.Until(() => duplicate.Items == 2);
-    duplicate.Send("s", "credit", sequence: "0"); duplicate.Until(() => duplicate.Ends == 1);
+    duplicate.Send("s", credits: 1, args: "5"); duplicate.Pump.Until(() => duplicate.Items == 1);
+    duplicate.Send("s", "credit", sequence: "0"); duplicate.Pump.Until(() => duplicate.Items == 2);
+    duplicate.Send("s", "credit", sequence: "0"); duplicate.Pump.Until(() => duplicate.Ends == 1);
     Check(duplicate.Error == "protocol_error", "Duplicate acknowledgement cannot mint credit.");
 }
 
 static void Cancellation()
 {
-    var disposed = 0;
+    using var disposal = new CountdownEvent(2);
     using var f = new Fixture(registry => registry.AddStream("items", Json.Default.Int32, Json.Default.Int32,
-        (int count, EndpointContext _, CancellationToken cancellation) => DisposingItems(count, () => Interlocked.Increment(ref disposed), cancellation)));
-    f.Send("s", credits: 1, args: "5"); f.Until(() => f.Items == 1);
-    f.Send("s", "cancel"); f.Until(() => f.Ends == 1 && Volatile.Read(ref disposed) == 1);
-    Check(f.Error == "cancelled", "Cancel must be a distinct terminal.");
-    f.Send("next", credits: 1, args: "5"); f.Until(() => f.Items == 2);
-    f.Activate(); f.Until(() => Volatile.Read(ref disposed) == 2);
+        (int count, EndpointContext _, CancellationToken cancellation) => DisposingItems(count, () => disposal.Signal(), cancellation)));
+    f.Send("s", credits: 1, args: "5"); f.Pump.Until(() => f.Items == 1);
+    f.Send("s", "cancel"); f.Pump.Until(() => f.Ends == 1);
+    Check(disposal.CurrentCount == 1 && f.Error == "cancelled", "Cancel must be a distinct terminal.");
+    f.Send("next", credits: 1, args: "5"); f.Pump.Until(() => f.Items == 2);
+    f.Activate(); Check(disposal.Wait(TimeSpan.FromSeconds(30)), "Navigation must dispose the producer.");
     Check(f.Ends == 1, "Old document completion must be discarded.");
 }
 
@@ -142,7 +141,7 @@ static void Binary()
     using var f = new Fixture(registry => registry.AddBinary("items", Json.Default.Int32,
         (int _, EndpointContext _, CancellationToken _) => ValueTask.FromResult<Stream>(body)));
     f.Send("binary", credits: 8);
-    f.Until(() => f.Ends == 1);
+    f.Pump.Until(() => f.Ends == 1);
     using var received = new MemoryStream();
     foreach (var item in f.Frames.Where(frame => frame.GetProperty("type").GetString() == "stream-item"))
     {
@@ -158,31 +157,32 @@ static void Binary()
 static void RevokedReservations()
 {
     var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-    int finished = 0;
-    var started = 0;
+    using var finished = new CountdownEvent(32);
+    using var started = new CountdownEvent(32);
     var owner = Environment.CurrentManagedThreadId;
     var onOwner = 0;
     async IAsyncEnumerable<int> Blocked()
     {
         if (Environment.CurrentManagedThreadId == owner) Interlocked.Increment(ref onOwner);
-        Interlocked.Increment(ref started);
+        started.Signal();
         await release.Task.ConfigureAwait(false); // Intentionally ignores cancellation.
         try { yield return 5; }
-        finally { Interlocked.Increment(ref finished); }
+        finally { finished.Signal(); }
     }
     using var f = new Fixture(registry => registry.AddStream("items", Json.Default.Int32, Json.Default.Int32,
         (int count, EndpointContext _, CancellationToken token) => count < 0 ? Blocked() : Items(count, null, token)));
     try
     {
         for (var index = 0; index < 32; index++) f.Send("old" + index, args: "-1");
-        f.Until(() => Volatile.Read(ref started) == 32);
+        f.Drain();
+        Check(started.Wait(TimeSpan.FromSeconds(30)), "Stream admission did not complete.");
         Check(onOwner == 0, "Producer reads must run outside the UI owner thread.");
         f.Activate();
         f.Send("fresh", credits: 2, args: "1");
-        f.Until(() => f.Ends == 1);
+        f.Pump.Until(() => f.Ends == 1);
         Check(f.Items == 1 && f.Frames.All(frame => frame.GetProperty("id").GetString() == "fresh"),
             "New document work cannot wait on old producer reservations.");
-        release.SetResult(); f.Until(() => Volatile.Read(ref finished) == 32); f.Drain();
+        release.SetResult(); Check(finished.Wait(TimeSpan.FromSeconds(30)), "Revoked handlers did not exit."); f.Drain();
         Check(f.Items == 1 && f.Ends == 1, "Late old producers cannot emit or return a permit twice.");
     }
     finally { release.TrySetResult(); }
@@ -194,12 +194,12 @@ static void JsonLimits()
     {
         using var f = new Fixture(registry => registry.AddStream("items", Json.Default.Int32, Json.Default.String,
             (int _, EndpointContext _, CancellationToken cancellation) => Text(text, cancellation)));
-        f.Send("s", credits: 2); f.Until(() => f.Ends == 1);
+        f.Send("s", credits: 2); f.Pump.Until(() => f.Ends == 1);
         Check(f.Items == 1 && f.Frames.First().GetProperty("value").GetString() == text, "Legal output must not fail a pessimistic writer hint.");
     }
     using var oversized = new Fixture(registry => registry.AddStream("items", Json.Default.Int32, Json.Default.String,
         (int _, EndpointContext _, CancellationToken cancellation) => Text(new string('\n', 150000), cancellation)));
-    oversized.Send("s"); oversized.Until(() => oversized.Ends == 1);
+    oversized.Send("s"); oversized.Pump.Until(() => oversized.Ends == 1);
     Check(oversized.Items == 0 && oversized.Error == "message_too_large", "Actual escaped output must stay bounded.");
 }
 
@@ -208,7 +208,7 @@ static void DocumentLifetime()
     EndpointContext? captured = null;
     using var f = new Fixture(registry => registry.Add("items", Json.Default.Int32, Json.Default.Int32,
         (int value, EndpointContext context, CancellationToken _) => { captured = context; return ValueTask.FromResult(value); }));
-    f.Send("call", "invoke"); f.Until(() => f.Frames.Count == 1);
+    f.Send("call", "invoke"); f.Pump.Until(() => f.Frames.Count == 1);
     Check(captured is { WindowId: "main", WebViewId: "main:main" } && !captured.DocumentLifetime.IsCancellationRequested,
         "Document lifetime must remain active after request disposal.");
     f.Activate();
@@ -229,11 +229,11 @@ static void UploadBackpressure()
             int count; while ((count = await body.ReadAsync(buffer, cancellation)) != 0) total += count;
             return total;
         }));
-    f.Send("u", "upload"); f.Until(() => f.Ready == 1);
-    f.Upload("u", "0", new byte[] { 1, 2, 3 }); f.Until(() => partial.Task.IsCompleted);
+    f.Send("u", "upload"); f.Pump.Until(() => f.Ready == 1);
+    f.Upload("u", "0", new byte[] { 1, 2, 3 }); f.Pump.Until(partial.Task);
     f.Drain(); Check(f.Credits == 0, "A partial read must not grant credit.");
-    resume.SetResult(); f.Until(() => f.Credits == 1);
-    f.Upload("u", "1", end: true); f.Until(() => f.Results == 1);
+    resume.SetResult(); f.Pump.Until(() => f.Credits == 1);
+    f.Upload("u", "1", end: true); f.Pump.Until(() => f.Results == 1);
     Check(f.Frames.Last().GetProperty("value").GetInt32() == 3, "Upload byte count.");
 }
 
@@ -252,15 +252,15 @@ static void UploadContent()
                 }
                 return total;
             }));
-        f.Send("u", "upload"); f.Until(() => f.Ready == 1);
+        f.Send("u", "upload"); f.Pump.Until(() => f.Ready == 1);
         var sequence = 0;
         for (var offset = 0; offset < size; offset += 49152)
         {
             var bytes = Enumerable.Range(offset, Math.Min(49152, size - offset)).Select(index => (byte)(index % 251)).ToArray();
             f.Upload("u", sequence.ToString(), bytes); sequence++;
-            f.Until(() => f.Credits == sequence);
+            f.Pump.Until(() => f.Credits == sequence);
         }
-        f.Upload("u", sequence.ToString(), end: true); f.Until(() => f.Results == 1);
+        f.Upload("u", sequence.ToString(), end: true); f.Pump.Until(() => f.Results == 1);
         Check(f.Frames.Last().GetProperty("value").GetInt32() == size, "Large upload cannot truncate across chunks.");
         Check(checksum == Enumerable.Range(0, size).Sum(index => (long)(index % 251)), "Upload checksum mismatch.");
     }
@@ -271,18 +271,18 @@ static void UploadMalformed()
     foreach (var malformed in new[] { "gap", "duplicate", "empty", "large", "base64", "noncanonical", "eof" })
     {
         using var f = new Fixture(registry => registry.AddUpload("items", Json.Default.Int32, Json.Default.Int32, CountUpload));
-        f.Send("u", "upload"); f.Until(() => f.Ready == 1);
+        f.Send("u", "upload"); f.Pump.Until(() => f.Ready == 1);
         if (malformed == "gap") f.Upload("u", "1", new byte[] { 1 });
         if (malformed == "duplicate")
         {
-            f.Upload("u", "0", new byte[] { 1 }); f.Until(() => f.Credits == 1); f.Upload("u", "0", new byte[] { 1 });
+            f.Upload("u", "0", new byte[] { 1 }); f.Pump.Until(() => f.Credits == 1); f.Upload("u", "0", new byte[] { 1 });
         }
         if (malformed == "empty") f.Upload("u", "0", encoded: "");
         if (malformed == "large") f.Upload("u", "0", encoded: new string('A', 65540));
         if (malformed == "base64") f.Upload("u", "0", encoded: "***");
         if (malformed == "noncanonical") f.Upload("u", "0", encoded: "Zh==");
         if (malformed == "eof") f.Upload("u", "1", end: true);
-        f.Until(() => f.Results == 1); Check(f.Error == "protocol_error", "Malformed upload must fail with protocol_error.");
+        f.Pump.Until(() => f.Results == 1); Check(f.Error == "protocol_error", "Malformed upload must fail with protocol_error.");
         f.Upload("u", "0", end: true); f.Drain(); Check(f.Results == 1, "End replay cannot create a second terminal.");
     }
 }
@@ -290,24 +290,25 @@ static void UploadMalformed()
 static void UploadRevocation()
 {
     var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-    int finished = 0;
-    var started = 0;
+    using var finished = new CountdownEvent(32);
+    using var started = new CountdownEvent(32);
     using var f = new Fixture(registry => registry.AddUpload("items", Json.Default.Int32, Json.Default.Int32,
         async (int argument, Stream body, EndpointContext context, CancellationToken cancellation) =>
         {
-            if (argument < 0) { Interlocked.Increment(ref started); await release.Task; Interlocked.Increment(ref finished); return 0; }
+            if (argument < 0) { started.Signal(); await release.Task; finished.Signal(); return 0; }
             return await CountUpload(argument, body, context, cancellation);
         }));
     try
     {
         for (var index = 0; index < 32; index++) f.Send("old" + index, "upload", args: "-1");
-        f.Until(() => started == 32 && f.Ready == 32);
-        f.Send("over", "upload"); f.Until(() => f.Results == 1); Check(f.Error == "busy", "Upload admission must be bounded.");
-        f.Activate(); f.Send("fresh", "upload"); f.Until(() => f.Ready == 33);
-        f.Send("fresh", "cancel"); f.Until(() => f.Results == 2); Check(f.Error == "cancelled", "Cancellation wakes a pending body reader.");
-        f.Send("empty", "upload"); f.Until(() => f.Ready == 34);
-        f.Upload("empty", "0", end: true); f.Until(() => f.Results == 3);
-        release.SetResult(); f.Until(() => Volatile.Read(ref finished) == 32); f.Drain();
+        f.Pump.Until(() => f.Ready == 32);
+        Check(started.Wait(TimeSpan.FromSeconds(30)), "Upload admission did not complete.");
+        f.Send("over", "upload"); f.Pump.Until(() => f.Results == 1); Check(f.Error == "busy", "Upload admission must be bounded.");
+        f.Activate(); f.Send("fresh", "upload"); f.Pump.Until(() => f.Ready == 33);
+        f.Send("fresh", "cancel"); f.Pump.Until(() => f.Results == 2); Check(f.Error == "cancelled", "Cancellation wakes a pending body reader.");
+        f.Send("empty", "upload"); f.Pump.Until(() => f.Ready == 34);
+        f.Upload("empty", "0", end: true); f.Pump.Until(() => f.Results == 3);
+        release.SetResult(); Check(finished.Wait(TimeSpan.FromSeconds(30)), "Revoked handlers did not exit."); f.Drain();
         Check(f.Results == 3, "Old uncooperative handlers cannot emit late results or leak admission slots.");
     }
     finally { release.TrySetResult(); }
@@ -319,7 +320,7 @@ static void UploadPolicy()
     using var denied = new Fixture(registry => registry.AddUpload("items", Json.Default.Int32, Json.Default.Int32,
         (int _, Stream _, EndpointContext _, CancellationToken _) => { called++; return ValueTask.FromResult(0); }),
         permissions => permissions.RequireRequestPolicy((_, _) => ValueTask.FromResult<JsonElement?>(null)));
-    denied.Send("u", "upload"); denied.Until(() => denied.Results == 1);
+    denied.Send("u", "upload"); denied.Pump.Until(() => denied.Results == 1);
     Check(denied.Ready == 0 && called == 0 && denied.Error == "permission_denied", "Host filtering must precede upload ready/body handler.");
 }
 
@@ -327,7 +328,7 @@ static void UploadEarlyReturn()
 {
     using var f = new Fixture(registry => registry.AddUpload("items", Json.Default.Int32, Json.Default.Int32,
         (int _, Stream _, EndpointContext _, CancellationToken _) => ValueTask.FromResult(7)));
-    f.Send("u", "upload"); f.Until(() => f.Results == 1);
+    f.Send("u", "upload"); f.Pump.Until(() => f.Results == 1);
     Check(f.Frames.Last().GetProperty("value").GetInt32() == 7, "Handler may explicitly complete without consuming all input.");
     f.Upload("u", "0", new byte[] { 1, 2 }); f.Upload("u", "1", end: true); f.Drain();
     Check(f.Results == 1 && f.Credits == 0, "Late upload controls cannot resurrect a closed request.");
@@ -384,7 +385,8 @@ static void Check(bool value, string message) { if (!value) throw new Exception(
 sealed class Fixture : IDisposable
 {
     private static readonly Uri Local = new("https://netwiv.localhost/");
-    private readonly QueuedUiDispatcher dispatcher = new(() => { });
+    public UiTestPump Pump { get; } = new();
+    private QueuedUiDispatcher dispatcher => Pump.Dispatcher;
     private readonly DesktopSession session;
     private readonly DesktopWindow window;
     private readonly Host host = new();
@@ -405,7 +407,8 @@ sealed class Fixture : IDisposable
         configurePermissions?.Invoke(permissions);
         session = new DesktopSession(new Backend(), registry, permissions);
         session.Start(dispatcher, Local);
-        window = new DesktopWindow(session, "main", registry, permissions); window.Attach(host); Activate();
+        window = new DesktopWindow(session, "main", registry, permissions); window.Document.CreditBlocked = Pump.Signal;
+        window.Attach(host); Activate();
     }
     public void Activate() => Activation = window.Callbacks.CommitDocument(Local, "nonce-" + ++nonce);
     public void Send(string id, string type = "stream", int credits = 1, string args = "0", string? sequence = null,
@@ -423,16 +426,10 @@ sealed class Fixture : IDisposable
             + (end ? "}" : ",\"encoding\":\"base64\",\"data\":" + JsonSerializer.Serialize(encoded ?? Convert.ToBase64String(bytes!), Json.Default.String) + "}");
         window.Callbacks.MessageReceived(new(json, Local, NativeFrameKind.MainFrame));
     }
-    public void Until(Func<bool> done)
-    {
-        var clock = Stopwatch.StartNew();
-        while (!done() && clock.Elapsed < TimeSpan.FromSeconds(5)) { dispatcher.Drain(); Thread.Sleep(1); }
-        if (!done()) throw new Exception("Protocol fixture timed out.");
-    }
     public void WaitForCredit(int streams, int delivered)
     {
         // A delivered frame does not imply its producer has attempted the next read.
-        Until(() => (Items >= delivered && window.WaitingForStreamCredit == streams) || Ends != 0);
+        Pump.Until(() => (Items >= delivered && window.Document.WaitingForStreamCredit == streams) || Ends != 0);
         if (Ends != 0) throw new Exception("Stream ended before reaching the credit barrier.");
     }
     public void Drain() => dispatcher.Drain();

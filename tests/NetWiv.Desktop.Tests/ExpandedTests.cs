@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using NetWiv.Desktop;
 
@@ -42,12 +41,12 @@ internal static class ExpandedTests
         var operation = fixture.Session.InvokeForDocumentAsync(context, w => w.Host.SetTitleAsync("stale")).AsTask();
         fixture.Ui.Drain(); // Wrapper executed; native mutation is still queued.
         host.Callbacks.InvalidateDocument();
-        fixture.Until(() => operation.IsCompleted);
+        fixture.Pump.Until(operation);
         Check(operation.IsCanceled && host.Title != "stale" && fixture.Session.Failure is null, "Revoked nested work must be cancelled without faulting the session.");
         var unrelated = host.SetTitleAsync("independent").AsTask();
-        fixture.Until(() => unrelated.IsCompleted);
+        fixture.Pump.Until(unrelated);
         Check(host.Title == "independent", "A finished document scope must not contaminate unrelated work.");
-        fixture.Until(() => host.Evaluations.Any(script => script.Contains("type:'closed'", StringComparison.Ordinal)));
+        fixture.Pump.Until(() => host.Evaluations.Any(script => script.Contains("type:'closed'", StringComparison.Ordinal)));
     }
 
     private static void AwaitedLease()
@@ -64,13 +63,13 @@ internal static class ExpandedTests
             await continuation.Task;
             await w.Host.SetTitleAsync("late");
         }).AsTask();
-        fixture.Until(() => entered);
+        fixture.Pump.Until(() => entered);
         host.Callbacks.InvalidateDocument();
         continuation.SetResult();
-        fixture.Until(() => operation.IsCompleted);
+        fixture.Pump.Until(operation);
         Check(operation.IsCanceled && host.Title != "late", "Await must retain the original lease.");
         var cleanup = fixture.Ui.InvokeSystemAsync(() => 7).AsTask();
-        fixture.Until(() => cleanup.IsCompleted);
+        fixture.Pump.Until(cleanup);
         Check(cleanup.Result == 7 && fixture.Session.Failure is null, "Authority cancellation must not reject independent system work.");
     }
 
@@ -83,14 +82,14 @@ internal static class ExpandedTests
         WindowCloseDeferral? decision = null;
         window.Closing += (_, args) => decision = args.GetDeferral();
         var close = fixture.Session.InvokeForDocumentAsync(context, w => w.RequestCloseAsync()).AsTask();
-        fixture.Until(() => decision is not null);
+        fixture.Pump.Until(() => decision is not null);
         host.Callbacks.InvalidateDocument();
         decision!.Complete();
-        fixture.Until(() => close.IsCompleted);
+        fixture.Pump.Until(close);
         Check(!close.Result && host.CloseCount == 0 && !window.IsClosed && fixture.Session.Failure is null,
             "A deferral cannot approve a close after its document authority expired.");
         var force = window.CloseAsync().AsTask();
-        fixture.Until(() => force.IsCompleted);
+        fixture.Pump.Until(force);
         Check(host.CloseCount == 1, "Rejected guest close admission must not poison later trusted cleanup.");
     }
 
@@ -102,10 +101,10 @@ internal static class ExpandedTests
         var operation = fixture.Session.InvokeForDocumentAsync(context, _ => fixture.Session.StopAsync()).AsTask();
         fixture.Ui.Drain();
         fixture.Backend.Windows[0].Callbacks.InvalidateDocument();
-        fixture.Until(() => operation.IsCompleted);
+        fixture.Pump.Until(operation);
         Check(operation.IsCanceled && fixture.Session.State == DesktopSessionState.Running, "Revoked shutdown must not commit session stopping.");
         var stop = fixture.Session.StopAsync().AsTask();
-        fixture.Until(() => stop.IsCompleted);
+        fixture.Pump.Until(stop);
         Check(stop.IsCompletedSuccessfully && fixture.Backend.Stops == 1, "Trusted stop must be retryable after rejected guest shutdown.");
     }
 
@@ -142,7 +141,7 @@ internal static class ExpandedTests
         host.Callbacks.WindowChanged!(new(WindowEventKind.ScaleChanged, host.Snapshot));
         host.InsideNative = false;
         Check(notifications == 0 && window.LastSnapshot == host.Snapshot, "Snapshot capture precedes deferred application delivery.");
-        fixture.Until(() => notifications == 1);
+        fixture.Pump.Until(() => notifications == 1);
         registration.Dispose();
         host.Callbacks.WindowChanged!(new(WindowEventKind.GeometryChanged, host.Snapshot));
         fixture.Ui.Drain();
@@ -173,7 +172,7 @@ internal static class ExpandedTests
     {
         var owner = fixture.Create("owner");
         var set = transient.SetOwnerAsync(owner).AsTask();
-        fixture.Until(() => set.IsCompleted);
+        fixture.Pump.Until(set);
         Check(set.IsCompletedSuccessfully && transient.Owner == owner, "Expected an active owner.");
         var token = owner.Subscribe(_ => { });
         if (dispose) token.Dispose();
@@ -198,23 +197,23 @@ internal static class ExpandedTests
         using var fixture = new FeatureFixture();
         var window = fixture.Create("main");
         var size = window.SetSizeAsync(new(640.5, 480.25)).AsTask();
-        fixture.Until(() => size.IsCompleted);
+        fixture.Pump.Until(size);
         var query = window.GetSnapshotAsync().AsTask();
-        fixture.Until(() => query.IsCompleted);
+        fixture.Pump.Until(query);
         Check(query.Result.ClientSize == new LogicalSize(640.5, 480.25), "Queries return OS-observed logical client geometry.");
         var host = fixture.Backend.Windows[0];
         host.WindowCapabilities = WindowCapabilities.None;
         var unsupported = window.SetStateAsync(WindowState.Fullscreen).AsTask();
-        fixture.Until(() => unsupported.IsCompleted);
+        fixture.Pump.Until(unsupported);
         Check(unsupported.IsFaulted && unsupported.Exception!.InnerException is NotSupportedException && host.Snapshot.State == WindowState.Normal,
             "Unsupported state changes must not update a requested-state cache and pass.");
         Expect<ArgumentOutOfRangeException>(() => window.SetSizeAsync(new(double.NaN, 10)));
         Expect<ArgumentException>(() => window.SetSizeConstraintsAsync(new(new(500, 500), new(100, 100))));
         var devtools = window.WebView.SetDevToolsAsync(false).AsTask();
-        fixture.Until(() => devtools.IsCompleted);
+        fixture.Pump.Until(devtools);
         Check(devtools.IsFaulted && devtools.Exception!.InnerException is NotSupportedException, "Opening devtools must not imply close support.");
         var data = window.WebView.ClearBrowsingDataAsync(BrowsingDataKinds.Cookies).AsTask();
-        fixture.Until(() => data.IsCompleted);
+        fixture.Pump.Until(data);
         Check(host.ClearedData == BrowsingDataKinds.Cookies, "Browsing data operations use the context host.");
     }
 
@@ -232,14 +231,14 @@ internal static class ExpandedTests
         var window = fixture.Create("main"); var host = fixture.Backend.Windows[0];
         host.NextSnapshot = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var query = window.GetSnapshotAsync().AsTask();
-        fixture.Until(() => host.SnapshotQueries == 1);
+        fixture.Pump.Until(() => host.SnapshotQueries == 1);
         var normal = host.Snapshot with { ClientSize = new(720, 540), Position = new(200, -100) };
         var maximized = normal with { State = WindowState.Maximized, ClientSize = new(1900, 1000) };
         host.Callbacks.WindowChanged!(new(WindowEventKind.GeometryChanged, normal));
         host.Callbacks.WindowChanged!(new(WindowEventKind.StateChanged, maximized));
         Check(window.LastNormalSnapshot == normal, "Normal bounds must capture before deferred delivery or close.");
         host.NextSnapshot.SetResult(host.Snapshot);
-        fixture.Until(() => query.IsCompleted);
+        fixture.Pump.Until(query);
         Check(window.LastSnapshot == maximized && window.LastNormalSnapshot == normal,
             "A late older query continuation must not overwrite newer native state or normal bounds.");
     }
@@ -249,23 +248,23 @@ internal static class ExpandedTests
         using var fixture = new FeatureFixture();
         var a = fixture.Create("a"); var b = fixture.Create("b");
         var cursor = a.SetCursorAsync(CursorIcon.Crosshair).AsTask();
-        fixture.Until(() => cursor.IsCompleted);
+        fixture.Pump.Until(cursor);
         Check(fixture.Backend.Windows[0].Cursor == CursorIcon.Crosshair, "Cursor uses the typed native interaction host.");
         var owner = a.SetOwnerAsync(b).AsTask();
-        fixture.Until(() => owner.IsCompleted);
+        fixture.Pump.Until(owner);
         Check(owner.IsCompletedSuccessfully && ReferenceEquals(a.Owner, b), "Native ownership publishes after a successful adapter result.");
         var cycle = b.SetOwnerAsync(a).AsTask();
-        fixture.Until(() => cycle.IsCompleted);
+        fixture.Pump.Until(cycle);
         Check(cycle.IsFaulted && cycle.Exception!.InnerException is ArgumentException, "Native owner cycles must be rejected before mutation.");
         Expect<ArgumentOutOfRangeException>(() => a.SetTaskbarProgressAsync(new(TaskbarProgressState.Normal, double.NaN)));
         var unsupported = a.SetVisibleOnAllWorkspacesAsync(true).AsTask();
-        fixture.Until(() => unsupported.IsCompleted);
+        fixture.Pump.Until(unsupported);
         Check(unsupported.IsFaulted && unsupported.Exception!.InnerException is NotSupportedException, "Absent advanced capabilities cannot pass as no-ops.");
         var print = a.WebView.ShowPrintDialogAsync().AsTask();
-        fixture.Until(() => print.IsCompleted);
+        fixture.Pump.Until(print);
         Check(fixture.Backend.Windows[0].PrintRequests == 1, "Print submission routes to the supported native dialog.");
         var agent = a.WebView.SetUserAgentAsync("fixture-agent").AsTask();
-        fixture.Until(() => agent.IsCompleted);
+        fixture.Pump.Until(agent);
         Check(fixture.Backend.Windows[0].UserAgent == "fixture-agent", "Appearance mutators use typed adapters.");
     }
 
@@ -278,7 +277,7 @@ internal static class ExpandedTests
             Context = new() { AdditionalBrowserArguments = tokens, Proxy = new("http://proxy.invalid:8080/") }
         }).AsTask();
         tokens[0] = "--fixture=changed";
-        fixture.Until(() => creation.IsCompleted);
+        fixture.Pump.Until(creation);
         Check(fixture.Backend.Options.Single().Context!.AdditionalBrowserArguments.Single() == "--fixture=original value",
             "Mutable caller token arrays must not change native startup or context identity after admission.");
         Expect<ArgumentException>(() => FeatureValidation.WebView(new() { Context = new() { Proxy = new("http://user@proxy.invalid/") } }));
@@ -290,27 +289,27 @@ internal static class ExpandedTests
         using var fixture = new FeatureFixture();
         var a = fixture.Create("a"); var b = fixture.Create("b"); var c = fixture.Create("c");
         var created = a.CreateWebViewAsync("child", new(), new(0, 0, 100, 100)).AsTask();
-        fixture.Until(() => created.IsCompleted);
+        fixture.Pump.Until(created);
         var child = created.Result;
         var native = fixture.Backend.Windows[0].Children.Single();
         native.Activate();
         var same = child.ReparentAsync(a, new(5, 6, 150, 160)).AsTask();
-        fixture.Until(() => same.IsCompleted);
+        fixture.Pump.Until(same);
         Check(a.WebViews.Contains(child) && native.Reparents == 0 && native.Bounds.X == 5, "Same-parent reparent must preserve membership and only resize.");
         var gate = native.NextReparent = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var first = child.ReparentAsync(b, new(1, 2, 100, 100)).AsTask();
-        fixture.Until(() => native.Reparents == 1);
+        fixture.Pump.Until(() => native.Reparents == 1);
         var second = child.ReparentAsync(c, new(3, 4, 100, 100)).AsTask();
         gate.SetResult();
-        fixture.Until(() => first.IsCompleted && second.IsCompleted);
+        fixture.Pump.Until(Task.WhenAll(first, second));
         Check(first.IsCompletedSuccessfully && second.IsCompletedSuccessfully && ReferenceEquals(child.Parent, c)
             && !a.WebViews.Contains(child) && !b.WebViews.Contains(child) && c.WebViews.Contains(child),
             "Queued reparents must capture current owner after admission to the ownership gate.");
         var intermediateClose = b.CloseAsync().AsTask();
-        fixture.Until(() => intermediateClose.IsCompleted);
+        fixture.Pump.Until(intermediateClose);
         Check(native.CloseCount == 0, "Closing an intermediate former owner must not destroy the moved child.");
         var finalClose = c.CloseAsync().AsTask();
-        fixture.Until(() => finalClose.IsCompleted);
+        fixture.Pump.Until(finalClose);
         Check(native.CloseCount == 1 && child.IsClosed, "Current parent closes owned child exactly once.");
     }
 
@@ -319,13 +318,13 @@ internal static class ExpandedTests
         using var fixture = new FeatureFixture();
         var a = fixture.Create("a"); var b = fixture.Create("b");
         var creation = a.CreateWebViewAsync("child", new(), new(0, 0, 100, 100)).AsTask();
-        fixture.Until(() => creation.IsCompleted);
+        fixture.Pump.Until(creation);
         var child = creation.Result; var native = fixture.Backend.Windows[0].Children.Single();
         var previous = native.Activate();
         var oldLifetime = child.DocumentLifetime;
         native.FailNextReparent = true;
         var move = child.ReparentAsync(b, new(0, 0, 100, 100)).AsTask();
-        fixture.Until(() => move.IsCompleted);
+        fixture.Pump.Until(move);
         Check(move.IsFaulted && ReferenceEquals(child.Parent, a) && a.WebViews.Contains(child) && !b.WebViews.Contains(child)
             && oldLifetime.IsCancellationRequested && native.Activation!.Epoch != previous.Epoch
             && child.IsDocumentCurrent(native.Activation.Epoch), "Rollback must restore source ownership with fresh authority.");
@@ -337,12 +336,12 @@ internal static class ExpandedTests
         var window = fixture.Create("main"); var host = fixture.Backend.Windows[0];
         host.DeferChild = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var creation = window.CreateWebViewAsync("child", new(), new(0, 0, 100, 100)).AsTask();
-        fixture.Until(() => host.Children.Count == 1);
+        fixture.Pump.Until(() => host.Children.Count == 1);
         var close = window.CloseAsync().AsTask();
-        fixture.Until(() => window.IsClosed);
+        fixture.Pump.Until(() => window.IsClosed);
         Check(!close.IsCompleted && host.CloseCount == 0, "Parent native destruction must wait for its creating child.");
         host.DeferChild.SetResult(host.Children[0]);
-        fixture.Until(() => creation.IsCompleted && close.IsCompleted);
+        fixture.Pump.Until(Task.WhenAll(creation, close));
         Check(creation.IsFaulted && close.IsCompletedSuccessfully && host.Children[0].CloseCount == 1 && host.CloseCount == 1,
             "Late child creation must be cleaned before parent native destruction.");
     }
@@ -353,11 +352,11 @@ internal static class ExpandedTests
         var window = fixture.Create("main"); var host = fixture.Backend.Windows[0];
         host.DeferChild = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var creation = window.CreateWebViewAsync("failing-child", new(), new(0, 0, 100, 100)).AsTask();
-        fixture.Until(() => host.Children.Count == 1);
+        fixture.Pump.Until(() => host.Children.Count == 1);
         var close = window.CloseAsync().AsTask();
-        fixture.Until(() => window.IsClosed);
+        fixture.Pump.Until(() => window.IsClosed);
         host.DeferChild.SetException(new InvalidOperationException("native creation already rolled back"));
-        fixture.Until(() => creation.IsCompleted && close.IsCompleted);
+        fixture.Pump.Until(Task.WhenAll(creation, close));
         Check(creation.IsFaulted && close.IsCompletedSuccessfully && host.CloseCount == 1 && fixture.Session.Failure is null,
             "A creation failure with no native host must not prevent the parent's remaining cleanup.");
     }
@@ -367,18 +366,18 @@ internal static class ExpandedTests
         using var fixture = new FeatureFixture();
         var source = fixture.Create("source"); var target = fixture.Create("target");
         var created = source.CreateWebViewAsync("moving", new(), new(0, 0, 100, 100)).AsTask();
-        fixture.Until(() => created.IsCompleted);
+        fixture.Pump.Until(created);
         var child = created.Result;
         var native = fixture.Backend.Windows[0].Children.Single();
         native.Activate();
         var gate = native.NextReparent = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var move = child.ReparentAsync(target, new(0, 0, 100, 100)).AsTask();
-        fixture.Until(() => native.Reparents == 1);
+        fixture.Pump.Until(() => native.Reparents == 1);
         var close = target.CloseAsync().AsTask();
-        fixture.Until(() => target.IsClosed);
+        fixture.Pump.Until(() => target.IsClosed);
         Check(!close.IsCompleted && fixture.Backend.Windows[1].CloseCount == 0, "Target must retain native parent while its incoming child transaction settles.");
         gate.SetResult();
-        fixture.Until(() => move.IsCompleted && close.IsCompleted);
+        fixture.Pump.Until(Task.WhenAll(move, close));
         Check(move.IsFaulted && close.IsCompletedSuccessfully && child.IsClosed && native.CloseCount == 1
             && !source.WebViews.Contains(child) && !target.WebViews.Contains(child), "Late moved child must close once and leave neither owner registry populated.");
     }
@@ -388,7 +387,7 @@ internal static class ExpandedTests
         using var fixture = new FeatureFixture();
         var window = fixture.Create("main");
         var created = window.CreateWebViewAsync("child", new(), new(0, 0, 100, 100)).AsTask();
-        fixture.Until(() => created.IsCompleted);
+        fixture.Pump.Until(created);
         var child = created.Result; var native = fixture.Backend.Windows[0].Children.Single();
         var activation = native.Activate();
         var context = new EndpointContext(window.Id, Fixture.Local, activation.Epoch)
@@ -399,11 +398,11 @@ internal static class ExpandedTests
         var close = fixture.Session.InvokeForDocumentAsync(context, _ => child.CloseAsync()).AsTask();
         fixture.Ui.Drain();
         native.Invalidate();
-        fixture.Until(() => close.IsCompleted);
+        fixture.Pump.Until(close);
         Check(close.IsCanceled && !child.IsClosed && native.CloseCount == 0 && fixture.Session.Failure is null,
             "Child close must validate the original document before changing its lifetime.");
         var forced = child.CloseAsync().AsTask();
-        fixture.Until(() => forced.IsCompleted);
+        fixture.Pump.Until(forced);
         Check(forced.IsCompletedSuccessfully && native.CloseCount == 1, "Trusted child cleanup must remain retryable after revoked guest admission.");
     }
 
@@ -445,7 +444,7 @@ internal static class ExpandedTests
         using var fixture = new FeatureFixture();
         var window = fixture.Create("main");
         var created = window.CreateWebViewAsync("child", new(), new(0, 0, 100, 100)).AsTask();
-        fixture.Until(() => created.IsCompleted);
+        fixture.Pump.Until(created);
         var child = created.Result;
         fixture.Session.End();
         Check(window.IsClosed && child.IsClosed && window.Lifetime.IsCancellationRequested && child.Lifetime.IsCancellationRequested,
@@ -509,14 +508,14 @@ internal static class ExpandedTests
         using var fixture = new FeatureFixture();
         var window = fixture.Create("main");
         var current = fixture.Session.GetCurrentMonitorAsync(window).AsTask();
-        fixture.Until(() => current.IsCompleted);
+        fixture.Pump.Until(current);
         Check(current.Result?.Id == "right" && fixture.Backend.Windows[0].Snapshot.Position?.X < 0,
             "Current-monitor must use native window association rather than deriving it from global window position.");
         var point = fixture.Session.GetMonitorFromPointAsync(new(-25, 50)).AsTask();
-        fixture.Until(() => point.IsCompleted);
+        fixture.Pump.Until(point);
         Check(point.Result?.Id == "left", "Point lookup must preserve signed physical desktop coordinates.");
         var outside = fixture.Session.GetMonitorFromPointAsync(new(1000, 1000)).AsTask();
-        fixture.Until(() => outside.IsCompleted);
+        fixture.Pump.Until(outside);
         Check(outside.Result is null, "A point outside all displays must not silently select the nearest monitor.");
         var context = fixture.Activate(window);
         var calls = fixture.Backend.CurrentMonitorQueries;
@@ -524,25 +523,25 @@ internal static class ExpandedTests
         fixture.Ui.Drain();
         fixture.Ui.Drain(); // Native backend query is in the second nested queue, not yet executed.
         fixture.Backend.Windows[0].Callbacks.InvalidateDocument();
-        fixture.Until(() => guarded.IsCompleted);
+        fixture.Pump.Until(guarded);
         Check(guarded.IsCanceled && fixture.Backend.CurrentMonitorQueries == calls && fixture.Session.Failure is null,
             "A revoked guest monitor query must be rejected in the final native turn without faulting the session.");
         using var other = new FeatureFixture();
         var foreign = other.Create("foreign");
         Expect<ArgumentException>(() => fixture.Session.GetCurrentMonitorAsync(foreign).AsTask().GetAwaiter().GetResult());
         var close = window.CloseAsync().AsTask();
-        fixture.Until(() => close.IsCompleted);
+        fixture.Pump.Until(close);
         var replacement = fixture.Create("main");
         var old = fixture.Session.GetCurrentMonitorAsync(window).AsTask();
-        fixture.Until(() => old.IsCompleted);
+        fixture.Pump.Until(old);
         Check(old.IsFaulted && old.Exception!.InnerException is ObjectDisposedException,
             "A closed instance cannot query a replacement that reused its window ID.");
         var live = fixture.Session.GetCurrentMonitorAsync(replacement).AsTask();
-        fixture.Until(() => live.IsCompleted);
+        fixture.Pump.Until(live);
         Check(live.Result?.Id == "right", "The replacement's own native window must remain queryable.");
         fixture.Backend.EnvironmentCapabilities = DesktopCapabilities.Monitors;
         var unsupported = fixture.Session.GetMonitorFromPointAsync(new(0, 0)).AsTask();
-        fixture.Until(() => unsupported.IsCompleted);
+        fixture.Pump.Until(unsupported);
         Check(unsupported.IsFaulted && unsupported.Exception!.InnerException is NotSupportedException,
             "Monitor enumeration support must not imply optional native lookup support.");
     }
@@ -557,14 +556,12 @@ internal static class ExpandedTests
 
 internal sealed class FeatureFixture : IDisposable
 {
-    private int wakes;
-    internal QueuedUiDispatcher Ui { get; }
-    internal int Wakes => Volatile.Read(ref wakes);
+    internal UiTestPump Pump { get; } = new(drainBudget: 1);
+    internal QueuedUiDispatcher Ui => Pump.Dispatcher;
     internal FeatureBackend Backend { get; }
     internal DesktopSession Session { get; }
     internal FeatureFixture()
     {
-        Ui = new(() => Interlocked.Increment(ref wakes), drainBudget: 1);
         Backend = new(Ui);
         Session = new(Backend, new(), new(), exitOnLastWindowClose: false);
         Session.Start(Ui, Fixture.Local);
@@ -572,7 +569,7 @@ internal sealed class FeatureFixture : IDisposable
     internal DesktopWindow Create(string id)
     {
         var created = Session.CreateWindowAsync(new WindowOptions { Id = id }).AsTask();
-        Until(() => created.IsCompleted);
+        Pump.Until(created);
         return created.GetAwaiter().GetResult();
     }
     internal EndpointContext Activate(DesktopWindow window)
@@ -580,17 +577,12 @@ internal sealed class FeatureFixture : IDisposable
         var activation = Backend.Windows.Single(host => host.Id == window.Id).Activate();
         return new(window.Id, Fixture.Local, activation.Epoch) { WebViewId = window.WebViewId, DocumentLifetime = window.DocumentLifetime };
     }
-    internal void Until(Func<bool> done)
-    {
-        var timeout = Stopwatch.StartNew();
-        while (!done() && timeout.Elapsed < TimeSpan.FromSeconds(5)) { Ui.Drain(); Thread.Sleep(1); }
-        ExpandedTests.Check(done(), "Expanded runtime fixture timed out.");
-    }
+
     internal void DrainPending()
     {
         var reached = false;
         Ui.Post(() => reached = true);
-        Until(() => reached);
+        Pump.Until(() => reached);
     }
     public void Dispose() => Session.End();
 }
@@ -787,15 +779,17 @@ internal sealed class LifecycleBackend(List<string> trace) : IDesktopBackend, ID
     private QueuedUiDispatcher? dispatcher;
     private DesktopBackendContext? context;
     private bool stopped;
-    private bool stopping;
+    private volatile bool stopping;
     public void Run(DesktopBackendContext value)
     {
         context = value;
         dispatcher = new(() => signal.Set());
         context.Start(dispatcher, Fixture.Local);
-        var timeout = Stopwatch.StartNew();
-        while (!stopped && timeout.Elapsed < TimeSpan.FromSeconds(5)) { signal.WaitOne(10); dispatcher.Drain(); }
-        ExpandedTests.Check(stopped, "Lifecycle native fixture did not stop.");
+        while (!stopped)
+        {
+            if (!signal.WaitOne(TimeSpan.FromSeconds(30))) throw new TimeoutException("No UI wake or stop request.");
+            dispatcher.Drain();
+        }
         context.Stopped();
     }
     public void RequestStop() => dispatcher!.PostSystem(() => _ = StopNativeAsync());

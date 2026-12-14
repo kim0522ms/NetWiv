@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -66,7 +65,7 @@ internal static class Utf8DeliveryTests
             (string _, EndpointContext _, CancellationToken _) => Items());
         fixture.Permissions.AllowLocal("bytes");
         fixture.Send(id);
-        fixture.Until(() => fixture.Host.Borrows.Count == 1);
+        fixture.Pump.Until(() => fixture.Host.Borrows.Count == 1);
         var first = fixture.Host.Borrows.Single();
         var frame = Parse(Encoding.UTF8.GetString(first.Script.Script.Span));
         Check(frame.GetProperty("id").GetString() == id && frame.GetProperty("value").GetString() == id
@@ -74,12 +73,12 @@ internal static class Utf8DeliveryTests
         fixture.Send(id, "credit", "0"); fixture.Ui.Drain();
         Check(fixture.Host.Borrows.Count == 1, "A guest credit must not advance an active UTF8 borrow.");
         first.Completion.SetResult();
-        fixture.Until(() => fixture.Host.Borrows.Count == 2);
+        fixture.Pump.Until(() => fixture.Host.Borrows.Count == 2);
         Throws<ObjectDisposedException>(() => _ = first.Script.Script);
         var second = fixture.Host.Borrows.Last();
         Check(Parse(Encoding.UTF8.GetString(second.Script.Script.Span)).GetProperty("sequence").GetString() == "1", "Expected sequential delivery.");
         second.Completion.SetResult();
-        fixture.Until(() => fixture.Host.Frames.Any(script => script.Contains("\"type\":\"stream-end\"", StringComparison.Ordinal)));
+        fixture.Pump.Until(() => fixture.Host.Frames.Any(script => script.Contains("\"type\":\"stream-end\"", StringComparison.Ordinal)));
         Throws<ObjectDisposedException>(() => _ = second.Script.Script);
 
         static async IAsyncEnumerable<string> Items()
@@ -127,12 +126,12 @@ internal static class Utf8DeliveryTests
             using var delivery = new BinaryDeliveryBuffer(Prefix(fixture.Nonce, "id", fixture.Activation.Epoch), fixture.Nonce);
             var stale = fixture.Owner.DeliverBinaryAsync(fixture.Activation.Epoch, fixture.Nonce, delivery, 0, new byte[] { 1 }).AsTask();
             fixture.Callbacks.InvalidateDocument();
-            fixture.Until(() => stale.IsCompleted); stale.GetAwaiter().GetResult();
+            fixture.Pump.Until(stale); stale.GetAwaiter().GetResult();
             Check(fixture.Host.Borrows.Count == 0, "Revocation before queued admission cannot deliver to primary or child hosts.");
             fixture.Activate();
             using var current = new BinaryDeliveryBuffer(Prefix(fixture.Nonce, "id", fixture.Activation.Epoch), fixture.Nonce);
             var pending = fixture.Owner.DeliverBinaryAsync(fixture.Activation.Epoch, fixture.Nonce, current, 0, new byte[] { 2 }).AsTask();
-            fixture.Until(() => fixture.Host.Borrows.Count == 1);
+            fixture.Pump.Until(() => fixture.Host.Borrows.Count == 1);
             var borrow = fixture.Host.Borrows.Single();
             borrow.Script.ValidateTarget(fixture.Host);
             Throws<ArgumentException>(() => borrow.Script.ValidateTarget(fixture.OtherHost));
@@ -141,7 +140,7 @@ internal static class Utf8DeliveryTests
             fixture.Callbacks.InvalidateDocument();
             Check(!pending.IsCompleted && borrow.Storage.Any(value => value != 0), "Revocation must not release native-owned storage early.");
             borrow.Completion.SetCanceled();
-            fixture.Until(() => pending.IsCompleted);
+            fixture.Pump.Until(pending);
             Throws<OperationCanceledException>(() => pending.GetAwaiter().GetResult());
             Check(borrow.Storage.All(value => value == 0) && fixture.Session.Failure is null, "Revoked native completion clears storage without failing the session.");
         }
@@ -159,7 +158,7 @@ internal static class Utf8DeliveryTests
             });
         fixture.Permissions.AllowLocal("bytes");
         fixture.Send("first"); fixture.Send("second");
-        fixture.Until(() => fixture.Host.Borrows.Count == 2);
+        fixture.Pump.Until(() => fixture.Host.Borrows.Count == 2);
         Check(streams.Count == 2 && streams.All(stream => stream.Reads == 1), "Independent streams must each make progress without global serialization.");
         var first = fixture.Host.Borrows[0]; var second = fixture.Host.Borrows[1];
         Check(!ReferenceEquals(first.Storage, second.Storage), "Concurrent streams cannot borrow each other's scratch.");
@@ -167,14 +166,14 @@ internal static class Utf8DeliveryTests
         fixture.Ui.Drain();
         Check(streams.All(stream => stream.Reads == 1), "Early guest credit must not recycle native delivery storage or advance its producer.");
         first.Completion.SetResult(); second.Completion.SetResult();
-        fixture.Until(() => fixture.Host.Borrows.Count == 4);
+        fixture.Pump.Until(() => fixture.Host.Borrows.Count == 4);
         Check(streams.All(stream => stream.Reads == 2),
             "Native completion must allow the next item without overlapping a stream's borrow.");
         Throws<ObjectDisposedException>(() => _ = first.Script.Script);
         Throws<ObjectDisposedException>(() => _ = second.Script.Script);
         foreach (var borrow in fixture.Host.Borrows.Skip(2)) borrow.Completion.SetResult();
         fixture.Send("first", "credit", "1"); fixture.Send("second", "credit", "1");
-        fixture.Until(() => fixture.Host.Frames.Count(frame => frame.Contains("\"type\":\"stream-end\"", StringComparison.Ordinal)) == 2);
+        fixture.Pump.Until(() => fixture.Host.Frames.Count(frame => frame.Contains("\"type\":\"stream-end\"", StringComparison.Ordinal)) == 2);
         var items = fixture.Host.Frames.Where(frame => frame.Contains("\"encoding\":\"base64\"", StringComparison.Ordinal)).ToArray();
         foreach (var id in new[] { "first", "second" })
         {
@@ -209,14 +208,15 @@ internal static class Utf8DeliveryTests
             { read.DocumentLifetime = context.DocumentLifetime; return ValueTask.FromResult<Stream>(read); });
         fixture.Permissions.AllowLocal("bytes");
         var retained = BeginIgnoredRead(fixture, read);
-        fixture.Callbacks.InvalidateDocument();
-        fixture.Until(() => read.DocumentLifetime.IsCancellationRequested);
-        // Keep the ignored read alive and observe actual scratch collection through a weak reference,
-        // rather than inferring release from a timing delay after CancelAsync notification.
-        fixture.Until(() => { GC.Collect(); return !retained.TryGetTarget(out _); });
+        var revoked = ((DesktopWindow)fixture.Owner).Document.InvalidateAsync();
+        fixture.Pump.Until(revoked);
+        revoked.GetAwaiter().GetResult();
+        Check(read.DocumentLifetime.IsCancellationRequested, "Invalidation did not revoke the document.");
+        Collect();
+        Check(!retained.TryGetTarget(out _), "Revocation callbacks retained the idle delivery scratch.");
         Check(!read.PendingRead.Task.IsCompleted, "Scratch release cannot require an uncooperative producer read to finish.");
         read.PendingRead.SetResult(0);
-        fixture.Until(() => read.Disposed);
+        fixture.Pump.Until(read.Disposed.Task);
         Check(fixture.Session.Failure is null, "Completing the abandoned producer must not fail the live session.");
 
         static void Collect() { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); }
@@ -251,11 +251,11 @@ internal static class Utf8DeliveryTests
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static WeakReference<byte[]> BeginIgnoredRead(DeliveryFixture fixture, IgnoringReadStream read)
     {
-        fixture.Send("ignored"); fixture.Until(() => fixture.Host.Borrows.Count == 1);
+        fixture.Send("ignored"); fixture.Pump.Until(() => fixture.Host.Borrows.Count == 1);
         var borrow = fixture.Host.Borrows.Single();
         var weak = new WeakReference<byte[]>(borrow.Storage);
         borrow.Completion.SetResult();
-        fixture.Until(() => read.Reads == 2);
+        fixture.Pump.Until(read.Blocked.Task);
         fixture.Host.Borrows.Clear();
         return weak;
     }
@@ -317,21 +317,23 @@ internal static class Utf8DeliveryTests
     private sealed class IgnoringReadStream : MemoryStream
     {
         internal int Reads { get; private set; }
-        internal bool Disposed { get; private set; }
+        internal TaskCompletionSource Blocked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Disposed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal CancellationToken DocumentLifetime { get; set; }
         internal TaskCompletionSource<int> PendingRead { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
             Reads++;
-            if (Reads != 1) return new(PendingRead.Task);
+            if (Reads != 1) { Blocked.TrySetResult(); return new(PendingRead.Task); }
             buffer.Span[0] = 42;
             return ValueTask.FromResult(1);
         }
-        protected override void Dispose(bool disposing) { Disposed = true; base.Dispose(disposing); }
+        protected override void Dispose(bool disposing) { base.Dispose(disposing); Disposed.TrySetResult(); }
     }
     private sealed class DeliveryFixture : IDisposable
     {
-        internal QueuedUiDispatcher Ui { get; } = new(() => { }, drainBudget: 1);
+        internal UiTestPump Pump { get; } = new(drainBudget: 1);
+        internal QueuedUiDispatcher Ui => Pump.Dispatcher;
         internal EndpointRegistry Endpoints { get; } = new();
         internal EndpointPermissions Permissions { get; } = new();
         internal DesktopSession Session { get; }
@@ -363,12 +365,6 @@ internal static class Utf8DeliveryTests
                 + ",\"epoch\":" + Quote(Activation.Epoch) + ",\"capability\":" + Quote(Activation.Capability)
                 + (sequence is null ? ",\"endpoint\":\"bytes\",\"args\":\"\",\"credits\":2" : ",\"sequence\":" + Quote(sequence)) + "}";
             Callbacks.MessageReceived(new(json, Fixture.Local, NativeFrameKind.MainFrame));
-        }
-        internal void Until(Func<bool> done)
-        {
-            var watch = Stopwatch.StartNew();
-            while (!done() && watch.Elapsed < TimeSpan.FromSeconds(5)) { Ui.Drain(); Thread.Sleep(1); }
-            Check(done(), "UTF8 fixture timed out.");
         }
         public void Dispose() { Callbacks.InvalidateDocument(); Session.End(); }
     }

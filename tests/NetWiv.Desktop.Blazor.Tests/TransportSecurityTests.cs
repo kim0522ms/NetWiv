@@ -192,7 +192,12 @@ internal static class TransportSecurityTests
         {
             var dispatcher = new QueuedUiDispatcher(() => wake.Set());
             context.Start(dispatcher, Origin);
-            while (!stopped) { dispatcher.Drain(); if (!stopped) wake.WaitOne(100); }
+            while (!stopped)
+            {
+                dispatcher.Drain();
+                if (!stopped && !wake.WaitOne(TimeSpan.FromSeconds(30)))
+                    throw new TimeoutException("Missing dispatcher wake or stop.");
+            }
         }
         public void RequestStop() { stopped = true; wake.Set(); }
         public void Dispose() => wake.Dispose();

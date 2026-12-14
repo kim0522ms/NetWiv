@@ -108,7 +108,7 @@ public sealed partial class DesktopGuestBindings
         public void Complete() => Events.Dispose();
     }
 
-    private async IAsyncEnumerable<EventStreamFrame> Listen(EventListenRequest request, EndpointContext context,
+    internal async IAsyncEnumerable<EventStreamFrame> Listen(EventListenRequest request, EndpointContext context,
         [EnumeratorCancellation] CancellationToken token)
     {
         var subscription = await OnUi(context, token, () =>

@@ -111,7 +111,7 @@ internal static partial class WindowsExtendedTests
 
     private static void DialogsOnSta()
     {
-        var dispatcher = new ModalDispatcher();
+        using var dispatcher = new ModalDispatcher();
         using var services = new WindowsDesktopServices(dispatcher);
         var directory = Directory.CreateTempSubdirectory("netwiv-dialog-test-");
         try
@@ -160,44 +160,48 @@ internal static partial class WindowsExtendedTests
             foreach (var kind in Enum.GetValues<FileDialogKind>())
             {
                 Console.WriteLine("Dialog cancellation: " + kind);
-                using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
+                using var cancellation = new CancellationTokenSource();
+                var title = "NetWiv cancellation " + Guid.NewGuid().ToString("N");
+                using var automation = new DialogAutomation(title, 0, false, cancellation.Cancel);
                 var operation = services.ShowFileDialogAsync(new FileDialogOptions
                 {
-                    Kind = kind, Title = "NetWiv synthetic dialog", InitialDirectory = directory.FullName,
+                    Kind = kind, Title = title, InitialDirectory = directory.FullName,
                     SuggestedFileName = kind == FileDialogKind.SaveFile ? "synthetic.txt" : null,
                     Filters = (kind is FileDialogKind.OpenFolder or FileDialogKind.OpenFolders)
                         ? Array.Empty<FileDialogFilter>() : new[] { new FileDialogFilter("Synthetic text", new[] { "txt" }) }
                 }, cancellationToken: cancellation.Token).AsTask();
                 dispatcher.Until(operation);
+                automation.ThrowIfFailed();
                 Check.That(operation.IsCanceled, "Caller cancellation must be distinct from user dismissal for " + kind);
                 ForceCollection();
             }
-            using (var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(250)))
+            using (var cancellation = new CancellationTokenSource())
             {
                 Console.WriteLine("Dialog cancellation: TaskDialog");
+                var title = "NetWiv message " + Guid.NewGuid().ToString("N");
+                using var automation = new DialogAutomation(title, 0, true, cancellation.Cancel);
                 var operation = services.ShowMessageDialogAsync(new MessageDialogOptions
-                { Title = "NetWiv synthetic dialog", Message = "This owned test dialog closes automatically.", Buttons = MessageDialogButtons.OkCancel }, cancellationToken: cancellation.Token).AsTask();
+                { Title = title, Message = "This owned test dialog closes automatically.", Buttons = MessageDialogButtons.OkCancel }, cancellationToken: cancellation.Token).AsTask();
                 dispatcher.Until(operation);
+                automation.ThrowIfFailed();
                 Check.That(operation.IsCanceled, "TaskDialog must close through native cancellation while dispatch is in a modal turn.");
                 ForceCollection();
             }
-            var active = services.ShowFileDialogAsync(new FileDialogOptions { Title = "NetWiv shutdown dialog", InitialDirectory = directory.FullName }).AsTask();
             Console.WriteLine("Dialog cancellation: owner shutdown");
+            var shutdownTitle = "NetWiv shutdown " + Guid.NewGuid().ToString("N");
             Task? disposal = null;
-            var sharedDisposal = 0;
-            using var shutdown = new Timer(_ =>
+            Task? repeated = null;
+            using var shutdown = new DialogAutomation(shutdownTitle, 0, false, () =>
             {
                 disposal = services.DisposeAsync().AsTask();
-                var second = services.DisposeAsync().AsTask();
-                Interlocked.Exchange(ref sharedDisposal, ReferenceEquals(disposal, second) ? 1 : -1);
-            }, null, 250, Timeout.Infinite);
+                repeated = services.DisposeAsync().AsTask();
+            });
+            var active = services.ShowFileDialogAsync(new FileDialogOptions { Title = shutdownTitle, InitialDirectory = directory.FullName }).AsTask();
             dispatcher.Until(active);
-            var stopWait = System.Diagnostics.Stopwatch.StartNew();
-            while (disposal is null && stopWait.Elapsed < TimeSpan.FromSeconds(2)) Thread.Yield();
-            Check.That(disposal is not null, "Shutdown must have requested asynchronous disposal.");
+            shutdown.ThrowIfFailed();
+            Check.That(disposal is not null && ReferenceEquals(disposal, repeated), "Concurrent disposal must share cleanup.");
             dispatcher.Until(disposal!);
             disposal!.GetAwaiter().GetResult();
-            Check.That(sharedDisposal == 1, "Concurrent disposal calls must await the same native cleanup completion.");
             Check.That(active.IsFaulted && active.Exception!.GetBaseException() is ObjectDisposedException, "Owner shutdown must close the native dialog and terminate its task.");
         }
         finally { directory.Delete(true); }
@@ -298,27 +302,30 @@ internal static partial class WindowsExtendedTests
         GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
     }
 
-    private sealed class ModalDispatcher : IUiDispatcher
+    private sealed class ModalDispatcher : IUiDispatcher, IDisposable
     {
         private readonly int owner = Environment.CurrentManagedThreadId;
         private readonly ConcurrentQueue<Action> queue = new();
         public bool CheckAccess() => owner == Environment.CurrentManagedThreadId;
-        public void Post(Action action) => queue.Enqueue(action);
+        private readonly AutoResetEvent posted = new(false);
+        public void Dispose() => posted.Dispose();
+        public void Post(Action action) { queue.Enqueue(action); posted.Set(); }
         public ValueTask<T> InvokeAsync<T>(Func<T> action, CancellationToken beforeAdmission = default)
         {
             beforeAdmission.ThrowIfCancellationRequested();
             var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-            queue.Enqueue(() => { try { completion.TrySetResult(action()); } catch (Exception error) { completion.TrySetException(error); } });
+            Post(() => { try { completion.TrySetResult(action()); } catch (Exception error) { completion.TrySetException(error); } });
             return new ValueTask<T>(completion.Task);
         }
         internal void Until(Task task)
         {
-            var timeout = System.Diagnostics.Stopwatch.StartNew();
-            while (!task.IsCompleted && timeout.Elapsed < TimeSpan.FromSeconds(10))
+            WaitHandle[] signals = [posted, ((IAsyncResult)task).AsyncWaitHandle];
+            while (!task.IsCompleted)
             {
-                if (queue.TryDequeue(out var action)) action(); else Thread.Yield();
+                if (queue.TryDequeue(out var action)) action();
+                else if (WaitHandle.WaitAny(signals, TimeSpan.FromSeconds(30)) == WaitHandle.WaitTimeout)
+                    throw new TimeoutException("Native modal operation did not signal completion.");
             }
-            Check.That(task.IsCompleted, "Native modal operation must complete.");
         }
     }
 

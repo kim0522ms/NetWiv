@@ -42,7 +42,7 @@ public sealed partial class DesktopWindow : IAsyncDisposable, IDocumentOwner
     /// <summary>The primary view. Child views have their own navigation and document lifetime.</summary>
     public DesktopWebView WebView { get; }
     internal DesktopSession Session => session;
-    internal int WaitingForStreamCredit => document.WaitingForStreamCredit;
+    internal DocumentSession Document => document;
     internal Task<IWindowHost> HostReady => hostReady.Task;
     /// <summary>Identifies the primary view for routing document messages.</summary>
     public string WebViewId { get; }

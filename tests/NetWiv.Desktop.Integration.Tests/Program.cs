@@ -12,17 +12,19 @@ internal static class Program
 {
     private static async Task<int> Main(string[] args)
     {
-        if (args.Length == 5 && args[0] == "--hold-primary")
+        if (args.Length == 4 && args[0] == "--hold-primary")
         {
             await using var primary = (await SingleInstanceSession.StartOrForwardAsync(Identity(args[3], args[1]), new([], args[3]), args[2])).Primary!;
-            File.WriteAllText(args[4], "ready");
+            Console.WriteLine("primary-ready");
             await Task.Delay(Timeout.InfiniteTimeSpan);
             return 1;
         }
         if (args.Length != 0 && args[0] == "--restart-child")
         {
-            File.WriteAllLines(args[1] + ".tmp", args[2..], new UTF8Encoding(false));
-            File.Move(args[1] + ".tmp", args[1]);
+            using var reply = new NamedPipeClientStream(".", args[1], PipeDirection.Out);
+            reply.Connect(30000);
+            using var writer = new StreamWriter(reply, new UTF8Encoding(false));
+            foreach (var argument in args[2..]) writer.WriteLine(argument);
             return 0;
         }
         if (args.Length != 0) return await Child(args);
@@ -224,6 +226,11 @@ internal static class Program
         Assert(admission.Primary is not null && !admission.Forwarded);
         await using (var primary = admission.Primary!)
         {
+            using (var truncated = new NamedPipeClientStream(".", primary.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly))
+            {
+                await truncated.ConnectAsync(5000);
+                await truncated.WriteAsync(new byte[] { 8 });
+            }
             using (var invalid = new NamedPipeClientStream(".", primary.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly))
             {
                 await invalid.ConnectAsync(5000);
@@ -276,27 +283,32 @@ internal static class Program
     {
         var identifier = "org.netwiv.crashed" + Guid.NewGuid().ToString("N");
         var state = Path.Combine(root, "crashed-primary");
-        var ready = Path.Combine(root, "primary-ready");
-        using var child = Process.Start(ChildStartInfo(["--hold-primary", identifier, state, root, ready]))!;
+        var start = ChildStartInfo(["--hold-primary", identifier, state, root]);
+        start.RedirectStandardOutput = true;
+        using var child = Process.Start(start)!;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         try
         {
-            while (!File.Exists(ready))
-            {
-                if (child.HasExited) throw new Exception("The owned crash fixture exited before acquiring its instance.");
-                await Task.Delay(10, timeout.Token);
-            }
+            Assert(await child.StandardOutput.ReadLineAsync(timeout.Token) == "primary-ready");
             child.Kill(); await child.WaitForExitAsync(timeout.Token);
-            InstanceAdmission replacement;
-            while (true)
+            // Windows may signal exit before closing the child's pipe and lock handles.
+            // Establish lock availability independently, then make exactly one admission attempt.
+            if (OperatingSystem.IsWindows())
             {
-                try
+                var locks = Directory.GetFiles(state, "*.lock");
+                Assert(locks.Length == 2);
+                foreach (var path in locks)
                 {
-                    replacement = await SingleInstanceSession.StartOrForwardAsync(Identity(root, identifier), new([], root), state, timeout.Token);
-                    break;
+                    var spin = new SpinWait();
+                    while (true)
+                    {
+                        timeout.Token.ThrowIfCancellationRequested();
+                        try { using var lease = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None); break; }
+                        catch (IOException error) when ((error.HResult & 0xffff) == 32) { spin.SpinOnce(); }
+                    }
                 }
-                catch (IOException) { await Task.Delay(10, timeout.Token); } // OS handle cleanup may complete after process exit is signaled.
             }
+            var replacement = await SingleInstanceSession.StartOrForwardAsync(Identity(root, identifier), new([], root), state, timeout.Token);
             Assert(replacement.Primary is not null);
             await replacement.Primary!.DisposeAsync();
         }
@@ -333,7 +345,9 @@ internal static class Program
 
     private static async Task Restart(string root)
     {
-        var output = Path.Combine(root, "restart-arguments");
+        var output = "restart-" + Guid.NewGuid().ToString("N");
+        using var reply = new NamedPipeServerStream(output, PipeDirection.In, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         List<string> fixedArguments = [];
         if (RuntimeFeature.IsDynamicCodeSupported && Path.GetFileNameWithoutExtension(Environment.ProcessPath!).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
             fixedArguments.Add(Path.Combine(AppContext.BaseDirectory, "NetWiv.Desktop.Integration.Tests.dll"));
@@ -346,10 +360,14 @@ internal static class Program
         Assert(plan.Arguments[0] == "a b");
         Throws<ArgumentException>(() => handler.Restart(new DesktopRestartPlan(Path.Combine(root, "another-application"), [])));
         Throws<ArgumentException>(() => handler.CreatePlan(["invalid\0argument"]));
-        Assert(!File.Exists(output));
+        Assert(!reply.IsConnected);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var connected = reply.WaitForConnectionAsync(timeout.Token);
         handler.Restart(plan);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        while (!File.Exists(output)) await Task.Delay(10, timeout.Token);
-        Assert(File.ReadAllLines(output).SequenceEqual(new[] { "a b", "quote\"value", "$(literal);&", "한글", "trailing\\" }));
+        await connected;
+        using var reader = new StreamReader(reply);
+        var received = new List<string>();
+        while (await reader.ReadLineAsync(timeout.Token) is { } argument) received.Add(argument);
+        Assert(received.SequenceEqual(new[] { "a b", "quote\"value", "$(literal);&", "한글", "trailing\\" }));
     }
 }

@@ -15,32 +15,32 @@ internal static class InputTests
         var window = fixture.Create("main");
         var host = fixture.Backend.Windows.Single();
         var caps = window.WebView.GetInputCapabilitiesAsync().AsTask();
-        fixture.Until(() => caps.IsCompleted);
+        fixture.Pump.Until(caps);
         ExpandedTests.Check(caps.Result.HasFlag(WebViewInputCapabilities.FocusTraversal)
             && !caps.Result.HasFlag(WebViewInputCapabilities.NativeFileDrop), "Native file routing is independent of browser focus and drop disabling.");
         foreach (var direction in Enum.GetValues<WebViewFocusDirection>())
         {
             var focus = window.WebView.FocusAsync(direction).AsTask();
-            fixture.Until(() => focus.IsCompleted);
+            fixture.Pump.Until(focus);
             focus.GetAwaiter().GetResult();
         }
         ExpandedTests.Check(host.FocusMoves.SequenceEqual(Enum.GetValues<WebViewFocusDirection>()), "Focus directions must reach the native engine unchanged.");
         var disable = window.WebView.SetExternalDropModeAsync(ExternalDropMode.Disabled).AsTask();
-        fixture.Until(() => disable.IsCompleted);
+        fixture.Pump.Until(disable);
         disable.GetAwaiter().GetResult();
         var nativeFiles = window.WebView.SetExternalDropModeAsync(ExternalDropMode.NativeFiles).AsTask();
-        fixture.Until(() => nativeFiles.IsCompleted);
+        fixture.Pump.Until(nativeFiles);
         ExpandedTests.Check(nativeFiles.IsFaulted && nativeFiles.Exception!.InnerException is NotSupportedException
             && host.DropMode == ExternalDropMode.Disabled, "Unsupported file routing cannot mutate browser drop behavior and pass.");
         host.InputCapabilities &= ~WebViewInputCapabilities.FocusTraversal;
         var traversal = window.WebView.FocusAsync(WebViewFocusDirection.Next).AsTask();
-        fixture.Until(() => traversal.IsCompleted);
+        fixture.Pump.Until(traversal);
         ExpandedTests.Check(traversal.IsFaulted && host.FocusMoves.Count == 3, "Programmatic focus cannot imply traversal support.");
         var context = fixture.Activate(window);
         var stale = fixture.Session.InvokeForDocumentAsync(context, w => w.WebView.FocusAsync()).AsTask();
         fixture.Ui.Drain();
         host.Callbacks.InvalidateDocument();
-        fixture.Until(() => stale.IsCompleted);
+        fixture.Pump.Until(stale);
         ExpandedTests.Check(stale.IsCanceled && host.FocusMoves.Count == 3 && fixture.Session.Failure is null,
             "Focus must preserve the calling document's lease through the backend queue.");
         ExpandedTests.Expect<ArgumentOutOfRangeException>(() => window.WebView.FocusAsync((WebViewFocusDirection)99));
@@ -73,7 +73,7 @@ internal static class InputTests
         host.Callbacks.WebViewFocusChanged!(new(true));
         host.Callbacks.FileDrag!(new(FileDragKind.Dropped, new(-2.5, 8), paths));
         paths[0] = "changed-path";
-        fixture.Until(() => focused == 1 && dragged == 1);
+        fixture.Pump.Until(() => focused == 1 && dragged == 1);
         ExpandedTests.Check(received!.Paths.Single() == "captured-path" && received.Position == new LogicalPoint(-2.5, 8),
             "File paths are copied and coordinates remain local logical values.");
         ExpandedTests.Expect<NotSupportedException>(() => ((IList<string>)received.Paths)[0] = "write");
@@ -86,7 +86,7 @@ internal static class InputTests
         var replacementFocus = 0;
         replacement.WebView.FocusChanged += _ => replacementFocus++;
         fixture.Backend.Windows.Last().Callbacks.WebViewFocusChanged!(new(true));
-        fixture.Until(() => replacementFocus == 1);
+        fixture.Pump.Until(() => replacementFocus == 1);
         ExpandedTests.Check(focused == 1, "Reused window labels cannot revive a closed WebView's callbacks.");
     }
 
@@ -96,7 +96,7 @@ internal static class InputTests
         var first = fixture.Create("first");
         var second = fixture.Create("second");
         var creation = first.CreateWebViewAsync("child", new(), new(0, 0, 100, 100)).AsTask();
-        fixture.Until(() => creation.IsCompleted);
+        fixture.Pump.Until(creation);
         var child = creation.GetAwaiter().GetResult();
         var host = fixture.Backend.Windows[0].Children.Single();
         host.Activate();
@@ -110,17 +110,17 @@ internal static class InputTests
         var moveGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         host.NextReparent = moveGate;
         var move = child.ReparentAsync(second, new(10, 20, 200, 150)).AsTask();
-        fixture.Until(() => host.Reparents == 1);
+        fixture.Pump.Until(() => host.Reparents == 1);
         child.Callbacks.WebViewFocusChanged!(new(true));
         fixture.DrainPending();
         ExpandedTests.Check(events == 0, "Native input cannot publish the intermediate reparent owner.");
         moveGate.SetResult();
-        fixture.Until(() => move.IsCompleted);
+        fixture.Pump.Until(move);
         move.GetAwaiter().GetResult();
         child.Callbacks.WebViewFocusChanged!(new(true));
-        fixture.Until(() => events == 1);
+        fixture.Pump.Until(() => events == 1);
         var close = child.CloseAsync().AsTask();
-        fixture.Until(() => close.IsCompleted);
+        fixture.Pump.Until(close);
         child.Callbacks.WebViewFocusChanged!(new(true));
         fixture.DrainPending();
         ExpandedTests.Check(events == 1, "Closed child views cannot deliver input into surviving windows.");

@@ -239,7 +239,7 @@ app.Run(async session =>
                     {
                         var reader = await session.Dispatcher.InvokeAsync(() => new LinuxDesktopServices(session.Dispatcher));
                         var pending = reader.ReadClipboardTextAsync().AsTask();
-                        for (var i = 0; i < 100 && await session.Dispatcher.InvokeAsync(() => reader.PendingClipboardReadCount) == 0; i++) await Task.Delay(10);
+                        // The FIFO dispatcher executes StartRead before this inspection.
                         Check(await session.Dispatcher.InvokeAsync(() => reader.PendingClipboardReadCount) == 1, "native clipboard read waits for owned unresponsive selection");
                         await reader.DisposeAsync();
                         try { await pending.WaitAsync(TimeSpan.FromSeconds(5)); throw new InvalidOperationException("A disposed clipboard read remained active."); } catch (OperationCanceledException) { }

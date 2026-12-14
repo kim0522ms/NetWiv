@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using NetWiv.Desktop;
 
 internal static class RawBinaryDeliveryTests
@@ -54,16 +53,16 @@ internal static class RawBinaryDeliveryTests
         foreach (var child in new[] { false, true })
         {
             using var fixture = new RawFixture(child);
-            fixture.Send("cancel-me", binaryBytes: child); fixture.Until(() => fixture.Host.Received.Count == 1);
+            fixture.Send("cancel-me", binaryBytes: child); fixture.Pump.Until(() => fixture.Host.Received.Count == 1);
             var pending = fixture.Host.Received.Single();
             Check(pending.Chunk.DocumentEpoch == fixture.Activation.Epoch && pending.Chunk.RequestId == "cancel-me",
                 "Main and child native frames must bind their own admitted document identity.");
-            fixture.Send("cancel-me", "cancel"); fixture.Until(() => pending.CancelObserved.Task.IsCompleted);
+            fixture.Send("cancel-me", "cancel"); fixture.Pump.Until(pending.CancelObserved.Task);
             Check(pending.Chunk.Bytes.Length == 49152 && pending.Chunk.Bytes.Span[0] == 53 && pending.Chunk.BinaryBytes == child
                 && fixture.Host.Controls.Count == 0
                 && fixture.Session.State == DesktopSessionState.Running, "Cancellation must not complete delivery or send a terminal before native quiescence.");
             pending.Terminal.SetCanceled(pending.Chunk.RequestCancellation);
-            fixture.Until(() => fixture.Host.Controls.Any(script => script.Contains("\"code\":\"cancelled\"", StringComparison.Ordinal)));
+            fixture.Pump.Until(() => fixture.Host.Controls.Any(script => script.Contains("\"code\":\"cancelled\"", StringComparison.Ordinal)));
             Expect<ObjectDisposedException>(() => _ = pending.Chunk.Bytes);
             Check(fixture.Body.Disposed && fixture.Session.Failure is null && fixture.Session.State == DesktopSessionState.Running,
                 "An explicitly cancelled current-document stream must dispose its producer without failing the application.");
@@ -142,13 +141,13 @@ internal static class RawBinaryDeliveryTests
         using var fixture = new FeatureFixture();
         var source = fixture.Create("source"); var destination = fixture.Create("destination");
         var creation = source.CreateWebViewAsync("moving", new(), new(0, 0, 100, 100)).AsTask();
-        fixture.Until(() => creation.IsCompleted);
+        fixture.Pump.Until(creation);
         var child = creation.GetAwaiter().GetResult();
         var native = fixture.Backend.Windows.First().Children.Single();
         DocumentActivation? deferred = null;
         native.DuringNativeReparent = () => deferred = child.Callbacks.CommitDocument(Fixture.Local, "pending", DocumentTransportFeatures.BinaryReplies);
         var move = child.ReparentAsync(destination, new(0, 0, 100, 100)).AsTask();
-        fixture.Until(() => move.IsCompleted); move.GetAwaiter().GetResult();
+        fixture.Pump.Until(move); move.GetAwaiter().GetResult();
         Check(deferred is { IsDeferred: true, BootstrapScript.Length: 0 }, "A deferred child commit cannot bind a receiver or mint transport authority.");
     }
 
@@ -213,7 +212,8 @@ internal static class RawBinaryDeliveryTests
     }
     private sealed class RawFixture : IDisposable
     {
-        internal QueuedUiDispatcher Dispatcher { get; } = new(() => { });
+        internal UiTestPump Pump { get; } = new();
+        internal QueuedUiDispatcher Dispatcher => Pump.Dispatcher;
         internal DesktopSession Session { get; }
         internal RawHost Host { get; } = new();
         internal BodyStream Body { get; } = new();
@@ -239,12 +239,6 @@ internal static class RawBinaryDeliveryTests
             "{\"version\":1,\"type\":\"" + type + "\",\"id\":\"" + id + "\",\"endpoint\":\"raw\",\"args\":\"\",\"credits\":2,\"epoch\":\""
             + Activation.Epoch + "\",\"capability\":\"" + Activation.Capability + "\"" + (binaryBytes ? ",\"binaryBytes\":true" : "")
             + "}", Fixture.Local, NativeFrameKind.MainFrame));
-        internal void Until(Func<bool> done)
-        {
-            var watch = Stopwatch.StartNew();
-            while (!done() && watch.Elapsed < TimeSpan.FromSeconds(5)) { Dispatcher.Drain(); Thread.Sleep(1); }
-            Check(done(), "Raw fixture timed out.");
-        }
         public void Dispose() { Callbacks.InvalidateDocument(); Session.End(); }
     }
 }

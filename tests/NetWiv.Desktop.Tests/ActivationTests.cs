@@ -56,7 +56,7 @@ internal static class ActivationTests
         var input = new List<Uri> { first, second };
         var activation = fixture.Session.DispatchActivationAsync(input).AsTask();
         input.Clear();
-        fixture.Until(() => activation.IsCompleted);
+        fixture.Pump.Until(activation);
         activation.GetAwaiter().GetResult();
         ExpandedTests.Check(received!.SequenceEqual(new[] { first, second }), "URL ordering and ownership must survive caller list mutation.");
         ExpandedTests.Expect<NotSupportedException>(() => ((IList<Uri>)received!)[0] = second);
@@ -74,7 +74,7 @@ internal static class ActivationTests
         using (UiExecutionContext.System()) pending = fixture.Session.DispatchActivationAsync(Array.Empty<Uri>()).AsTask();
         fixture.Ui.CloseAdmission();
         var cleanup = fixture.Ui.InvokeSystemAsync(() => 7).AsTask();
-        fixture.Until(() => pending.IsCompleted && cleanup.IsCompleted);
+        fixture.Pump.Until(Task.WhenAll(pending, cleanup));
         ExpandedTests.Check(pending.IsFaulted && reopened == 0 && cleanup.Result == 7 && fixture.Session.Failure is null,
             "Host activation must never inherit cleanup admission from its lifecycle consumer.");
     }
@@ -88,7 +88,7 @@ internal static class ActivationTests
         var activation = fixture.Session.DispatchActivationAsync(Array.Empty<Uri>()).AsTask();
         fixture.Session.BeginStopping();
         fixture.Session.CompleteStartup();
-        fixture.Until(() => ready.IsCompleted && activation.IsCompleted);
+        fixture.Pump.Until(Task.WhenAll(ready, activation));
         ExpandedTests.Check(ready.IsCanceled && activation.IsCanceled && !notified && fixture.Session.Failure is null,
             "Stop or failed startup cannot leave a host activation consumer waiting or notify an unready application.");
     }
@@ -102,7 +102,7 @@ internal static class ActivationTests
         batch.Clear();
         fixture.Context.Reopened();
         fixture.Start();
-        fixture.Until(() => fixture.StartupEntered);
+        fixture.Pump.Until(fixture.StartupEntered.Task);
         fixture.Context.OpenedUrls([new("netwiv-test://last")]);
         var observed = new List<string>();
         void CheckScope() => ExpandedTests.Check(fixture.Ui.CheckAccess() && !UiExecutionContext.IsSystem && UiExecutionContext.Current is null,
@@ -111,10 +111,10 @@ internal static class ActivationTests
         fixture.Session.OpenedUrls += urls => { CheckScope(); observed.Add(string.Join(',', urls.Select(uri => uri.Host))); };
         var reached = false;
         fixture.Ui.Post(() => reached = true);
-        fixture.Until(() => reached);
+        fixture.Pump.Until(() => reached);
         ExpandedTests.Check(observed.Count == 0, "Queued OS activations cannot precede asynchronous application handler registration.");
         fixture.ReleaseStartup();
-        fixture.Until(() => observed.Count == 4);
+        fixture.Pump.Until(() => observed.Count == 4);
         ExpandedTests.Check(observed.SequenceEqual(new[] { "reopened", "first,second", "reopened", "last" }) && fixture.Session.Failure is null,
             "One native consumer must preserve event order and copied URL batch order across readiness.");
     }
@@ -133,13 +133,13 @@ internal static class ActivationTests
         }
         using var stopping = new NativeActivationFixture();
         stopping.Start();
-        stopping.Until(() => stopping.StartupEntered);
+        stopping.Pump.Until(stopping.StartupEntered.Task);
         var notified = false;
         stopping.Session.Reopened += () => notified = true;
         for (var index = 0; index < 32; index++) stopping.Context.Reopened();
         stopping.Context.Stopping();
         var preparation = stopping.Context.PrepareStopAsync().AsTask();
-        stopping.Until(() => preparation.IsCompleted);
+        stopping.Pump.Until(preparation);
         preparation.GetAwaiter().GetResult();
         stopping.Context.Reopened();
         ExpandedTests.Check(!notified && stopping.Session.Failure is null,
@@ -152,7 +152,7 @@ internal static class ActivationTests
         {
             using var fixture = new NativeActivationFixture();
             fixture.Start();
-            fixture.Until(() => fixture.StartupEntered);
+            fixture.Pump.Until(fixture.StartupEntered.Task);
             var notified = 0;
             fixture.Session.Reopened += () =>
             {
@@ -164,9 +164,10 @@ internal static class ActivationTests
             fixture.Context.Reopened();
             fixture.Context.Reopened();
             fixture.ReleaseStartup();
-            fixture.Until(() => fixture.Session.Failure is not null);
+            fixture.Pump.Until(() => notified == 1);
+            fixture.Pump.Until(fixture.Context.ActivationCompletion);
             var preparation = fixture.Context.PrepareStopAsync().AsTask();
-            fixture.Until(() => preparation.IsCompleted);
+            fixture.Pump.Until(preparation);
             preparation.GetAwaiter().GetResult();
             ExpandedTests.Check(notified == 1 && (cancellationFailure
                     ? fixture.Session.Failure?.InnerException is OperationCanceledException
@@ -189,27 +190,23 @@ internal static class ActivationTests
 internal sealed class NativeActivationFixture : IDisposable
 {
     private readonly TaskCompletionSource startupGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    internal QueuedUiDispatcher Ui { get; } = new(() => { }, drainBudget: 1);
+    internal UiTestPump Pump { get; } = new(drainBudget: 1);
+    internal QueuedUiDispatcher Ui => Pump.Dispatcher;
     internal DesktopSession Session { get; }
     internal DesktopBackendContext Context { get; }
-    internal bool StartupEntered { get; private set; }
+    internal TaskCompletionSource StartupEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal NativeActivationFixture()
     {
         Session = new(new DeferredBackend(), new(), new(), exitOnLastWindowClose: false);
-        Context = new(Session, async _ => { StartupEntered = true; await startupGate.Task; });
+        Context = new(Session, async _ => { StartupEntered.SetResult(); await startupGate.Task; });
     }
     internal void Start() => Context.Start(Ui, Fixture.Local);
     internal void ReleaseStartup() => startupGate.TrySetResult();
-    internal void Until(Func<bool> done)
-    {
-        var timeout = System.Diagnostics.Stopwatch.StartNew();
-        while (!done() && timeout.Elapsed < TimeSpan.FromSeconds(5)) { Ui.Drain(); Thread.Sleep(1); }
-        ExpandedTests.Check(done(), "Native activation fixture timed out.");
-    }
+
     public void Dispose()
     {
         var preparation = Context.PrepareStopAsync().AsTask();
-        Until(() => preparation.IsCompleted);
+        Pump.Until(preparation);
         preparation.GetAwaiter().GetResult();
         Context.Stopped();
         startupGate.TrySetResult();

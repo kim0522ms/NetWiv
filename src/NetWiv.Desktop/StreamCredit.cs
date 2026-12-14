@@ -1,7 +1,7 @@
 namespace NetWiv.Desktop;
 
 /// <summary>One permit per bounded outstanding item. Acknowledgements are strictly sequential.</summary>
-internal sealed class StreamCredit(int capacity, SemaphoreSlim documentBudget) : IDisposable
+internal sealed class StreamCredit(int capacity, SemaphoreSlim documentBudget, Action? blocked = null) : IDisposable
 {
     private readonly object gate = new();
     private readonly SemaphoreSlim available = new(capacity, capacity);
@@ -16,7 +16,11 @@ internal sealed class StreamCredit(int capacity, SemaphoreSlim documentBudget) :
     private Task WaitForPermit(SemaphoreSlim permits, CancellationToken cancellation)
     {
         var wait = permits.WaitAsync(cancellation);
-        if (!wait.IsCompleted) waiting = wait;
+        if (!wait.IsCompleted)
+        {
+            waiting = wait;
+            blocked?.Invoke();
+        }
         return wait;
     }
 

@@ -157,8 +157,16 @@ public sealed partial class SingleInstanceSession : IAsyncDisposable, IDesktopLi
                     await server.WriteAsync(new byte[] { accepted ? (byte)1 : (byte)2 }, timeout.Token).ConfigureAwait(false);
                 }
                 catch (Exception error) when (error is IOException or InvalidDataException or OperationCanceledException or DecoderFallbackException or ArgumentException) { }
+                if (_stop.IsCancellationRequested) break;
+                // Unix clients may already be queued on the listening socket when the ACK is read.
+                // Keep that socket alive across requests; disposing it resets the queued clients.
+                if (!OperatingSystem.IsWindows())
+                {
+                    if (server.IsConnected) server.Disconnect();
+                    continue;
+                }
                 server.Dispose();
-                if (!_stop.IsCancellationRequested) server = NewServer(name);
+                server = NewServer(name);
             }
         }
         finally { server.Dispose(); }

@@ -2,10 +2,12 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Support/TestTemporaryDirectory.cs" Link="TestTemporaryDirectory.cs" />
+    <Compile Include="../Support/ManualTick.cs" Link="ManualTick.cs" />
     <ProjectReference Include="../../src/NetWiv.Desktop.Extensions/NetWiv.Desktop.Extensions.csproj" />
   </ItemGroup>
 </Project>

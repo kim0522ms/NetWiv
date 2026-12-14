@@ -40,12 +40,13 @@ internal static unsafe partial class WindowsClipboardNativeTests
     private static int RunPrivate()
     {
         using var isolation = new PrivateStation();
-        var dispatcher = new QueuedUiDispatcher(() => { });
+        using var wake = new AutoResetEvent(false);
+        var dispatcher = new QueuedUiDispatcher(() => wake.Set());
         using var services = new WindowsDesktopServices(dispatcher);
         var owner = CreateWindow();
         var checks = 0;
         void Verify(bool condition, string label) { Check.That(condition, label); checks++; Console.WriteLine("PASS: " + label); }
-        void Wait(Task operation) => Pump(operation, dispatcher);
+        void Wait(Task operation) => Pump(operation, dispatcher, wake);
         T Result<T>(ValueTask<T> operation) { var task = operation.AsTask(); Wait(task); return task.GetAwaiter().GetResult(); }
         void WriteText(string value) => Wait(services.WriteClipboardTextAsync(value).AsTask());
         try
@@ -143,16 +144,27 @@ internal static unsafe partial class WindowsClipboardNativeTests
         return checks;
     }
 
-    private static void Pump(Task operation, QueuedUiDispatcher dispatcher)
+    [LibraryImport("user32", SetLastError = true)]
+    private static partial uint MsgWaitForMultipleObjectsEx(uint count, nint* handles, uint milliseconds, uint mask, uint flags);
+
+    private static void Pump(Task operation, QueuedUiDispatcher dispatcher, AutoResetEvent wake)
     {
+        var completion = ((IAsyncResult)operation).AsyncWaitHandle;
+        nint* handles = stackalloc nint[] { wake.SafeWaitHandle.DangerousGetHandle(), completion.SafeWaitHandle.DangerousGetHandle() };
         var elapsed = Stopwatch.StartNew();
         while (!operation.IsCompleted)
         {
             if (elapsed.Elapsed > TimeSpan.FromSeconds(5)) throw new TimeoutException("The owned clipboard operation did not complete.");
             dispatcher.Drain();
             while (PeekMessageW(out var message, 0, 0, 0, 1)) { TranslateMessage(ref message); DispatchMessageW(ref message); }
-            Thread.Sleep(1);
+            if (!operation.IsCompleted)
+            {
+                // QS_ALLINPUT | MWMO_INPUTAVAILABLE: wake for the operation, dispatcher or native messages.
+                var result = MsgWaitForMultipleObjectsEx(2, handles, 5000, 0x04FF, 0x0004);
+                if (result == uint.MaxValue) throw Failure("MsgWaitForMultipleObjectsEx");
+            }
         }
+        GC.KeepAlive(completion);
         operation.GetAwaiter().GetResult();
     }
     private static nint CreateWindow()
@@ -209,17 +221,20 @@ internal static unsafe partial class WindowsClipboardNativeTests
             }
             catch { Dispose(); throw; }
         }
-        internal void Release() => release.Set();
-        public void Dispose()
+        internal void Release()
         {
-            Release();
-            if (!thread.Join(TimeSpan.FromSeconds(3)))
+            release.Set();
+            if (!thread.Join(TimeSpan.FromSeconds(10)))
             {
                 // Do not restore a process-wide station while an owned worker
                 // could still call a clipboard API. Exit this isolated child.
                 Console.Error.WriteLine("FAIL: owned clipboard contender did not stop; private child exiting without station restoration.");
                 Environment.Exit(1);
             }
+        }
+        public void Dispose()
+        {
+            Release();
             ready.Dispose(); release.Dispose();
             if (failure is not null) throw failure;
         }

@@ -73,6 +73,7 @@ public sealed class DesktopMenus : IDisposable
     }
 
     public event Action<MenuNode>? Activated;
+    internal int ActivationSubscriberCount => Activated?.GetInvocationList().Length ?? 0;
     public IReadOnlySet<MenuAction> SupportedActions => driver is IMenuActionDriver actions ? actions.SupportedActions : EmptyActions;
     /// <summary>A native menu action failed after its asynchronous admission. Called on the UI dispatcher.</summary>
     public event Action<Exception>? ActionFailed;

@@ -35,6 +35,7 @@ public sealed class SqliteDatabase : IAsyncDisposable
     private readonly int maximumBytes;
     private readonly int maximumRows;
     private nint database;
+    internal nint NativeHandle => database;
     private bool disposed;
     private SqliteDatabase(int maximumBytes, int maximumRows) => (this.maximumBytes, this.maximumRows) = (maximumBytes, maximumRows);
 

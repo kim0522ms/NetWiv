@@ -92,10 +92,10 @@ internal static class AllocationTests
     {
         var next = "quote\" <>& 한 😀" + new string('x', 262144);
         using var fixture = new Fixture(p => p.AllowLocal("echo"), (_, _, _) => ValueTask.FromResult(next));
-        fixture.Send("one"); fixture.Until(() => fixture.Host.Scripts.Count == 1);
+        fixture.Send("one"); fixture.Pump.Until(() => fixture.Host.Scripts.Count == 1);
         var saved = fixture.Host.Scripts[0];
         next = new string('y', 262144);
-        fixture.Send("two"); fixture.Until(() => fixture.Host.Scripts.Count == 2);
+        fixture.Send("two"); fixture.Pump.Until(() => fixture.Host.Scripts.Count == 2);
         var start = saved.IndexOf(".receive(", StringComparison.Ordinal) + ".receive(".Length;
         using var received = JsonDocument.Parse(saved[start..^3]);
         Check(received.RootElement.GetProperty("value").GetString() == "quote\" <>& 한 😀" + new string('x', 262144));

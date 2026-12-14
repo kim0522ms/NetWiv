@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using NetWiv.Desktop;
 using NetWiv.Desktop.Integration;
 
@@ -183,9 +182,11 @@ internal sealed class ActivationBackend : IDesktopBackend, IDisposable
         UiThread = Environment.CurrentManagedThreadId;
         context = value; dispatcher = new(() => signal.Set());
         context.Start(dispatcher, new Uri("netwiv://app/"));
-        var timeout = Stopwatch.StartNew();
-        while (!stopped && timeout.Elapsed < TimeSpan.FromSeconds(15)) { signal.WaitOne(10); dispatcher.Drain(); }
-        if (!stopped) throw new TimeoutException("Activation fixture did not stop.");
+        while (!stopped)
+        {
+            if (!signal.WaitOne(TimeSpan.FromSeconds(30))) throw new TimeoutException("No UI wake or stop request.");
+            dispatcher.Drain();
+        }
         context.Stopped();
     }
 

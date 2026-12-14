@@ -1128,7 +1128,6 @@ Run(true, false, async (backend, services) =>
     before = backend.EventItems;
     await backend.OnUi(() => owner.Driver.Activate!(oldId));
     await backend.OnUi(() => { });
-    await Task.Delay(5);
     Check(backend.EventItems == before, "A stale popup activation matched a reused logical guest ID.");
     await backend.OnUi(driver.ClosePopup);
     Check((await backend.Invoke("main", "desktop.menu.setItems", replace)).GetProperty("ok").GetBoolean() && owner.Menus.RetainedNodeCount == 1, "Closed popup references could not be reclaimed on retry.");

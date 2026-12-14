@@ -50,13 +50,17 @@ internal static partial class InputChecks
         try
         {
             source = await session.Dispatcher.InvokeAsync(() => new DragSource(files.Select(file => new Uri(file).AbsoluteUri).ToArray()));
-            await evaluate("this.syntheticDrops=0;document.body.style.minHeight='100vh';addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>{e.preventDefault();this.syntheticDrops++;});true");
+            await evaluate("this.syntheticDrops=0;this.over=false;document.body.style.minHeight='100vh';addEventListener('dragover',e=>{e.preventDefault();this.over=true;});addEventListener('drop',e=>{e.preventDefault();this.syntheticDrops++;});true");
             await view.SetExternalDropModeAsync(ExternalDropMode.Disabled);
             await source.DragAsync(session, target);
-            await Task.Delay(100);
+            await session.Dispatcher.InvokeAsync(() => true);
             if (await evaluate("String(this.syntheticDrops)") != "0") throw new InvalidOperationException("A disabled external drop reached WebKit.");
             await view.SetExternalDropModeAsync(ExternalDropMode.Browser);
-            await source.DragAsync(session, target);
+            await source.DragAsync(session, target, hovering: async () =>
+            {
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                while (await evaluate("String(this.over)") != "true") await Task.Delay(20, deadline.Token);
+            });
             for (var attempt = 0; attempt < 100; attempt++)
             {
                 if (await evaluate("String(this.syntheticDrops)") == "1") break;
@@ -70,7 +74,7 @@ internal static partial class InputChecks
             try
             {
                 await view.SetExternalDropModeAsync(ExternalDropMode.NativeFiles);
-                await source.DragAsync(session, target);
+                await source.DragAsync(session, target, hovering: () => WaitFor(FileDragKind.Over));
                 await WaitFor(FileDragKind.Dropped);
                 if (source.SelectedAction != 2) throw new InvalidOperationException("NativeFiles did not negotiate GDK_ACTION_COPY.");
                 var captured = events.ToArray();
@@ -84,7 +88,7 @@ internal static partial class InputChecks
                 if (await evaluate("String(this.syntheticDrops)") != "1") throw new InvalidOperationException("NativeFiles leaked a file drop into WebKit.");
 
                 events.Clear();
-                await source.DragAsync(session, target, leave: true);
+                await source.DragAsync(session, target, hovering: () => WaitFor(FileDragKind.Entered), leave: true);
                 await WaitFor(FileDragKind.Left);
                 if (events.Any(item => item.Kind == FileDragKind.Dropped)) throw new InvalidOperationException("Leaving the WebView completed a native file drop.");
 
@@ -95,7 +99,7 @@ internal static partial class InputChecks
                     await view.SetExternalDropModeAsync(ExternalDropMode.Browser);
                     events.Clear();
                 });
-                await Task.Delay(100);
+                await session.Dispatcher.InvokeAsync(() => true);
                 if (!events.IsEmpty || await evaluate("String(this.syntheticDrops)") != "1")
                     throw new InvalidOperationException("Changing drop mode did not revoke the active native drag.");
 
@@ -121,7 +125,7 @@ internal static partial class InputChecks
                     if (!replaced) throw new TimeoutException("The native drag navigation did not replace its document.");
                     events.Clear();
                 });
-                await Task.Delay(100);
+                await session.Dispatcher.InvokeAsync(() => true);
                 if (!events.IsEmpty) throw new InvalidOperationException("Navigation reactivated a revoked native file drag.");
             }
             finally { view.FileDrag -= FileDrag; }
@@ -179,7 +183,9 @@ internal static partial class InputChecks
         internal async Task DragAsync(DesktopSession session, nint target, Func<Task>? hovering = null, bool leave = false)
         {
             await session.Dispatcher.InvokeAsync(() => { gtk_window_present(gtk_widget_get_toplevel(target)); gtk_window_present(window); return true; });
-            await Task.Delay(80);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            while (!await session.Dispatcher.InvokeAsync(() => gtk_widget_get_mapped(widget) != 0 && gtk_widget_get_mapped(target) != 0))
+                await Task.Delay(10, deadline.Token);
             var completion = ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
             var beginning = began = new(TaskCreationOptions.RunContinuationsAsynchronously);
             SelectedAction = 0;
@@ -190,9 +196,7 @@ internal static partial class InputChecks
             try
             {
                 XTestFakeMotionEvent(display, -1, positions.from.X - 120, positions.from.Y - 100, 0); XSync(display, 0);
-                await Task.Delay(30);
                 XTestFakeMotionEvent(display, -1, positions.from.X, positions.from.Y, 0); XSync(display, 0);
-                await Task.Delay(30);
                 var foundSource = false;
                 // Wait for native hit testing to expose the source after drag-end before the next press.
                 for (var attempt = 0; attempt < 100 && !foundSource; attempt++)
@@ -216,13 +220,13 @@ internal static partial class InputChecks
                 }
                 try { await beginning.Task.WaitAsync(TimeSpan.FromSeconds(3)); }
                 catch (TimeoutException timeout) { throw new InvalidOperationException("The owned GTK source did not begin dragging; button event type=" + lastPressType, timeout); }
-                await Task.Delay(100);
+                await session.Dispatcher.InvokeAsync(() => true);
                 if (hovering is not null) await hovering();
                 if (leave)
                 {
-                    XTestFakeMotionEvent(display, -1, positions.from.X, positions.from.Y, 0); XSync(display, 0); await Task.Delay(100);
+                    XTestFakeMotionEvent(display, -1, positions.from.X, positions.from.Y, 0); XSync(display, 0);
                 }
-                XTestFakeButtonEvent(display, 1, 0, 0); XSync(display, 0); await Task.Delay(100);
+                XTestFakeButtonEvent(display, 1, 0, 0); XSync(display, 0);
                 await completion.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 if (failure is { } error) throw new InvalidOperationException("The synthetic drag source failed.", error);
             }
@@ -315,6 +319,7 @@ internal static partial class InputChecks
     [LibraryImport("libgdk-3.so.0")] private static partial nuint gdk_x11_window_get_xid(nint window);
     [LibraryImport("libX11.so.6", StringMarshalling = StringMarshalling.Utf8)] private static partial nint XOpenDisplay(string? display);
     [LibraryImport("libX11.so.6")] private static partial int XCloseDisplay(nint display);
+    [LibraryImport("libgtk-3.so.0")] private static partial int gtk_widget_get_mapped(nint widget);
     [LibraryImport("libX11.so.6")] private static partial int XSync(nint display, int discard);
     [LibraryImport("libX11.so.6")] private static partial nuint XDefaultRootWindow(nint display);
     [LibraryImport("libX11.so.6")] private static partial int XQueryPointer(nint display, nuint window, out nuint root, out nuint child, out int rootX, out int rootY, out int x, out int y, out uint mask);

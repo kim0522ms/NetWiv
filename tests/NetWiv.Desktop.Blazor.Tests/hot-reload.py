@@ -105,7 +105,6 @@ def exercise(app, framework):
             initial = wait("same initial|before one" + saved + "11px|17px", timeout=120)
             instance = initial.split("same initial|")[0]
             unchanged = instance + "same initial|"
-            time.sleep(2)  # dotnet watch may still be loading its compilation workspace.
             replace(razor, "before @State", "after @State")
             wait(unchanged + "after one" + saved + "11px|17px")
             replace(code, '"one"', '"two"')

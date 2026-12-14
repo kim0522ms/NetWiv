@@ -153,9 +153,18 @@ app.Run(async session =>
         });
         await closeRole.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Check(!roleWindow.IsClosed, "GTK menu close action obeys managed veto and rejects unsupported roles");
-        await session.Dispatcher.InvokeAsync(() => { services.Menus.Popup(popupMenu!, (INativeWindowHandle)roleWindow.Host); return true; });
+        int references = await session.Dispatcher.InvokeAsync(() =>
+        {
+            int before = services.Menus.NativeReferenceCount;
+            services.Menus.Popup(popupMenu!, (INativeWindowHandle)roleWindow.Host);
+            Check(services.Menus.NativeReferenceCount > before, "GTK popup retains its native menu");
+            return before;
+        });
         await roleWindow.CloseAsync();
-        await Task.Delay(25); Check(true, "GTK popup lifetime follows parent destruction");
+        await LinuxInteractionChecks.Eventually(
+            async () => await session.Dispatcher.InvokeAsync(() => services.Menus.NativeReferenceCount) == references,
+            "GTK parent destruction releases the popup");
+        Check(roleWindow.IsClosed, "GTK popup lifetime follows parent destruction");
         await MenuLifetimeChecks.VerifyAsync(session, services, Check);
         await LinuxAboutChecks.VerifyAsync(session, services, Check);
         await LinuxHideChecks.VerifyAsync(session, services, first, second, Check);
@@ -237,7 +246,7 @@ app.Run(async session =>
                         Check(await session.Dispatcher.InvokeAsync(() => reader.PendingClipboardReadCount) == 0, "service disposal terminates pending clipboard read ownership");
                     }
                     await services.WriteClipboardTextAsync("Synthetic replacement selection");
-                    await Task.Delay(50); Check(await services.ReadClipboardTextAsync() == "Synthetic replacement selection", "late native selection cannot consume replacement read owner");
+                    Check(await services.ReadClipboardTextAsync() == "Synthetic replacement selection", "late native selection cannot consume replacement read owner");
                 }
             }
             await session.Dispatcher.InvokeAsync(() => { foreach (var lease in leases) lease.Dispose(); return true; });

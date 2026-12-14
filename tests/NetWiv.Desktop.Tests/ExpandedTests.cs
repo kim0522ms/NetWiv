@@ -339,7 +339,7 @@ internal static class ExpandedTests
         var creation = window.CreateWebViewAsync("child", new(), new(0, 0, 100, 100)).AsTask();
         fixture.Until(() => host.Children.Count == 1);
         var close = window.CloseAsync().AsTask();
-        fixture.Pump(10);
+        fixture.Until(() => window.IsClosed);
         Check(!close.IsCompleted && host.CloseCount == 0, "Parent native destruction must wait for its creating child.");
         host.DeferChild.SetResult(host.Children[0]);
         fixture.Until(() => creation.IsCompleted && close.IsCompleted);
@@ -355,7 +355,7 @@ internal static class ExpandedTests
         var creation = window.CreateWebViewAsync("failing-child", new(), new(0, 0, 100, 100)).AsTask();
         fixture.Until(() => host.Children.Count == 1);
         var close = window.CloseAsync().AsTask();
-        fixture.Pump(5);
+        fixture.Until(() => window.IsClosed);
         host.DeferChild.SetException(new InvalidOperationException("native creation already rolled back"));
         fixture.Until(() => creation.IsCompleted && close.IsCompleted);
         Check(creation.IsFaulted && close.IsCompletedSuccessfully && host.CloseCount == 1 && fixture.Session.Failure is null,
@@ -375,7 +375,7 @@ internal static class ExpandedTests
         var move = child.ReparentAsync(target, new(0, 0, 100, 100)).AsTask();
         fixture.Until(() => native.Reparents == 1);
         var close = target.CloseAsync().AsTask();
-        fixture.Pump(10);
+        fixture.Until(() => target.IsClosed);
         Check(!close.IsCompleted && fixture.Backend.Windows[1].CloseCount == 0, "Target must retain native parent while its incoming child transaction settles.");
         gate.SetResult();
         fixture.Until(() => move.IsCompleted && close.IsCompleted);
@@ -586,7 +586,12 @@ internal sealed class FeatureFixture : IDisposable
         while (!done() && timeout.Elapsed < TimeSpan.FromSeconds(5)) { Ui.Drain(); Thread.Sleep(1); }
         ExpandedTests.Check(done(), "Expanded runtime fixture timed out.");
     }
-    internal void Pump(int turns) { for (var i = 0; i < turns; i++) { Ui.Drain(); Thread.Sleep(1); } }
+    internal void DrainPending()
+    {
+        var reached = false;
+        Ui.Post(() => reached = true);
+        Until(() => reached);
+    }
     public void Dispose() => Session.End();
 }
 

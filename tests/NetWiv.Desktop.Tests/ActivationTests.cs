@@ -109,7 +109,9 @@ internal static class ActivationTests
             "Native activation handlers must run in an ordinary UI turn.");
         fixture.Session.Reopened += () => { CheckScope(); observed.Add("reopened"); };
         fixture.Session.OpenedUrls += urls => { CheckScope(); observed.Add(string.Join(',', urls.Select(uri => uri.Host))); };
-        fixture.Pump(4);
+        var reached = false;
+        fixture.Ui.Post(() => reached = true);
+        fixture.Until(() => reached);
         ExpandedTests.Check(observed.Count == 0, "Queued OS activations cannot precede asynchronous application handler registration.");
         fixture.ReleaseStartup();
         fixture.Until(() => observed.Count == 4);
@@ -204,7 +206,6 @@ internal sealed class NativeActivationFixture : IDisposable
         while (!done() && timeout.Elapsed < TimeSpan.FromSeconds(5)) { Ui.Drain(); Thread.Sleep(1); }
         ExpandedTests.Check(done(), "Native activation fixture timed out.");
     }
-    internal void Pump(int turns) { for (var index = 0; index < turns; index++) { Ui.Drain(); Thread.Sleep(1); } }
     public void Dispose()
     {
         var preparation = Context.PrepareStopAsync().AsTask();

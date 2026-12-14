@@ -6,8 +6,9 @@ internal static class MacActivationSmoke
     internal static int Run()
     {
         var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var builder = DesktopApplication.CreateBuilder(new MacOSDesktopBackend());
-        builder.Lifecycles.Add(new DelayedActivationLifecycle(received));
+        var backend = new MacOSDesktopBackend();
+        var builder = DesktopApplication.CreateBuilder(backend);
+        builder.Lifecycles.Add(new DelayedActivationLifecycle(backend, received));
         using var app = builder.Build();
         Exception? failure = null;
         var completed = 0;
@@ -34,17 +35,24 @@ internal static class MacActivationSmoke
         }
     }
 
-    private sealed class DelayedActivationLifecycle(TaskCompletionSource received) : IDesktopLifecycle
+    private sealed class DelayedActivationLifecycle(MacOSDesktopBackend backend, TaskCompletionSource received) : IDesktopLifecycle
     {
         private Action<IReadOnlyList<Uri>>? handler;
         public async ValueTask StartAsync(DesktopSession session, CancellationToken token)
         {
-            await Task.Delay(TimeSpan.FromSeconds(2), token);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(TimeSpan.FromMinutes(1));
+            var expected = new[] { new Uri("netwiv-synthetic://first/"), new Uri("netwiv-synthetic://second/") };
+            while (await backend.Dispatcher.InvokeAsync(() => backend.ReceivedOpenUrlCount) < expected.Length)
+                await Task.Delay(20, deadline.Token);
+            // Launch Services may deliver one event per URL even for a single open request.
+            int next = 0;
             handler = urls =>
             {
-                if (urls.Count == 2 && urls[0] == new Uri("netwiv-synthetic://first/") && urls[1] == new Uri("netwiv-synthetic://second/"))
-                    received.TrySetResult();
-                else received.TrySetException(new InvalidOperationException("The synthetic activation URL batch changed or lost order."));
+                foreach (var url in urls)
+                    if (next >= expected.Length || url != expected[next++])
+                        throw new InvalidOperationException("Unexpected or out-of-order startup URL.");
+                if (next == expected.Length) received.TrySetResult();
             };
             session.OpenedUrls += handler;
         }

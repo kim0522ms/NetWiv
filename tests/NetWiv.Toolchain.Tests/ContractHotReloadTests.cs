@@ -73,12 +73,11 @@ internal static class ContractHotReloadTests
             var frontend = Path.Combine(app, "theme.txt");
             File.WriteAllText(frontend, "incomplete");
             await WaitAsync("build-failed");
-            await Task.Delay(650, timeout.Token);
-            if (File.Exists(Path.Combine(state, "received-incomplete")))
-                throw new InvalidOperationException("A failed frontend build published its partial output.");
             File.WriteAllText(frontend, "fixed");
             if (await WaitAsync("received-fixed") != original)
                 throw new InvalidOperationException("A frontend build restarted the application.");
+            if (File.Exists(Path.Combine(state, "received-incomplete")))
+                throw new InvalidOperationException("A failed frontend build published its partial output.");
             var timestamps = (File.GetLastWriteTimeUtc(types), File.GetLastWriteTimeUtc(schema));
             // The app can start before dotnet watch has loaded the initial workspace.
             var edited = await WaitAsync("alpha-second24", second);

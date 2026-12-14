@@ -4,11 +4,12 @@ using System.Runtime.InteropServices;
 internal sealed unsafe partial class TrayMenuAutomation : IDisposable
 {
     private readonly Timer timer;
-    private int observed;
+    private int observed, forced;
+    internal bool ForcedCancellation => Volatile.Read(ref forced) != 0;
     internal TrayMenuAutomation(nint owner, bool select, Action? onObserved = null)
     {
         var thread = GetCurrentThreadId();
-        var ticks = 0;
+        var deadline = System.Diagnostics.Stopwatch.StartNew();
         timer = new Timer(_ =>
         {
             var info = new GuiThreadInfo { Size = (uint)sizeof(GuiThreadInfo) };
@@ -23,7 +24,8 @@ internal sealed unsafe partial class TrayMenuAutomation : IDisposable
                 }
                 else if (first && onObserved is null) PostMessageW(owner, 0x1F, 0, 0); // Cancel only this broker's native menu.
             }
-            if (Interlocked.Increment(ref ticks) == 30) PostMessageW(owner, 0x1F, 0, 0);
+            if (deadline.Elapsed >= TimeSpan.FromSeconds(20) && Interlocked.Exchange(ref forced, 1) == 0)
+                PostMessageW(owner, 0x1F, 0, 0);
         }, null, 100, 100);
     }
     internal bool Observed => Volatile.Read(ref observed) != 0;

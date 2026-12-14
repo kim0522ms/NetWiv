@@ -7,6 +7,17 @@ using NetWiv.Desktop.Testing;
 
 internal static class DevelopmentAssetChecks
 {
+    private sealed class AssetRejection(TextWriter output) : TextWriter
+    {
+        public override Encoding Encoding => output.Encoding;
+        internal TaskCompletionSource Observed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override void WriteLine(string? value)
+        {
+            output.WriteLine(value);
+            if (value?.StartsWith("Cannot apply development assets:", StringComparison.Ordinal) == true) Observed.TrySetResult();
+        }
+    }
+
     internal static int Run(IDesktopBackend backend)
     {
         if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
@@ -73,12 +84,16 @@ internal static class DevelopmentAssetChecks
                     var script = new ResourceRequest(new Uri(session.LocalAssetBase, "main.js"), "GET", [], default);
                     var original = (await bundle.HandleAsync(script)).Body;
                     Write("site.css", "body{color:rgb(8,9,10)}");
-                    File.WriteAllText(signal, "css:invalid;location.reload()");
-                    await Task.Delay(325, timeout.Token);
-                    if (File.Exists(signal + ".applied")) throw new InvalidOperationException("Malformed signal was accepted.");
                     Write("oversize", new string('x', 4097));
-                    File.WriteAllText(signal, "css:oversize");
-                    await Task.Delay(325, timeout.Token);
+                    var errors = Console.Error;
+                    var rejection = new AssetRejection(errors);
+                    Console.SetError(rejection);
+                    try
+                    {
+                        File.WriteAllText(signal, "css:oversize");
+                        await rejection.Observed.Task.WaitAsync(timeout.Token);
+                    }
+                    finally { Console.SetError(errors); }
                     var unchanged = await bundle.HandleAsync(new(new Uri(session.LocalAssetBase, "site.css"), "GET", [], default));
                     if (File.Exists(signal + ".applied") || !unchanged.Body.Span.SequenceEqual("body{color:rgb(1,2,3)}"u8))
                         throw new InvalidOperationException("An invalid asset update replaced the previous snapshot.");
@@ -147,6 +162,8 @@ internal sealed class SyntheticPageServer : IAsyncDisposable
     private readonly TcpListener listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource stop = new();
     private readonly Task work;
+    internal TaskCompletionSource Held { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal Uri Url { get; }
     internal SyntheticPageServer() { listener.Start(); Url = new Uri("http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port + "/synthetic"); work = RunAsync(); }
     private async Task RunAsync()
@@ -171,6 +188,11 @@ internal sealed class SyntheticPageServer : IAsyncDisposable
                         if (read == 0) break;
                         length += read;
                         if (buffer.AsSpan(0, length).IndexOf("\r\n\r\n"u8) < 0) continue;
+                        if (buffer.AsSpan(0, length).StartsWith("GET /hold "u8))
+                        {
+                            Held.TrySetResult();
+                            await Release.Task.WaitAsync(stop.Token);
+                        }
                         const string body = "<!doctype html><meta charset=utf-8><title>Synthetic</title><body>fixture";
                         var reply = $"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}";
                         await stream.WriteAsync(Encoding.ASCII.GetBytes(reply), request.Token);

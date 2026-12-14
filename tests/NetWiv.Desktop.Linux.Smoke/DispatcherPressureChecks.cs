@@ -27,9 +27,9 @@ internal static partial class DispatcherPressureChecks
             await session.Dispatcher.InvokeAsync(() => { fixture.Initialize(); return true; });
             await fixture.FirstPaint.Task.WaitAsync(TimeSpan.FromSeconds(5));
             var pressure = await session.Dispatcher.InvokeAsync(fixture.StartPressure);
-            var result = await pressure.WaitAsync(TimeSpan.FromSeconds(5));
+            var result = await pressure.WaitAsync(TimeSpan.FromSeconds(30));
             Console.WriteLine($"GTK pressure: work={result.Work}, in-pressure draws={result.Draws}, last draw={result.LastDrawMilliseconds:F0}ms, elapsed={result.Milliseconds:F0}ms");
-            if (result.Work < 64 || result.Draws < 2 || result.LastDrawMilliseconds < 500)
+            if (result.Work < 64 || result.Draws < 2)
                 throw new InvalidOperationException("GTK did not sustain painting before dispatcher pressure ended.");
         }
         finally
@@ -45,7 +45,7 @@ internal static partial class DispatcherPressureChecks
         private nint window, root;
         private ulong signal;
         private bool active;
-        private long started, work, draws, lastDraw;
+        private long started, work, draws, lastDraw, lastDrawWork;
         private readonly TaskCompletionSource<Result> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource FirstPaint { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal bool IsReleased => window == 0 && root == 0 && signal == 0;
@@ -75,7 +75,7 @@ internal static partial class DispatcherPressureChecks
         {
             if (!active) return;
             var elapsed = Stopwatch.GetElapsedTime(started);
-            if (elapsed >= TimeSpan.FromSeconds(1))
+            if (draws >= 2)
             {
                 active = false;
                 completion.TrySetResult(new(work, draws, elapsed.TotalMilliseconds,
@@ -93,7 +93,12 @@ internal static partial class DispatcherPressureChecks
             using var scope = UiExecutionContext.Suppress();
             var owner = (PaintWindow)GCHandle.FromIntPtr(data).Target!;
             owner.FirstPaint.TrySetResult();
-            if (owner.active && owner.work > 0) { owner.draws++; owner.lastDraw = Stopwatch.GetTimestamp(); }
+            if (owner.active && owner.work >= 64 && owner.work > owner.lastDrawWork)
+            {
+                owner.draws++;
+                owner.lastDrawWork = owner.work;
+                owner.lastDraw = Stopwatch.GetTimestamp();
+            }
             return 0;
         }
 

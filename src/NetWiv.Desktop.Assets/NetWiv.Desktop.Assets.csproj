@@ -5,6 +5,7 @@
     <Description>Immutable local asset serving for the independent NetWiv desktop runtime.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="NetWiv.Desktop.Assets.Tests" />
     <InternalsVisibleTo Include="NetWiv.Toolchain" />
     <InternalsVisibleTo Include="NetWiv.Desktop.Sdk" />
     <ProjectReference Include="../NetWiv.Desktop/NetWiv.Desktop.csproj" />

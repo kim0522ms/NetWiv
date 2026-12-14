@@ -8,6 +8,7 @@ public sealed partial class MacOSDesktopBackend : IDesktopEnvironmentHost
 {
     private readonly List<Action<DesktopBackendContext>> startupEvents = [];
     private bool activationHandoffReady;
+    internal int ReceivedOpenUrlCount { get; private set; }
     public DesktopCapabilities Capabilities => DesktopCapabilities.Monitors | DesktopCapabilities.ApplicationVisibility |
         DesktopCapabilities.CurrentMonitor | DesktopCapabilities.MonitorFromPoint;
     public ValueTask<IReadOnlyList<DesktopMonitor>> GetMonitorsAsync() => Dispatcher.InvokeAsync(CaptureMonitorsOnUi);
@@ -60,6 +61,7 @@ public sealed partial class MacOSDesktopBackend : IDesktopEnvironmentHost
             else if (kind == 2)
             {
                 var captured = MacActivationUrls.Copy(count, urls);
+                backend.ReceivedOpenUrlCount += captured.Length;
                 forward = target => target.OpenedUrls(captured);
             }
             else throw new InvalidDataException("AppKit returned an unknown application event.");

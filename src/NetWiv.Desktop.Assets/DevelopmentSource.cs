@@ -8,6 +8,16 @@ public sealed partial class AssetBundle
 {
     private DevelopmentSource? development;
 
+    internal static string ParseDevelopmentSignal(ReadOnlySpan<char> input)
+    {
+        var value = input.Trim();
+        if (!value.StartsWith("css:", StringComparison.Ordinal) && !value.StartsWith("reload:", StringComparison.Ordinal)) return "";
+        var id = value[(value.IndexOf(':') + 1)..];
+        foreach (var c in id)
+            if (!char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')) return "";
+        return id.IsEmpty ? "" : value.ToString();
+    }
+
     void IDevelopmentAssets.Observe(Func<bool, ValueTask<bool>> refresh, CancellationToken lifetime)
         => development?.Observe(this, refresh, lifetime);
 
@@ -137,11 +147,7 @@ public sealed partial class AssetBundle
             Span<char> text = stackalloc char[128];
             ReadOnlySpan<char> value = text[..Encoding.UTF8.GetChars(data, text)].Trim();
             if (value.SequenceEqual(last)) return last;
-            if (!value.StartsWith("css:", StringComparison.Ordinal) && !value.StartsWith("reload:", StringComparison.Ordinal)) return "";
-            var id = value[(value.IndexOf(':') + 1)..];
-            foreach (var c in id)
-                if (!char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')) return "";
-            return id.IsEmpty ? "" : value.ToString();
+            return ParseDevelopmentSignal(value);
         }
 
         private void Acknowledge(string current)

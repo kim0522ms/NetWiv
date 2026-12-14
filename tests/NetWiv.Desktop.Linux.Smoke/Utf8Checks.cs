@@ -41,7 +41,17 @@ internal static class Utf8Checks
                 var source = await session.CreateWindowAsync(new() { Id = "utf8-source", Visible = false }, Options);
                 var destination = await session.CreateWindowAsync(new() { Id = "utf8-destination", Visible = false }, Options);
                 await Report(source.WebView, "ready"); await Report(destination.WebView, "ready");
-                var child = await source.CreateWebViewAsync("utf8-child", Options, new(0, 0, 240, 180));
+                var releaseRenderer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var childOptions = Options with
+                {
+                    ResourceHandler = async (request, token) =>
+                    {
+                        if (request.Uri.AbsolutePath != "/hold") return await Options.ResourceHandler!(request, token);
+                        await releaseRenderer.Task.WaitAsync(token);
+                        return new ResourceResponse(200, "text/plain", "ok"u8.ToArray());
+                    }
+                };
+                var child = await source.CreateWebViewAsync("utf8-child", childOptions, new(0, 0, 240, 180));
                 await Report(child, "ready");
                 Require(source.WebView.Host is IGuardedUtf8DocumentHost && child.Host is IGuardedUtf8DocumentHost,
                     "The native main/child hosts did not expose the optional UTF8 path.");
@@ -100,7 +110,7 @@ internal static class Utf8Checks
                 }
                 Console.WriteLine("PASS: native UTF8 binary navigation cancels paused producers within issued credits");
                 var busyNonce = await Read(child, "this.__NETWIV_DOCUMENT_NONCE__");
-                var busyBytes = Guard(busyNonce, "this.__NETWIV_DESKTOP__.postMessage(JSON.stringify({version:1,type:'invoke',id:'utf8-busy',endpoint:'utf8-report',args:'busy'}));const deadline=performance.now()+2000;while(performance.now()<deadline){}");
+                var busyBytes = Guard(busyNonce, "this.__NETWIV_DESKTOP__.postMessage(JSON.stringify({version:1,type:'invoke',id:'utf8-busy',endpoint:'utf8-report',args:'busy'}));const gate=new XMLHttpRequest();gate.open('GET','/hold',false);gate.send();");
                 var busy = new GuardedUtf8DocumentScript(child.Host, busyNonce, busyBytes);
                 Task? busyDelivery = null;
                 try
@@ -111,7 +121,7 @@ internal static class Utf8Checks
                     try { await busyDelivery.WaitAsync(TimeSpan.FromSeconds(8)); throw new InvalidOperationException("A closed busy UTF8 evaluation succeeded."); }
                     catch (OperationCanceledException) { }
                 }
-                finally { await Drain(busyDelivery, child); busy.Expire(); CryptographicOperations.ZeroMemory(busyBytes); }
+                finally { releaseRenderer.TrySetResult(); await Drain(busyDelivery, child); busy.Expire(); CryptographicOperations.ZeroMemory(busyBytes); }
                 await source.CloseAsync(); await destination.CloseAsync();
             }
             finally { await session.StopAsync(); }

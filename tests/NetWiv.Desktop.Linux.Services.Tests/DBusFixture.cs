@@ -95,7 +95,7 @@ internal sealed partial class DBusFixture : IAsyncDisposable
         using (var productionBus = new LinuxBus(token))
         {
             var identity = productionBus.Call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetId", "()");
-            try { Check(String(identity, 0) == ReadPrivateBusId(), "Production GDBus client is on the owned private bus before any notification is sent"); }
+            try { Check(String(identity, 0) == ReadPrivateBusId(connection), "Production GDBus client is on the owned private bus before any notification is sent"); }
             finally { Native.g_variant_unref(identity); }
         }
         var receipt = await services.SendNotificationAsync(new NotificationOptions
@@ -149,9 +149,10 @@ internal sealed partial class DBusFixture : IAsyncDisposable
             leases[0].Released += () => { callbackProbe?.Invoke(); Interlocked.Increment(ref releases); release.TrySetResult(); };
             EmitShortcut(true, session.Path + "_foreign");
             EmitShortcut(true, session.Path, untrusted: true);
+            // Order the foreign sender before the trusted release on the same bus.
+            _ = ReadPrivateBusId(stranger);
             EmitShortcut(true, session.Path); EmitShortcut(false, session.Path);
             await activation.Task.WaitAsync(token); await release.Task.WaitAsync(token);
-            await Task.Delay(30, token);
             Check(activations == 1 && releases == 1, "Actual GDBus activation/release delivery rejects foreign session and unauthenticated signal sender");
             var closed = ClosedSessions;
             await desktop.Dispatcher.InvokeAsync(() => { foreach (var lease in leases) lease.Dispose(); return true; }, token);
@@ -164,8 +165,8 @@ internal sealed partial class DBusFixture : IAsyncDisposable
                 Native.g_variant_unref(result);
             }, token));
             EmitShortcut(true, session.Path); EmitShortcut(false, session.Path);
-            await Task.Delay(30, token);
-            Check(activations == 1 && releases == 1 && ClosedSessions == closed + 1, "Session Close is sent once and disposed registrations reject late events");
+            _ = ReadPrivateBusId(connection);
+            Check(portal.NativeOwnersReleased && activations == 1 && releases == 1 && ClosedSessions == closed + 1, "Session Close is sent once and disposed registrations reject late events");
 
             foreach (var response in new[] { Response.Deny, Response.Error, Response.Partial })
             {
@@ -241,12 +242,12 @@ internal sealed partial class DBusFixture : IAsyncDisposable
         finally { Native.g_variant_unref(parameters); }
     }
 
-    private string ReadPrivateBusId()
+    private string ReadPrivateBusId(nint sender)
     {
         var parameters = Parse("()");
         try
         {
-            var result = Native.g_dbus_connection_call_sync(connection, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetId", parameters, 0, 0, 5000, 0, out var error);
+            var result = Native.g_dbus_connection_call_sync(sender, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetId", parameters, 0, 0, 5000, 0, out var error);
             if (result == 0) throw Error(error);
             try { return String(result, 0); }
             finally { Native.g_variant_unref(result); }

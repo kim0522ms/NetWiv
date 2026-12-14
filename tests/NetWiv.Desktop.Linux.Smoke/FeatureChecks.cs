@@ -95,7 +95,12 @@ internal static partial class FeatureChecks
         if (Environment.GetEnvironmentVariable("GDK_BACKEND") == "x11")
         {
             await b.SetPositionAsync(new PhysicalPoint(120, 100));
-            await Task.Delay(80);
+            if (Environment.GetEnvironmentVariable("NETWIV_TEST_OWNED_X11") == "1")
+            {
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                while ((await b.GetSnapshotAsync()).Position != new PhysicalPoint(120, 100))
+                    await Task.Delay(20, deadline.Token);
+            }
             snapshot = await b.GetSnapshotAsync();
             var actual = await session.Dispatcher.InvokeAsync(() => { gtk_window_get_position(((INativeWindowHandle)b.Host).Handle, out var x, out var y); return DpiCoordinates.ToPhysical(new LogicalPoint(x, y), snapshot.ScaleFactor); });
             Require(snapshot.Position == actual, "native physical position readback at scale " + snapshot.ScaleFactor);
@@ -132,14 +137,17 @@ internal static partial class FeatureChecks
         var blocked = await c.CreateWebViewAsync("synthetic-blocked-child", new WebViewOptions { Source = server.Url }, new LogicalRect(0, 0, 120, 80));
         await Ready(blocked);
         var blockedNative = ((LinuxWindow.LinuxChildWebView)blocked.Host).State;
-        var busy = await session.Dispatcher.InvokeAsync(() => blockedNative.EvaluateOnUi("const deadline=performance.now()+8000;while(performance.now()<deadline){};true"));
+        var busy = await session.Dispatcher.InvokeAsync(() => blockedNative.EvaluateOnUi("const hold=new XMLHttpRequest();hold.open('GET','/hold',false);hold.send();true"));
+        await server.Held.Task.WaitAsync(TimeSpan.FromSeconds(20));
         var moving = blocked.ReparentAsync(d, new LogicalRect(0, 0, 120, 80)).AsTask();
-        await Task.Delay(100);
+        using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+            while (!ReferenceEquals(blocked.Parent, d) && !moving.IsCompleted) await Task.Delay(10, deadline.Token);
         var closingBlocked = blocked.CloseAsync().AsTask();
-        try { await moving.WaitAsync(TimeSpan.FromSeconds(8)); throw new InvalidOperationException("A blocked renderer refresh was reported as successful."); }
+        try { await moving; throw new InvalidOperationException("A blocked renderer refresh was reported as successful."); }
         catch (TimeoutException) { }
         await closingBlocked.WaitAsync(TimeSpan.FromSeconds(3));
         Require(moving.IsCompleted && blocked.IsClosed, "busy child refresh is bounded and concurrent close releases ownership");
+        server.Release.TrySetResult();
         try { await busy.WaitAsync(TimeSpan.FromSeconds(3)); } catch (OperationCanceledException) { }
         await c.CloseAsync(); await d.CloseAsync();
         var directory = Path.Combine(Path.GetTempPath(), "netwiv-profile-" + Guid.NewGuid().ToString("N"));
@@ -148,7 +156,17 @@ internal static partial class FeatureChecks
             var profile = new BrowserContextOptions { ProfileId = "synthetic", Ephemeral = false, Directory = directory };
             var p = await Create("persistent-first", profile); await Ready(p.WebView);
             await Eval(p.WebView, "document.cookie='persisted=yes;max-age=86400;path=/';localStorage.setItem('persisted','yes');true");
-            await p.CloseAsync(); await Task.Delay(250);
+            await p.CloseAsync();
+            // WebKit releases the persistent profile on final context destruction.
+            var lockPath = Path.Combine(directory, "synthetic", ".netwiv.lock");
+            using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+            {
+                while (true)
+                {
+                    try { using var lease = File.Open(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None); break; }
+                    catch (IOException) when (File.Exists(lockPath)) { await Task.Delay(20, deadline.Token); }
+                }
+            }
             var reopened = await Create("persistent-reopened", profile); await Ready(reopened.WebView);
             Require(await Eval(reopened.WebView, "document.cookie.includes('persisted=yes')&&localStorage.getItem('persisted')==='yes'") == "true", "persistent cookie/storage profile reopen");
             await reopened.CloseAsync();

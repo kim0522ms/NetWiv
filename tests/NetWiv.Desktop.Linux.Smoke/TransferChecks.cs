@@ -43,10 +43,13 @@ internal sealed class TransferChecks
             switch (value)
             {
                 case "paused":
-                    await creditFull.Task.WaitAsync(TimeSpan.FromSeconds(5)); await Task.Delay(60);
+                    await creditFull.Task.WaitAsync(TimeSpan.FromSeconds(5));
                     if (Volatile.Read(ref produced) != 2) throw new InvalidOperationException("An unconsumed native stream exceeded two credits.");
                     break;
-                case "items-closed": await creditClosed.Task.WaitAsync(TimeSpan.FromSeconds(5)); break;
+                case "items-closed":
+                    await creditClosed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    if (Volatile.Read(ref produced) > 3) throw new InvalidOperationException("The producer exceeded two initial credits and one consumed item.");
+                    break;
                 case "binary-closed":
                     await binaryClosed.Task.WaitAsync(TimeSpan.FromSeconds(5));
                     if (Volatile.Read(ref cancelledBinaryRead) is <= 0 or > 2 * 48 * 1024) throw new InvalidOperationException("A cancelled binary stream exceeded its available credits.");

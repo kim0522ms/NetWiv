@@ -66,7 +66,7 @@ internal static class InputTests
         host.InsideNative = false;
         ExpandedTests.Check(focused == 0 && dragged == 0, "Native input only captures immutable state synchronously.");
         host.Callbacks.InvalidateDocument();
-        fixture.Pump(8);
+        fixture.DrainPending();
         ExpandedTests.Check(focused == 0 && dragged == 0, "Navigation must revoke already queued input events.");
         fixture.Activate(window);
         var paths = new List<string> { "captured-path" };
@@ -79,7 +79,7 @@ internal static class InputTests
         ExpandedTests.Expect<NotSupportedException>(() => ((IList<string>)received.Paths)[0] = "write");
         host.Callbacks.WebViewFocusChanged!(new(true));
         host.Callbacks.Closed();
-        fixture.Pump(8);
+        fixture.DrainPending();
         ExpandedTests.Check(focused == 1 && dragged == 1, "Close must revoke pending input and detach subscribers.");
         var replacement = fixture.Create("main");
         host.Callbacks.WebViewFocusChanged!(new(true));
@@ -112,7 +112,7 @@ internal static class InputTests
         var move = child.ReparentAsync(second, new(10, 20, 200, 150)).AsTask();
         fixture.Until(() => host.Reparents == 1);
         child.Callbacks.WebViewFocusChanged!(new(true));
-        fixture.Pump(4);
+        fixture.DrainPending();
         ExpandedTests.Check(events == 0, "Native input cannot publish the intermediate reparent owner.");
         moveGate.SetResult();
         fixture.Until(() => move.IsCompleted);
@@ -122,7 +122,7 @@ internal static class InputTests
         var close = child.CloseAsync().AsTask();
         fixture.Until(() => close.IsCompleted);
         child.Callbacks.WebViewFocusChanged!(new(true));
-        fixture.Pump(4);
+        fixture.DrainPending();
         ExpandedTests.Check(events == 1, "Closed child views cannot deliver input into surviving windows.");
     }
 }

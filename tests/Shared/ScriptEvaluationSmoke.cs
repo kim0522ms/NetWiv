@@ -90,8 +90,9 @@ internal static class ScriptEvaluationSmoke
             var result = await Eval("[1+2, 'text', true, null, typeof window.inlineRan]");
             if (result.GetRawText() != "[3,\"text\",true,null,\"undefined\"]" || (await Eval("undefined")).ValueKind != JsonValueKind.Null)
                 throw new InvalidOperationException("Strict CSP or JSON conversion failed.");
-            var delayed = Eval("new Promise(resolve => setTimeout(() => resolve({answer:42}), 150))");
-            if (!(await Eval("Promise.resolve(true)")).GetBoolean() || (await delayed).GetProperty("answer").GetInt32() != 42)
+            var delayed = Eval("new Promise(resolve => window.releaseAnswer=resolve)");
+            await WaitFor(main, "typeof window.releaseAnswer === 'function'", timeout.Token);
+            if (!(await Eval("(window.releaseAnswer({answer:42}),true)")).GetBoolean() || (await delayed).GetProperty("answer").GetInt32() != 42)
                 throw new InvalidOperationException("Concurrent promises lost a result.");
             await Error("(() => {throw new RangeError('sync marker')})()", "RangeError", "sync marker");
             await Error("Promise.reject(new TypeError('async marker'))", "TypeError", "async marker");

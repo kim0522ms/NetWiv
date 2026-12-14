@@ -235,7 +235,7 @@ internal static class MacFileAssetChecks
             let ran=false;const observe=event=>{if(event.data==='selected-script-ran')ran=true;};addEventListener('message',observe);
             const frame=document.createElement('iframe'),loaded=new Promise(resolve=>frame.onload=resolve);frame.src=url;document.body.append(frame);await loaded;
             let opaque=false;try{opaque=frame.contentDocument===null;}catch{opaque=true;}
-            await new Promise(resolve=>setTimeout(resolve,100));frame.remove();removeEventListener('message',observe);
+            await new Promise(resolve=>{function barrier(e){if(e.source===window&&e.data==='sandbox-drained'){removeEventListener('message',barrier);resolve();}}addEventListener('message',barrier);window.postMessage('sandbox-drained','*');});frame.remove();removeEventListener('message',observe);
             if(!opaque||ran)throw Error('selected document sandbox');
         }
         globalThis.assetFixture={report,async run(operation,urls){

@@ -5,7 +5,7 @@ It only creates or updates **unpublished GitHub Release drafts** after its gates
 pass. It never uploads packages to NuGet.org and never edits a published Release.
 No release or registry publication is implied by this source change.
 
-Use new `v*` tags on `main` for NetWiv Desktop and `classic-v*` tags on
+Use new `v*` tags on `main` for NetWiv and `classic-v*` tags on
 `maintenance/rust` for NetWiv Classic. Earlier releases retain their original
 tags. Check the CLI package ID when using an older feed. Keep feeds and tool
 directories separate because both packages expose the same `netwiv` command.
@@ -75,7 +75,7 @@ dotnet tool run netwiv -- build
 and nuget.org. Tool installation's `--add-source` alone does not configure the
 generated app's restore. Do not assume preview packages exist on nuget.org.
 Commit the generated `dotnet-tools.json` so contributors restore the same
-`NetWiv.Toolchain` version as the app packages. For an existing Desktop app
+`NetWiv.Toolchain` version as the app packages. For an existing NetWiv app
 without a manifest, run `dotnet new tool-manifest` in the app root and then
 `dotnet tool install --local NetWiv.Toolchain --version $version --add-source $feed`.
 Keep the feed available to restores through NuGet configuration. Classic apps

@@ -4,7 +4,7 @@
     <IsPackable>false</IsPackable>
     <DependencyInjectionVersion>8.0.1</DependencyInjectionVersion>
     <DependencyInjectionVersion Condition="'$(TargetFramework)' == 'net9.0'">9.0.21</DependencyInjectionVersion>
-    <DependencyInjectionVersion Condition="'$(TargetFramework)' == 'net10.0'">10.0.13</DependencyInjectionVersion>
+    <DependencyInjectionVersion Condition="'$(TargetFramework)' == 'net10.0'">10.0.16</DependencyInjectionVersion>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/NetWiv.BlazorHybrid/NetWiv.BlazorHybrid.csproj" />

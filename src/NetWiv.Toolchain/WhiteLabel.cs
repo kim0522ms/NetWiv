@@ -20,6 +20,8 @@ internal static class WhiteLabel
         .Replace("/_netwiv/", "/_appweb/", StringComparison.Ordinal)
         .Replace("netwiv:blazor-", "appweb:blazor-", StringComparison.Ordinal)
         .Replace("The NetWiv desktop bridge", "The desktop bridge", StringComparison.Ordinal)
+        .Replace("<title>NetWiv</title>", "<title>Desktop application</title>", StringComparison.Ordinal)
+        .Replace("<h1>NetWiv</h1>", "<h1>Desktop application</h1>", StringComparison.Ordinal)
         .Replace("NetWiv desktop", "Desktop application", StringComparison.Ordinal)
         .Replace("NetWiv Blazor", "Blazor application", StringComparison.Ordinal)
         .Replace("Starting NetWiv…", "Starting…", StringComparison.Ordinal);

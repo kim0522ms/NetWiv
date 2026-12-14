@@ -6,7 +6,7 @@ namespace NetWiv.Toolchain;
 public sealed partial class ApplicationIdentity
 {
     public string Identifier { get; set; } = "com.example.app";
-    public string Name { get; set; } = "NetWiv desktop";
+    public string Name { get; set; } = "NetWiv";
     public string Version { get; set; } = "1.0.0";
     public string Publisher { get; set; } = "Application publisher";
     public string Description { get; set; } = "Desktop application";

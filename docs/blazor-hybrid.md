@@ -18,7 +18,7 @@ selects the asset for the application's target framework:
 | --- | --- | --- |
 | `net8.0` | `8.0.32` | Managed; experimental NativeAOT opt-in |
 | `net9.0` | `9.0.21` | Managed; experimental NativeAOT opt-in |
-| `net10.0` | `10.0.13` | Managed; experimental NativeAOT opt-in |
+| `net10.0` | `10.0.16` | Managed; experimental NativeAOT opt-in |
 
 NetWiv does not implement another Razor renderer. For .NET 8/9 it uses
 Microsoft's embedded framework assets; for .NET 10 it embeds the unchanged

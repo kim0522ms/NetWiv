@@ -118,7 +118,7 @@ public sealed class PrepareWhiteLabelAssemblies : Microsoft.Build.Utilities.Task
         for (var handle = reader.GetNextHandle(default(UserStringHandle)); !handle.IsNil; handle = reader.GetNextHandle(handle))
         {
             var value = reader.GetUserString(handle);
-            if (engine || value is "NetWiv desktop" or "NetWiv Blazor" || value.TrimEnd() == "<h1>NetWiv Blazor</h1>"
+            if (engine || value is "NetWiv" or "NetWiv desktop" or "NetWiv Blazor" || value.TrimEnd() == "<h1>NetWiv Blazor</h1>"
                 || value.Contains("__NETWIV_", StringComparison.Ordinal) || value.Contains("netwiv:desktop-ready", StringComparison.Ordinal)
                 || value.Contains("netwiv.localhost", StringComparison.Ordinal) || value.Contains("netwiv://app", StringComparison.Ordinal))
                 WriteString(heap + MetadataTokens.GetHeapOffset(handle), value);

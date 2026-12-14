@@ -203,7 +203,7 @@ The following release boundaries remain open:
 - Performance measurements for startup, memory and application size under matched
   conditions. No performance parity or size guarantee is made.
 
-NetWiv Desktop provides [signed application updates](desktop-toolchain.md#p0-자동수동-업데이트)
+NetWiv provides [signed application updates](desktop-toolchain.md#p0-자동수동-업데이트)
 through `DesktopUpdater`. See [installation and recovery](desktop-update-lifecycle.md)
 for platform limits. Mobile targets and expanded distribution notarization remain
 outside the project scope. Notarization automation is not implemented. Existing

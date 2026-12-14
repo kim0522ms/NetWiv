@@ -1176,7 +1176,14 @@ static Task GuestBindings()
         var invalid = await backend.CallAsync(session, "database.execute", "{\"sql\":\"INSERT INTO data(value) VALUES(?1)\",\"parameters\":[{\"kind\":\"integer\",\"integer\":\"01\"}]}");
         Check(!invalid.GetProperty("ok").GetBoolean(), "A noncanonical SQLite integer was accepted.");
         var output = await backend.StreamAsync(session, "tools.output", "{\"alias\":\"self\",\"arguments\":[\"--child-echo\",\"synthetic\"]}");
-        Check(output.Any(item => item.TryGetProperty("value", out var value) && value.GetProperty("kind").GetString() == "exit" && value.GetProperty("exitCode").GetInt32() == 7), "The process stream omitted its terminal exit.");
+        var end = output[^1];
+        Check(end.GetProperty("type").GetString() == "stream-end" && end.GetProperty("ok").GetBoolean(),
+            end.TryGetProperty("error", out var error) ? $"Process stream failed: {error.GetProperty("code")}." : "Missing process stream end.");
+        var events = output[..^1].Select(item => item.GetProperty("value")).ToArray();
+        Check(events.Length > 0 && events[^1].GetProperty("kind").GetString() == "exit"
+            && events.Count(item => item.GetProperty("kind").GetString() == "exit") == 1, "Expected exactly one final process exit event.");
+        var exitCode = events[^1].GetProperty("exitCode").GetInt32();
+        Check(exitCode == 7, $"Expected child exit code 7, received {exitCode}.");
         var arguments = await backend.CallAsync(session, "app.arguments", "{}");
         Check(arguments.GetProperty("value").GetProperty("positionals")[0].GetString() == "synthetic", "Explicit CLI argument binding failed.");
         await session.StopAsync();

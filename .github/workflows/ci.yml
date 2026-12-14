@@ -1,4 +1,4 @@
-name: Build and test NetWiv Desktop
+name: Build and test NetWiv
 
 on:
   push:

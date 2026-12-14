@@ -58,7 +58,11 @@ public static partial class Starter
                 <DefineConstants Condition="'$(RuntimeIdentifier)' == 'linux-x64'">$(DefineConstants);NETWIV_LINUX</DefineConstants>
                 <DefineConstants Condition="'$(RuntimeIdentifier)' == 'osx-arm64'">$(DefineConstants);NETWIV_MACOS</DefineConstants>
                 <PublishAot>false</PublishAot>
-                <RuntimeFrameworkVersion Condition="'$(TargetFramework)' == 'net8.0' and '$(PublishAot)' == 'true' and '$(RuntimeFrameworkVersion)' == ''">8.0.34</RuntimeFrameworkVersion>
+              </PropertyGroup>
+              <PropertyGroup Condition="'$(PublishAot)' == 'true' and '$(RuntimeFrameworkVersion)' == ''">
+                <RuntimeFrameworkVersion Condition="'$(TargetFramework)' == 'net8.0'">8.0.34</RuntimeFrameworkVersion>
+                <RuntimeFrameworkVersion Condition="'$(TargetFramework)' == 'net9.0'">9.0.23</RuntimeFrameworkVersion>
+                <RuntimeFrameworkVersion Condition="'$(TargetFramework)' == 'net10.0'">10.0.16</RuntimeFrameworkVersion>
               </PropertyGroup>
               <ItemGroup>
             {{string.Join("\n", references)}}
@@ -99,8 +103,8 @@ public static partial class Starter
         File.WriteAllText(Path.Combine(root, "wwwroot", "index.html"), """
             <!doctype html>
             <html lang="en">
-            <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NetWiv desktop</title></head>
-            <body><main><h1>NetWiv desktop</h1><p>This application uses the independent .NET desktop runtime.</p><p id="status">Local assets loaded.</p></main><script type="module" src="app.js"></script></body>
+            <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NetWiv</title></head>
+            <body><main><h1>NetWiv</h1><p>This application uses the independent .NET desktop runtime.</p><p id="status">Local assets loaded.</p></main><script type="module" src="app.js"></script></body>
             </html>
             """ + "\n");
         File.WriteAllText(Path.Combine(root, "wwwroot", "app.js"), """
@@ -335,7 +339,7 @@ public static partial class Starter
                     using var app = builder.Build();
                     app.Run(async session =>
                     {
-                        await session.CreateWindowAsync(new WindowOptions { Title = "NetWiv desktop" },
+                        await session.CreateWindowAsync(new WindowOptions { Title = "NetWiv" },
                             new WebViewOptions { Source = developmentSource, LocalPath = "index.html", ResourceHandler = assets.HandleAsync });
                     });
                 }

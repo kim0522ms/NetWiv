@@ -16,6 +16,7 @@ internal static partial class Program
             if (args is ["--development-assets"]) return DevelopmentAssetChecks.Run(new WindowsDesktopBackend());
             if (args is ["--script-evaluation"]) return ScriptEvaluationSmoke.Run(new WindowsDesktopBackend());
             if (args is ["--browser-file"]) { RunBrowserFileScenario(); return 0; }
+            if (args is ["--ack-stop"]) { RunAcknowledgementStopRace(); return 0; }
             if (args is ["--ipc"]) { RunScenario(); Console.WriteLine("PASS Windows desktop IPC and binary bodies"); return 0; }
             if (args is ["--typed-events"]) { RunEventScenario(); Console.WriteLine("PASS typed, scoped and revoked events"); return 0; }
             if (args.Length == 1 && args[0] == "--window-state-persistence") { RunWindowStatePersistence(); Console.WriteLine("PASS: published native window-state persistence across processes"); return 0; }
@@ -76,6 +77,8 @@ internal static partial class Program
         var slowFinished = Signal();
         var resourceStarted = Signal();
         var resourceCancelled = Signal();
+        var uploadRead = Signal();
+        var creditFull = Signal();
         var uploadCancelled = Signal();
         var streamCancelled = Signal();
         var binaryCancelled = Signal();
@@ -128,6 +131,7 @@ internal static partial class Program
                 int read;
                 while ((read = await body.ReadAsync(buffer, cancellation).ConfigureAwait(false)) != 0)
                 {
+                    if (mode == "cancel") uploadRead.TrySetResult();
                     if (mode == "bytes") for (int index = 0; index < read; index++)
                         if (buffer[index] != (byte)((count + index) % 251)) throw new InvalidOperationException("Upload bytes changed.");
                     count += read;
@@ -145,7 +149,7 @@ internal static partial class Program
                 for (int index = 0; index < 64; index++)
                 {
                     cancellation.ThrowIfCancellationRequested();
-                    if (mode == "cancel") Interlocked.Increment(ref bufferedItems);
+                    if (mode == "cancel" && Interlocked.Increment(ref bufferedItems) == 2) creditFull.TrySetResult();
                     yield return index.ToString(System.Globalization.CultureInfo.InvariantCulture);
                     await Task.Yield();
                 }
@@ -153,23 +157,28 @@ internal static partial class Program
             finally { if (mode == "cancel") streamCancelled.TrySetResult(); }
         }
         builder.Endpoints.Add("stream-count", SmokeJson.Default.String, SmokeJson.Default.String,
-            (_, _, _) => ValueTask.FromResult(Volatile.Read(ref bufferedItems).ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            async (_, _, token) =>
+            {
+                await creditFull.Task.WaitAsync(token);
+                return Volatile.Read(ref bufferedItems).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            });
         builder.Endpoints.AddBinary("outbound-bytes", SmokeJson.Default.String, (mode, _, _) =>
         {
             byte[] bytes = mode == "empty" ? [] : new byte[mode == "legacy" ? 3 : 1024 * 1024 + 137];
             for (int index = 0; index < bytes.Length; index++) bytes[index] = (byte)(index % 251);
             return ValueTask.FromResult<Stream>(new SmokeReadStream(bytes, () => { if (mode == "cancel") binaryCancelled.TrySetResult(); }));
         });
-        builder.Endpoints.Add("report", SmokeJson.Default.String, SmokeJson.Default.String, (value, _, _) =>
+        builder.Endpoints.Add("report", SmokeJson.Default.String, SmokeJson.Default.String, async (value, _, token) =>
         {
             switch (value)
             {
+                case "upload-read": await uploadRead.Task.WaitAsync(token); break;
                 case "first": firstReady.TrySetResult(); break;
-                case "second": secondReady.TrySetResult(); break;
+                case "second": secondReady.TrySetResult(); await slowFinished.Task.WaitAsync(token); break;
                 case "done": secondDone.TrySetResult(); break;
                 default: guestFailure = new InvalidOperationException("Guest assertion: " + value); secondDone.TrySetResult(); break;
             }
-            return ValueTask.FromResult(value);
+            return value;
         });
         foreach (string endpoint in new[] { "echo", "policy-denied", "upload", "outbound-items", "outbound-bytes", "stream-count", "frame", "slow", "report" }) builder.Permissions.AllowLocal(endpoint);
         using DesktopApplication app = builder.Build();
@@ -181,7 +190,8 @@ internal static partial class Program
                 {
                     ResourceHandler = async (request, cancellation) =>
                     {
-                        await Task.Delay(5, cancellation).ConfigureAwait(false);
+                        await Task.Yield();
+                        cancellation.ThrowIfCancellationRequested();
                         if (FrontendAssets.TryGetValue(request.Uri.AbsolutePath, out byte[]? script)) return new ResourceResponse(200, "text/javascript", script);
                         if (request.Uri.AbsolutePath == "/stalled")
                             return ResourceResponse.FromStream(200, "application/octet-stream", stalled, LargeResourceStream.Size);
@@ -306,7 +316,7 @@ internal static partial class Program
             if(await client.upload(upload,'bytes',[bytes.subarray(0,100003),bytes.subarray(100003)])!=='200003') throw 'upload bytes';
             if(await client.upload(upload,'empty',[])!=='0') throw 'empty upload';
             const abort=new AbortController();
-            async function* cancelledSource(){yield new Uint8Array([1]); await new Promise(resolve=>setTimeout(resolve,50)); abort.abort(); yield new Uint8Array([2]);}
+            async function* cancelledSource(){yield new Uint8Array([1]); await client.invoke(defineEndpoint('report'),'upload-read'); abort.abort(); yield new Uint8Array([2]);}
             try { await client.upload(upload,'cancel',cancelledSource(),{signal:abort.signal}); throw 'upload cancellation'; } catch(error) { if(error.code!=='cancelled') throw error; }
             await duplexChecks(client);
             const items=defineStreamEndpoint('outbound-items');
@@ -315,9 +325,8 @@ internal static partial class Program
             if(itemCount!==64)throw 'stream total';
             try{await client.stream(items,'denied').next();throw 'stream policy denial';}catch(error){if(error.code!=='permission_denied')throw error;}
             const bounded=client.stream(items,'cancel',{bufferSize:2});
-            await new Promise(resolve=>setTimeout(resolve,100));
             const produced=Number(await client.invoke(defineEndpoint('stream-count'),''));
-            if(produced<1||produced>2)throw 'unbounded stream producer';
+            if(produced!==2)throw 'unbounded stream producer';
             await bounded.return();
             // A pre-existing frontend omits the binaryBytes capability.
             await new Promise((resolve,reject)=>{
@@ -386,7 +395,7 @@ internal static partial class Program
           const secret='fresh-document'.repeat(4096);
           if(await client.invoke(defineEndpoint('large.echo'),secret)!==secret)throw 'new buffer after navigation';
           await client.invoke(defineEndpoint('report'),'second');
-          await new Promise(r=>setTimeout(r,500));
+          await client.invoke(defineEndpoint('large.echo'),'drain');
           await client.invoke(defineEndpoint('report'),stale?'stale document result':'done');
         })();
         </script>

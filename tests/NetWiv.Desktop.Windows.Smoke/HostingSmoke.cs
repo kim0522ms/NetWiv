@@ -80,6 +80,7 @@ internal static partial class Program
     {
         var reports = Channel.CreateUnbounded<string>();
         var nativeDrops = Channel.CreateUnbounded<FileDragEvent>();
+        var textDown = Signal();
         Func<ValueTask>? revoke = null;
         string? revocationView = null;
         TaskCompletionSource? revoked = null;
@@ -87,7 +88,11 @@ internal static partial class Program
         var builder = DesktopApplication.CreateBuilder(backend);
         builder.ExitOnLastWindowClose = false;
         builder.Endpoints.Add("hosting-report", SmokeJson.Default.String, SmokeJson.Default.String, (value, _, _) =>
-        { reports.Writer.TryWrite(value); return ValueTask.FromResult(value); });
+        {
+            if (value == "text-down") textDown.TrySetResult();
+            else reports.Writer.TryWrite(value);
+            return ValueTask.FromResult(value);
+        });
         builder.Endpoints.Add("hosting-revoke", SmokeJson.Default.String, SmokeJson.Default.String, async (value, context, _) =>
         {
             if (context.WebViewId != revocationView || revoke is not { } mutation) throw new InvalidOperationException("Unexpected hosting revocation caller.");
@@ -117,21 +122,24 @@ internal static partial class Program
                 await ReadInputReport(reports.Reader, "ready:hosting-main");
                 await Activate(main);
                 await FileDrop(main.WebView);
-                await NativeDragFixture.OnSourceThread(() => NativeDragFixture.DragHostingText(mainHandle, mainHandle, original));
+                await NativeDragFixture.OnSourceThread(() => NativeDragFixture.DragHostingText(mainHandle, mainHandle, original, textDown.Task, (WindowsWindow)main.Host));
                 await ReadInputReport(reports.Reader, "text-drop:owned-text:true");
                 Console.WriteLine("PASS: initial Browser file payload and internal text drag");
                 await Arm(main.WebView, "click", "document.querySelector('#click').addEventListener('click',e=>void report('click:'+e.isTrusted),{once:true});");
                 await NativeDragFixture.OnSourceThread(() => NativeDragFixture.ClickHosting(mainHandle, mainHandle, 60, 90, original));
                 await ReadInputReport(reports.Reader, "click:true");
-                await Arm(main.WebView, "edit", "document.querySelector('#first').addEventListener('input',e=>void report('edit:'+e.target.value+':'+e.isTrusted),{once:true});");
+                await Arm(main.WebView, "edit", "document.querySelector('#first').addEventListener('focus',e=>void report('edit-focus:'+e.isTrusted),{once:true});document.querySelector('#first').addEventListener('input',e=>void report('edit:'+e.target.value+':'+e.isTrusted),{once:true});");
                 await NativeDragFixture.OnSourceThread(() => NativeDragFixture.ClickHosting(mainHandle, mainHandle, 60, 30, original));
+                await ReadInputReport(reports.Reader, "edit-focus:true");
                 await session.Dispatcher.InvokeAsync(() => { NativeDragFixture.TypeOwnedKey(mainHandle, NativeMethods.GetFocus(), 'K'); return true; });
                 await ReadInputReport(reports.Reader, "edit:K:true");
                 await Arm(main.WebView, "tab", "document.querySelector('#last').addEventListener('focus',e=>void report('tab:'+document.activeElement.id+':'+e.isTrusted),{once:true});");
                 await session.Dispatcher.InvokeAsync(() => { NativeDragFixture.TabHosting(mainHandle, NativeMethods.GetFocus()); return true; });
                 await ReadInputReport(reports.Reader, "tab:last:true");
-                await Arm(main.WebView, "wheel", "document.addEventListener('wheel',e=>void report('wheel:'+e.isTrusted),{once:true});");
-                await NativeDragFixture.OnSourceThread(() => NativeDragFixture.WheelHosting(mainHandle, mainHandle, original));
+                await Arm(main.WebView, "wheel", "document.addEventListener('pointermove',e=>void report('wheel-target:'+e.isTrusted),{once:true});window.checkWheel=true;");
+                await NativeDragFixture.OnSourceThread(() => NativeDragFixture.MoveToWheelTarget(mainHandle, original));
+                await ReadInputReport(reports.Reader, "wheel-target:true");
+                await NativeDragFixture.OnSourceThread(() => NativeDragFixture.WheelHosting(mainHandle, mainHandle));
                 await ReadInputReport(reports.Reader, "wheel:true");
                 nint keyboardFocus = await session.Dispatcher.InvokeAsync(NativeMethods.GetFocus);
                 DesktopWindow policy = await session.CreateWindowAsync(new() { Id = "hosting-nonfocusable", Focusable = false, Width = 350, Height = 260 }, Page("hosting-policy"));
@@ -211,7 +219,7 @@ internal static partial class Program
                 {
                     revoke = mutation; revocationView = view.Id; revoked = new(TaskCreationOptions.RunContinuationsAsynchronously);
                     await Arm(view, stage, "document.addEventListener('dragenter',()=>void call('hosting-revoke','revoke').catch(()=>{}),{once:true});");
-                    await NativeDragFixture.OnSourceThread(() => NativeDragFixture.Drag(((INativeWindowHandle)view.Host).Handle, paths, expectedEffect: 0));
+                    await NativeDragFixture.OnSourceThread(() => NativeDragFixture.Drag(((INativeWindowHandle)view.Host).Handle, paths, expectedEffect: 0, beforeDrop: revoked!.Task));
                     await revoked.Task.WaitAsync(TimeSpan.FromSeconds(5));
                     revoke = null; revocationView = null;
                 }
@@ -258,6 +266,11 @@ internal static partial class Program
                     import{connectDesktopClient,defineEndpoint}from'/netwiv-desktop.js';
                     window.call=async(id,value)=>{const c=await connectDesktopClient();try{return await c.invoke(defineEndpoint(id),value);}finally{c.dispose();}};
                     window.report=v=>call('hosting-report',v);window.dropCount=0;
+                    document.addEventListener('wheel',e=>{
+                      if(!window.checkWheel)return;
+                      window.checkWheel=false;e.preventDefault();void report('wheel:'+e.isTrusted);
+                    },{passive:false});
+                    document.querySelector('#source').addEventListener('pointerdown',()=>void report('text-down'));
                     document.querySelector('#source').addEventListener('dragstart',e=>{e.dataTransfer.setData('text/plain','owned-text');e.dataTransfer.effectAllowed='copy';});
                     document.addEventListener('dragover',e=>e.preventDefault());
                     document.addEventListener('drop',async e=>{e.preventDefault();window.dropCount++;const files=[...e.dataTransfer.files],text=e.dataTransfer.getData('text/plain'),trusted=e.isTrusted;
@@ -274,30 +287,38 @@ internal static partial class NativeDragFixture
 {
     internal static unsafe void ClickHosting(nint root, nint view, int x, int y, CursorInteractionState state)
     {
-        Point point = HostingPoint(view, x, y); MoveHosting(root, view, point, state); Thread.Sleep(40);
+        Point point = HostingPoint(view, x, y); MoveHosting(root, view, point, state);
         HostingButton(root, view, true);
-        try { Thread.Sleep(30); }
-        finally { HostingButton(root, view, false); }
+        HostingButton(root, view, false);
     }
 
-    internal static unsafe void DragHostingText(nint root, nint view, CursorInteractionState state)
+    internal static unsafe void DragHostingText(nint root, nint view, CursorInteractionState state, Task textDown, WindowsWindow host)
     {
         Point start = HostingPoint(view, 50, 140), end = Center(view);
-        MoveHosting(root, view, start, state); Thread.Sleep(60); HostingButton(root, view, true);
+        MoveHosting(root, view, start, state); HostingButton(root, view, true);
         try
         {
-            for (int step = 1; step <= 12; step++)
+            textDown.WaitAsync(TimeSpan.FromSeconds(15)).GetAwaiter().GetResult();
+            // OLE may start its nested drag loop after the first move. Keep sending
+            // owned motion until the renderer accepts the drag, then release.
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            for (int step = 1; !host.BrowserDragAccepted; step++)
             {
-                MoveHosting(root, view, new() { X = start.X + (end.X - start.X) * step / 12, Y = start.Y + (end.Y - start.Y) * step / 12 }, state);
-                Thread.Sleep(40);
+                var point = step < 12
+                    ? new Point { X = start.X + (end.X - start.X) * step / 12, Y = start.Y + (end.Y - start.Y) * step / 12 }
+                    : new Point { X = end.X + (step & 1), Y = end.Y };
+                MoveHosting(root, view, point, state);
+                if (deadline.Token.WaitHandle.WaitOne(25)) throw new TimeoutException("OLE did not accept the internal drag.");
             }
         }
         finally { HostingButton(root, view, false); }
     }
 
-    internal static unsafe void WheelHosting(nint root, nint view, CursorInteractionState state)
+    internal static void MoveToWheelTarget(nint root, CursorInteractionState state) => MoveHosting(root, root, Center(root), state);
+
+    internal static unsafe void WheelHosting(nint root, nint view)
     {
-        MoveHosting(root, view, Center(view), state); Thread.Sleep(30); CheckCursorTarget(root, view, Center(view), false);
+        CheckCursorTarget(root, view, Center(view), false);
         ClickInput input = new() { Data = unchecked((uint)-120), Flags = 0x800 };
         if (SendInput(1, &input, sizeof(ClickInput)) != 1) throw new InvalidOperationException("Owned wheel input was not admitted.");
     }
@@ -320,9 +341,8 @@ internal static partial class NativeDragFixture
         {
             Check(SetWindowPos(policy, -1, 0, 0, 0, 0, 0x13));
             MoveHosting(policy, policy, HostingPoint(policy, 60, 90), state, sentinel);
-            Thread.Sleep(40); HostingButton(policy, policy, true, sentinel);
-            try { Thread.Sleep(30); }
-            finally { HostingButton(policy, policy, false, sentinel); }
+            HostingButton(policy, policy, true, sentinel);
+            HostingButton(policy, policy, false, sentinel);
         }
         finally { if (IsWindow(policy)) Check(SetWindowPos(policy, topmost ? -1 : -2, 0, 0, 0, 0, 0x13)); }
     }

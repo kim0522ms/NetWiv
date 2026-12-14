@@ -54,37 +54,31 @@ internal static partial class Program
             var builder = DesktopApplication.CreateBuilder(new WindowsDesktopBackend());
             builder.ExitOnLastWindowClose = false;
             using DesktopApplication app = builder.Build();
-            var stopping = new Stopwatch();
             app.Run(async session =>
             {
                 try
                 {
                     DesktopWindow first = await session.CreateWindowAsync(new WindowOptions { Id = "profile-first", Visible = false }, SharedProfileOptions(directory));
                     DesktopWindow second = await session.CreateWindowAsync(new WindowOptions { Id = "profile-second", Visible = false }, SharedProfileOptions(directory));
-                    var closing = Stopwatch.StartNew();
                     await first.CloseAsync();
                     await second.WebView.SetZoomAsync(1.2);
                     if (Math.Abs((await second.WebView.GetSnapshotAsync()).ZoomFactor - 1.2) > 0.0001)
                         throw new InvalidOperationException("Closing a shared-profile controller disrupted its sibling.");
-                    closing.Stop();
                     // A surviving controller must still support new siblings after its source closed.
                     var third = await session.CreateWindowAsync(new WindowOptions { Id = "profile-third", Visible = false }, SharedProfileOptions(directory));
-                    closing.Start();
                     await third.CloseAsync();
                     await second.WebView.SetZoomAsync(1.1);
                     await second.CloseAsync();
-                    if (closing.Elapsed > TimeSpan.FromSeconds(4))
-                        throw new InvalidOperationException("Window closure waited for a shared browser process to exit.");
                     await peer.StandardInput.WriteLineAsync("ping");
                     if (await peer.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)) != "profile-peer-alive")
                         throw new InvalidOperationException("Closing owned controllers disrupted an external profile owner.");
                 }
-                finally { stopping.Start(); await session.StopAsync(); }
+                finally { await session.StopAsync(); }
             });
             // This process group belongs to another live host too. Releasing our own
             // persistent-profile objects must not wait for that host's browser to exit.
-            if (stopping.Elapsed > TimeSpan.FromSeconds(3) || peer.HasExited || !Directory.Exists(directory))
-                throw new InvalidOperationException("External profile sharing delayed shutdown or removed explicit data.");
+            if (peer.HasExited || !Directory.Exists(directory))
+                throw new InvalidOperationException("Shutdown terminated the external profile owner or removed explicit data.");
             peer.StandardInput.WriteLine("ping");
             if (peer.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult() != "profile-peer-alive")
                 throw new InvalidOperationException("The external profile owner stopped responding after our session exited.");

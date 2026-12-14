@@ -15,7 +15,8 @@ internal sealed partial class WindowsWindow
         if (message == 0x0246)
         {
             FocusCompositionInput();
-            if (NativeMethods.SetPointerCapture(Handle, id)) _capturedPointers.Add(id);
+            // WM_POINTERDOWN implicitly captures touch and pen contacts until up or capture loss.
+            _capturedPointers.Add(id);
         }
         try
         {
@@ -26,8 +27,7 @@ internal sealed partial class WindowsWindow
         }
         finally
         {
-            if (message == 0x0247 || cancelled)
-            { _capturedPointers.Remove(id); NativeMethods.ReleasePointerCapture(id); }
+            if (message == 0x0247 || cancelled) _capturedPointers.Remove(id);
         }
     }
 

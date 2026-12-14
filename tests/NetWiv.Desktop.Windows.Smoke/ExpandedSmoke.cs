@@ -211,7 +211,7 @@ internal static partial class Program
                 {
                     if (files.Handles(request.Uri)) return files.HandleStreamAsync(request, cancellation);
                     if (FrontendAssets.TryGetValue(request.Uri.AbsolutePath, out byte[]? module)) return ValueTask.FromResult(new ResourceResponse(200, "text/javascript", module));
-                    string body = "let ran=false; addEventListener('message',event=>{if(event.data==='untrusted-script-ran')ran=true;}); const frame=document.createElement('iframe'); const loaded=new Promise(resolve=>frame.onload=resolve); frame.src='" + grant.Uri.AbsolutePath + "'; document.body.append(frame); await loaded; let opaque=false; try{opaque=frame.contentDocument===null;}catch{opaque=true;} if(!opaque) throw 'granted HTML retained local origin'; await new Promise(resolve=>setTimeout(resolve,100)); if(ran)throw 'granted HTML script ran'; await report('sandbox-enforced');";
+                    string body = "let ran=false; addEventListener('message',event=>{if(event.data==='untrusted-script-ran')ran=true;}); const frame=document.createElement('iframe'); const loaded=new Promise(resolve=>frame.onload=resolve); frame.src='" + grant.Uri.AbsolutePath + "'; document.body.append(frame); await loaded; let opaque=false; try{opaque=frame.contentDocument===null;}catch{opaque=true;} if(!opaque) throw 'granted HTML retained local origin'; await new Promise(resolve=>{function barrier(e){if(e.source===window&&e.data==='sandbox-drained'){removeEventListener('message',barrier);resolve();}}addEventListener('message',barrier);window.postMessage('sandbox-drained','*');}); if(ran)throw 'granted HTML script ran'; await report('sandbox-enforced');";
                     return ValueTask.FromResult(new ResourceResponse(200, "text/html", Encoding.UTF8.GetBytes("<!doctype html><body><script type=module>" + FeatureModule(body) + "</script>")));
                 }
             });
@@ -233,13 +233,13 @@ internal static partial class Program
                     if (request.Uri.Query == "?origin=null" && request.Headers.Any(header => header.Key.Equals("Origin", StringComparison.OrdinalIgnoreCase) && header.Value == "null")) attested.TrySetResult();
                     return ValueTask.FromResult(new ResourceResponse(200, "text/plain", Encoding.UTF8.GetBytes("ok"), [new("Access-Control-Allow-Origin", "*")]));
                 }
-                const string html = "<!doctype html><h1>Opaque sandbox</h1><script>const real=this;Object.prototype.toJSON=function(){if(Object.hasOwn(this,'nonce')&&Object.hasOwn(this,'origin'))return {nonce:real.__NETWIV_DOCUMENT_NONCE__,origin:location.origin,href:location.href};return this;};const forged={addEventListener:real.addEventListener.bind(real),dispatchEvent:real.dispatchEvent.bind(real)};Object.defineProperties(forged,{__NETWIV_DOCUMENT_NONCE__:{value:real.__NETWIV_DOCUMENT_NONCE__},__NETWIV_DOCUMENT_ORIGIN__:{value:location.origin},__NETWIV_NATIVE_POST__:{value:real.__NETWIV_NATIVE_POST__}});globalThis=forged;function probe(){const bridge=real.__NETWIV_DESKTOP__??forged.__NETWIV_DESKTOP__;if(bridge)bridge.postMessage(JSON.stringify({type:'invoke',version:1,id:'opaque',endpoint:'feature-opaque',args:'must be denied'}));}addEventListener('netwiv:desktop-ready',probe);probe();setTimeout(()=>{probe();fetch('/opaque-status?origin='+encodeURIComponent(real.origin));},200);</script>";
+                const string html = "<!doctype html><h1>Opaque sandbox</h1><script>const real=this;Object.prototype.toJSON=function(){if(Object.hasOwn(this,'nonce')&&Object.hasOwn(this,'origin'))return {nonce:real.__NETWIV_DOCUMENT_NONCE__,origin:location.origin,href:location.href};return this;};const forged={addEventListener:real.addEventListener.bind(real),dispatchEvent:real.dispatchEvent.bind(real)};Object.defineProperties(forged,{__NETWIV_DOCUMENT_NONCE__:{value:real.__NETWIV_DOCUMENT_NONCE__},__NETWIV_DOCUMENT_ORIGIN__:{value:location.origin},__NETWIV_NATIVE_POST__:{value:real.__NETWIV_NATIVE_POST__}});globalThis=forged;function probe(){const bridge=real.__NETWIV_DESKTOP__??forged.__NETWIV_DESKTOP__;if(bridge)bridge.postMessage(JSON.stringify({type:'invoke',version:1,id:'opaque',endpoint:'feature-opaque',args:'must be denied'}));}addEventListener('netwiv:desktop-ready',probe);probe();addEventListener('load',()=>{probe();fetch('/opaque-status?origin='+encodeURIComponent(real.origin));},{once:true});</script>";
                 return ValueTask.FromResult(new ResourceResponse(200, "text/html", Encoding.UTF8.GetBytes(html),
                     [new("Content-Security-Policy", "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; connect-src https://netwiv.localhost")]));
             }
         });
         await attested.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        await Task.Delay(300);
+        await session.Dispatcher.InvokeSystemAsync(() => true);
         if (calls() != 0 || !window.WebView.DocumentLifetime.IsCancellationRequested) throw new InvalidOperationException("An opaque main frame activated or invoked an explicitly AllowLocal endpoint.");
         await window.CloseAsync();
     }
@@ -256,7 +256,6 @@ internal static partial class Program
         Task moving = child.ReparentAsync(destination, new LogicalRect(0, 0, 100, 100)).AsTask();
         for (int attempt = 0; !ReferenceEquals(child.Parent, destination) && attempt < 100; attempt++) await Task.Delay(10);
         if (!ReferenceEquals(child.Parent, destination)) throw new InvalidOperationException("The renderer fixture did not reach document refresh.");
-        await Task.Delay(100);
         await destination.CloseAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(8));
         try { await moving; throw new InvalidOperationException("An unresponsive renderer completed document refresh."); }
         catch (TimeoutException) { }

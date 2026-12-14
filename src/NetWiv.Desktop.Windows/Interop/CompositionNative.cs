@@ -24,8 +24,6 @@ internal static partial class NativeMethods
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static partial bool GetPointerTouchInfo(uint id, out PointerTouchInfo info);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static partial bool GetPointerPenInfo(uint id, out PointerPenInfo info);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static partial bool GetPointerDeviceRects(nint device, out Rect pointer, out Rect display);
-    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static partial bool SetPointerCapture(nint window, uint id);
-    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] internal static partial bool ReleasePointerCapture(uint id);
     [LibraryImport("UIAutomationCore.dll")] internal static partial nint UiaReturnRawElementProvider(nint window, nuint wParam, nint lParam, nint provider);
 }
 

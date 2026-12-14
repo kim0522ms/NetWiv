@@ -12,6 +12,7 @@ internal sealed partial class WindowsWindow
     private ExternalDropMode _externalDrop;
     private long _dropGeneration;
     private FileGesture? _fileGesture;
+    internal bool BrowserDragAccepted => Volatile.Read(ref _fileGesture)?.BrowserAccepted == true;
 
     // Read the attachment synchronously while WebView2 still owns the event arguments.
     private static unsafe string? ReadBrowserFilePath(ICoreWebView2WebMessageReceivedEventArgs args)
@@ -50,6 +51,7 @@ internal sealed partial class WindowsWindow
         internal Point Position;
         internal LogicalPoint WindowPosition;
         internal bool Revoked, BrowserEntered, Forwarding;
+        internal volatile bool BrowserAccepted;
     }
 
     private unsafe void RegisterFileDrop()
@@ -64,7 +66,7 @@ internal sealed partial class WindowsWindow
     {
         _dropGeneration++;
         if (_fileGesture is not { } drag) return;
-        drag.Revoked = true; drag.Paths = null;
+        drag.Revoked = true; drag.Paths = null; drag.BrowserAccepted = false;
         if (drag.BrowserEntered && !drag.Forwarding)
         {
             drag.BrowserEntered = false;
@@ -141,6 +143,7 @@ internal sealed partial class WindowsWindow
             finally { drag.Forwarding = false; }
             effect &= offered;
             if (!LiveGesture(drag)) { RevokeFileDrag(); effect = 0; }
+            drag.BrowserAccepted = effect != 0;
         }
         else if (drag.Mode == ExternalDropMode.NativeFiles && drag.Paths is not null && (offered & 1) != 0)
         { effect = 1; PublishFileDrag(drag, FileDragKind.Over); }

@@ -80,7 +80,7 @@ internal static partial class Program
                         catch (Exception error) { revoked.TrySetException(error); }
                     }
                     window.WebView.FileDrag += RevokeMode;
-                    await NativeDragFixture.OnSourceThread(() => NativeDragFixture.Drag(handle, paths, expectedEffect: 0));
+                    await NativeDragFixture.OnSourceThread(() => NativeDragFixture.Drag(handle, paths, expectedEffect: 0, beforeDrop: revoked.Task));
                     await revoked.Task.WaitAsync(TimeSpan.FromSeconds(5));
                     window.WebView.FileDrag -= RevokeMode;
                     while (events.Reader.TryRead(out FileDragEvent? change))
@@ -98,7 +98,7 @@ internal static partial class Program
                         catch (Exception error) { navigated.TrySetException(error); }
                     }
                     window.WebView.FileDrag += RevokeNavigation;
-                    await NativeDragFixture.OnSourceThread(() => NativeDragFixture.Drag(handle, paths, expectedEffect: 0));
+                    await NativeDragFixture.OnSourceThread(() => NativeDragFixture.Drag(handle, paths, expectedEffect: 0, beforeDrop: navigated.Task));
                     await navigated.Task.WaitAsync(TimeSpan.FromSeconds(5));
                     window.WebView.FileDrag -= RevokeNavigation;
                     await ReadInputReport(reports.Reader, "ready:/next.html");
@@ -143,14 +143,23 @@ internal static partial class Program
                         nint pointerControl = await session.Dispatcher.InvokeAsync(() => NativeDragFixture.CreatePointerControl(destinationHandle));
                         try
                         {
-                            await NativeDragFixture.OnSourceThread(() => NativeDragFixture.InjectOwnedPointer(pointerControl, false));
-                            await session.Dispatcher.InvokeAsync(() => { NativeDragFixture.CheckPointerControl(pointerControl); return true; });
+                            var down = NativeDragFixture.WaitForPointerControl(pointerControl);
+                            await NativeDragFixture.OnSourceThread(() => NativeDragFixture.InjectOwnedPointer(pointerControl, false, down));
                         }
                         finally { await session.Dispatcher.InvokeAsync(() => { NativeDragFixture.DestroyPointerControl(pointerControl); return true; }); }
-                        await NativeDragFixture.OnSourceThread(() => NativeDragFixture.InjectOwnedPointer(childHandle, false));
-                        await ReadInputReport(reports.Reader, "pointer:touch");
-                        await NativeDragFixture.OnSourceThread(() => NativeDragFixture.InjectOwnedPointer(childHandle, true));
-                        await ReadInputReport(reports.Reader, "pointer:pen");
+                        await child.EvaluateAsync("document.addEventListener('pointerup',e=>{if(e.pointerType!=='mouse')void report('released:'+e.pointerType);});void report('ready:reparented');");
+                        await ReadInputReport(reports.Reader, "ready:reparented");
+                        await NativeDragFixture.OnSourceThread(() => NativeDragFixture.ActivateOwnedWindow(destinationHandle));
+                        await destination.FocusAsync();
+                        await child.FocusAsync();
+                        await CheckForeground(session, destinationHandle, "composition pointer activation");
+                        foreach (var pen in new[] { false, true })
+                        {
+                            var kind = pen ? "pen" : "touch";
+                            var down = ReadInputReport(reports.Reader, "pointer:" + kind);
+                            await NativeDragFixture.OnSourceThread(() => NativeDragFixture.InjectOwnedPointer(childHandle, pen, down,
+                                () => ReadInputReport(reports.Reader, "released:" + kind)));
+                        }
                     }
 
                     // Exercise the same native operation scope used by IDropTarget with
@@ -191,7 +200,8 @@ internal static partial class Program
                 <style>#edit{position:absolute;left:20px;top:20px}#click{position:absolute;left:20px;top:70px;width:120px;height:45px;cursor:pointer}input[type=file]{position:absolute;top:140px}</style>
                 <input type=file multiple><input id=edit><button id=click>Click</button>
                 <script type=module>import {connectDesktopClient,defineEndpoint} from '/netwiv-desktop.js';
-                const client=await connectDesktopClient();window.report=value=>client.invoke(defineEndpoint('native-drop-report'),value);
+                // Reparenting replaces the document grant. Obtain the current client for each report.
+                window.report=async value=>{const client=await connectDesktopClient();try{return await client.invoke(defineEndpoint('native-drop-report'),value);}finally{client.dispose();}};
                 window.domDrops=0;document.addEventListener('dragover',event=>event.preventDefault());
                 document.addEventListener('drop',event=>{event.preventDefault();window.domDrops++;report('browser:'+event.dataTransfer.files.length);});
                 document.addEventListener('pointerdown',event=>{if(event.pointerType!=='mouse')report('pointer:'+event.pointerType);});
@@ -255,7 +265,7 @@ internal static partial class NativeDragFixture
         finally { Check(RevokeDragDrop(control)); ComInterfaceMarshaller<ISmokeDropTarget>.Free(targetPointer); DestroyWindow(control); }
     }
 
-    internal static void Drag(nint window, string[] paths, bool leave = false, uint expectedEffect = 1) => Run(window, window, paths, leave, expectedEffect);
+    internal static void Drag(nint window, string[] paths, bool leave = false, uint expectedEffect = 1, Task? beforeDrop = null) => Run(window, window, paths, leave, expectedEffect, beforeDrop);
 
     internal static void Click(nint window, int x, int y)
     {
@@ -276,7 +286,7 @@ internal static partial class NativeDragFixture
     internal static nint ParentOf(nint window) => GetParent(window);
     internal static bool WindowExists(nint window) => IsWindow(window);
 
-    private static unsafe void Run(nint owner, nint target, string[] paths, bool leave, uint expectedEffect)
+    private static unsafe void Run(nint owner, nint target, string[] paths, bool leave, uint expectedEffect, Task? beforeDrop = null)
     {
         Check(GetCursorPos(out Point previous));
         Point destination = Center(target);
@@ -294,7 +304,7 @@ internal static partial class NativeDragFixture
             if (WindowFromPoint(destination) != target) throw new InvalidOperationException("Synthetic native drag target was covered.");
             Check(SetCursorPos(start.X, start.Y));
             data = CreateData(paths);
-            Task driver = DrivePointer(source, start, destination, leave);
+            Task driver = DrivePointer(source, start, destination, leave, expectedEffect, beforeDrop);
             int result = DoDragDrop(data, (nint)sourcePointer, 1, out uint effect);
             driver.GetAwaiter().GetResult();
             if (result != (leave ? CancelResult : DropResult) || (!leave && effect != expectedEffect))
@@ -310,18 +320,36 @@ internal static partial class NativeDragFixture
         }
     }
 
-    private static Task DrivePointer(DragSource source, Point start, Point destination, bool leave) => Task.Run(async () =>
+    private static Task DrivePointer(DragSource source, Point start, Point destination, bool leave, uint expectedEffect, Task? beforeDrop) => Task.Run(async () =>
     {
-        await Task.Delay(80);
-        for (int step = 0; step < 12; step++)
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        async Task MoveUntilFeedback(Point point, uint expected)
         {
-            Point point = leave && step >= 8 ? start : destination;
-            MoveCursor(point.X + (step & 1), point.Y);
-            await Task.Delay(25);
+            // Require two matching OLE callbacks after moving, so DragEnter alone
+            // cannot masquerade as DragOver, and a stale effect cannot end the drag.
+            int matches = 0;
+            for (int step = 0; matches < 2; step++)
+            {
+                int previous = Volatile.Read(ref source.Revision);
+                MoveCursor(point.X + (step & 1), point.Y);
+                await Task.Delay(15, deadline.Token);
+                if (Volatile.Read(ref source.Revision) == previous) continue;
+                matches = source.Effect == expected ? matches + 1 : 0;
+            }
         }
-        source.Cancel = leave;
-        Volatile.Write(ref source.Finished, 1);
-        MoveCursor(leave ? start.X : destination.X, leave ? start.Y : destination.Y);
+        try
+        {
+            await source.Feedback.Task.WaitAsync(deadline.Token);
+            await MoveUntilFeedback(destination, leave ? 1u : expectedEffect);
+            if (beforeDrop is not null) await beforeDrop.WaitAsync(deadline.Token);
+            source.Cancel = leave;
+        }
+        catch { source.Cancel = true; throw; }
+        finally
+        {
+            Volatile.Write(ref source.Finished, 1);
+            MoveCursor(leave ? start.X : destination.X, leave ? start.Y : destination.Y);
+        }
     });
 
     private static void MoveCursor(int x, int y)
@@ -362,10 +390,19 @@ internal static partial class NativeDragFixture
     {
         internal int Finished;
         internal bool Cancel;
+        internal int Revision;
+        internal volatile uint Effect;
+        internal readonly TaskCompletionSource Feedback = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Stopwatch timeout = Stopwatch.StartNew();
-        public int QueryContinueDrag(int escape, uint keys) => escape != 0 || timeout.Elapsed > TimeSpan.FromSeconds(4) ? CancelResult
+        public int QueryContinueDrag(int escape, uint keys) => escape != 0 || timeout.Elapsed > TimeSpan.FromSeconds(20) ? CancelResult
             : Volatile.Read(ref Finished) != 0 ? Cancel ? CancelResult : DropResult : 0;
-        public int GiveFeedback(uint effect) => 0x40102;
+        public int GiveFeedback(uint effect)
+        {
+            Effect = effect;
+            Interlocked.Increment(ref Revision);
+            Feedback.TrySetResult();
+            return 0x40102;
+        }
     }
     [GeneratedComClass]
     private sealed partial class ControlTarget : ISmokeDropTarget

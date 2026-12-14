@@ -68,13 +68,15 @@ public sealed class PrepareWhiteLabelAssemblies : Microsoft.Build.Utilities.Task
         using var pe = new PEReader(stream);
         if (!pe.HasMetadata) return input;
         var reader = pe.GetMetadataReader();
-        static bool Engine(string name) => name is "NetWiv.Desktop" or "NetWiv.Security.Vault" || name.StartsWith("NetWiv.Desktop.", StringComparison.Ordinal);
         var name = reader.GetString(reader.GetAssemblyDefinition().Name);
-        var engine = Engine(name);
-        if (!engine && !reader.AssemblyReferences.Any(handle => Engine(reader.GetString(reader.GetAssemblyReference(handle).Name))))
+        var engine = WhiteLabel.IsEngine(name);
+        if (!engine && !reader.AssemblyReferences.Any(handle => WhiteLabel.IsEngine(reader.GetString(reader.GetAssemblyReference(handle).Name))))
             return input;
         if (!reader.GetAssemblyDefinition().PublicKey.IsNil)
             throw new InvalidDataException($"Cannot specialize signed assembly '{Path.GetFileName(source)}' for white-label publishing.");
+        if (engine && System.Diagnostics.FileVersionInfo.GetVersionInfo(source).ProductVersion is { } version &&
+            version.Contains('+') && WhiteLabel.IsRevision(version.Split('+')[^1].Split('.')[^1]))
+            throw new InvalidDataException($"Engine assembly '{name}' contains a source revision. Refresh the engine packages or rebuild with IncludeSourceRevisionInInformationalVersion=false.");
 
         stream.Position = 0;
         var image = new byte[checked((int)stream.Length)];

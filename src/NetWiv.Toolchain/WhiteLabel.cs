@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace NetWiv.Toolchain;
 
 internal static class WhiteLabel
@@ -22,8 +24,17 @@ internal static class WhiteLabel
         .Replace("NetWiv Blazor", "Blazor application", StringComparison.Ordinal)
         .Replace("Starting NetWiv…", "Starting…", StringComparison.Ordinal);
 
-    internal static void VerifyExecutable(string path)
+    internal static bool IsEngine(string name) => name is "NetWiv.Desktop" or "NetWiv.Security.Vault" ||
+        name.StartsWith("NetWiv.Desktop.", StringComparison.Ordinal);
+
+    internal static bool IsRevision(string? value) =>
+        value is { Length: 40 or 64 } && value.All(char.IsAsciiHexDigit);
+
+    internal static void VerifyExecutable(string path, IEnumerable<string>? engineRevisions = null)
     {
+        var revisions = (engineRevisions ?? []).Where(IsRevision).Distinct(StringComparer.OrdinalIgnoreCase)
+            .SelectMany(revision => Patterns(revision.ToLowerInvariant())).ToArray();
+        var overlap = revisions.Length == 0 ? 20 : revisions.Max(pattern => pattern.Length) - 1;
         using var stream = File.OpenRead(path);
         byte[] buffer = new byte[65536];
         int carry = 0, read;
@@ -36,8 +47,14 @@ internal static class WhiteLabel
             if (bytes.IndexOf("netwiv"u8) >= 0 || bytes.IndexOf("n\0e\0t\0w\0i\0v"u8) >= 0 ||
                 bytes.IndexOf("n\0\0\0e\0\0\0t\0\0\0w\0\0\0i\0\0\0v"u8) >= 0)
                 throw new InvalidDataException($"White-label executable '{Path.GetFileName(path)}' still contains NetWiv. Check application literals, resources and dependencies.");
-            carry = Math.Min(20, bytes.Length);
+            foreach (var revision in revisions)
+                if (bytes.IndexOf(revision) >= 0)
+                    throw new InvalidDataException($"White-label executable '{Path.GetFileName(path)}' contains an engine source revision. Refresh the engine packages and rebuild.");
+            carry = Math.Min(overlap, bytes.Length);
             bytes[^carry..].CopyTo(buffer);
         }
+
+        static byte[][] Patterns(string revision) =>
+            [Encoding.UTF8.GetBytes(revision), Encoding.Unicode.GetBytes(revision)[..^1], Encoding.UTF32.GetBytes(revision)[..^3]];
     }
 }

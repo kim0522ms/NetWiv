@@ -40,7 +40,7 @@ public static partial class Starter
             var condition = rid is null ? "" : $" Condition=\"'$(RuntimeIdentifier)' == '{rid}'\"";
             references.Add(frameworkSource is null
                 ? $"    <PackageReference Include=\"{project}\" Version=\"{packageVersion}\"{condition}{(project.EndsWith(".Sdk", StringComparison.Ordinal) || project.EndsWith(".Generators", StringComparison.Ordinal) ? " PrivateAssets=\"all\"" : "")} />"
-                : $"    <ProjectReference Include=\"{SourcePath(project, project + ".csproj")}\"{condition}{(project.EndsWith(".Generators", StringComparison.Ordinal) ? " OutputItemType=\"Analyzer\" ReferenceOutputAssembly=\"false\" GlobalPropertiesToRemove=\"RuntimeIdentifier;SelfContained;PublishAot\"" : project.EndsWith(".Sdk", StringComparison.Ordinal) ? " ReferenceOutputAssembly=\"false\" GlobalPropertiesToRemove=\"RuntimeIdentifier;SelfContained;PublishAot\"" : "")} />");
+                : $"    <ProjectReference Include=\"{SourcePath(project, project + ".csproj")}\"{condition}{(project.EndsWith(".Generators", StringComparison.Ordinal) ? " OutputItemType=\"Analyzer\" ReferenceOutputAssembly=\"false\" GlobalPropertiesToRemove=\"RuntimeIdentifier;SelfContained;PublishAot;PublishTrimmed\"" : project.EndsWith(".Sdk", StringComparison.Ordinal) ? " ReferenceOutputAssembly=\"false\" GlobalPropertiesToRemove=\"RuntimeIdentifier;SelfContained;PublishAot;PublishTrimmed\"" : "")} />");
         }
         var propsImport = frameworkSource is null ? "" : $"  <Import Project=\"{SourcePath("NetWiv.Desktop.Sdk", "buildTransitive/NetWiv.Desktop.Sdk.props")}\" />\n";
         var import = frameworkSource is null ? "" : $"  <Import Project=\"{SourcePath("NetWiv.Desktop.Sdk", "buildTransitive/NetWiv.Desktop.Sdk.targets")}\" />\n";
@@ -94,7 +94,7 @@ public static partial class Starter
             File.WriteAllText(Path.Combine(root, "NuGet.Config"), "<configuration><config><add key=\"globalPackagesFolder\" value=\".netwiv/packages\"/></config><fallbackPackageFolders><clear/></fallbackPackageFolders>" +
                 "<packageSources><clear/><add key=\"netwiv\" value=\"" + SecurityElement.Escape(feed) + "\"/><add key=\"nuget\" value=\"https://api.nuget.org/v3/index.json\"/></packageSources>" +
                 "<packageSourceMapping><clear/><packageSource key=\"netwiv\"><package pattern=\"NetWiv.*\"/></packageSource><packageSource key=\"nuget\"><package pattern=\"*\"/></packageSource></packageSourceMapping></configuration>\n");
-        File.WriteAllText(Path.Combine(root, ".gitignore"), "bin/\nobj/\nartifacts/\n.netwiv/\n");
+        File.WriteAllText(Path.Combine(root, ".gitignore"), "bin/\nobj/\nartifacts/\n.netwiv/\nipc.seed\nipc.contract.json\n");
     }
 
     private static void WriteWebStarter(string root)
@@ -236,7 +236,7 @@ public static partial class Starter
                     using var app = builder.Build();
                     app.Run(async session =>
                     {
-                        var assets = AssetBundle.FromDirectory(Path.Combine(resourceDirectory, "wwwroot"), new AssetBundleOptions
+                        var assets = AssetBundle.FromApplication(typeof(Program).Assembly, resourceDirectory, new AssetBundleOptions
                         { ContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'" });
                         var options = new BlazorWindowOptions(assets);
                         options.AddRoot<Starter.Counter>("#app");
@@ -318,7 +318,7 @@ public static partial class Starter
 
     private const string ProgramSource = ProgramHeader + """
                 NetWiv.Desktop.Generated.DesktopEndpoints.Register(builder.Endpoints);
-                builder.Permissions.AllowLocal("greet");
+                builder.Permissions.AllowLocal(NetWiv.Desktop.Generated.DesktopEndpoints.Commands.greet);
                 Uri? developmentSource = null;
                 #if DEBUG
                 var developmentUrl = Environment.GetEnvironmentVariable("NETWIV_DESKTOP_DEV_URL");
@@ -331,7 +331,7 @@ public static partial class Starter
                 }
                 #endif
                 var assets = developmentSource is null
-                    ? AssetBundle.FromDirectory(Path.Combine(resourceDirectory, "wwwroot"))
+                    ? AssetBundle.FromApplication(typeof(Program).Assembly, resourceDirectory)
                     : AssetBundle.FromFiles([]);
                 var installedPlugins = NetWiv.Desktop.Generated.InstalledPlugins.Install(builder);
                 try

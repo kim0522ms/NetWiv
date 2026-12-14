@@ -149,6 +149,33 @@ try
     {
         count += DeploymentResourceTests.Run(directory);
         count += DeploymentPayloadTests.Run(directory);
+        await TestAsync("IPC audit inspects frozen strings, archives and stale builds", async () =>
+        {
+            var input = Directory.CreateDirectory(Path.Combine(directory, "audit")).FullName;
+            var contract = Path.Combine(directory, "private.json");
+            File.WriteAllText(contract, """{"version":1,"opaque":true,"fingerprint":"0000000000000000000000000000000000000000000000000000000000000000","commands":{"archivePreview":"opaque"},"events":{},"fields":{}}""");
+            var policy = PermissionCommands.Author("archivePreview", "deny");
+            var explicitGrants = PermissionCommands.Compile(policy, """{"version":1,"commandMembers":{"archivePreview":"archivePreview"}}""");
+            Assert(explicitGrants.Contains("DenyLocal(DesktopEndpoints.Commands.@archivePreview)", StringComparison.Ordinal));
+            string[] arguments = ["audit", "--published", input, "--contract", contract];
+            var item = Path.Combine(input, "app");
+            File.WriteAllBytes(item, [.. BitConverter.GetBytes(14), .. System.Text.Encoding.Unicode.GetBytes("archivePreview")[..^1], 42]);
+            Assert(await ToolchainCli.RunAsync(arguments) == 0);
+            Assert(await ToolchainCli.RunAsync([.. arguments, "--strict"]) == 1);
+            File.WriteAllText(item, "opaque");
+            Assert(await ToolchainCli.RunAsync([.. arguments, "--strict"]) == 0);
+            using (var zip = System.IO.Compression.ZipFile.Open(Path.Combine(input, "bundle.zip"), System.IO.Compression.ZipArchiveMode.Create))
+            using (var entry = zip.CreateEntry("scripts/module.js.br").Open())
+            using (var compressed = new System.IO.Compression.BrotliStream(entry, System.IO.Compression.CompressionLevel.Optimal))
+                compressed.Write("archivePreview"u8);
+            Assert(await ToolchainCli.RunAsync([.. arguments, "--strict"]) == 1);
+            File.Delete(Path.Combine(input, "bundle.zip"));
+            File.WriteAllText(Path.Combine(input, "module.js.map"), "{}");
+            Assert(await ToolchainCli.RunAsync([.. arguments, "--strict"]) == 1);
+            File.Delete(Path.Combine(input, "module.js.map"));
+            File.WriteAllText(Path.Combine(input, "app.deployment.json"), """{"protectedAssets":true}""");
+            Assert(await ToolchainCli.RunAsync([.. arguments, "--strict"]) == 1);
+        });
         await TestAsync("white-label publishing specializes the staged bridge and hashes the deployed bytes", () =>
         {
             var app = Path.Combine(directory, "white label starter");
@@ -1075,7 +1102,7 @@ static void PrepareDesktopPackageFixture(string application, string? host = null
     var context = OperatingSystem.IsMacOS() ? "Context = new BrowserContextOptions { Ephemeral = true }" : "ProfileDirectory = " + profile;
     var source = File.ReadAllText(path).Replace("\r\n", "\n", StringComparison.Ordinal)
         .Replace("internal static class Program\n{", "internal static class Program\n{\n    internal static readonly TaskCompletionSource<string> Completion = new(TaskCreationOptions.RunContinuationsAsynchronously);", StringComparison.Ordinal)
-        .Replace("builder.Permissions.AllowLocal(\"greet\");", "builder.Permissions.AllowLocal(\"greet\");\n        builder.Permissions.AllowLocal(\"package.ack\");", StringComparison.Ordinal)
+        .Replace("builder.Permissions.AllowLocal(NetWiv.Desktop.Generated.DesktopEndpoints.Commands.greet);", "builder.Permissions.AllowLocal(NetWiv.Desktop.Generated.DesktopEndpoints.Commands.greet);\n        builder.Permissions.AllowLocal(\"package.ack\");", StringComparison.Ordinal)
         .Replace("ResourceHandler = assets.HandleAsync", "ResourceHandler = assets.HandleAsync, " + context, StringComparison.Ordinal);
     var creation = "new WebViewOptions { Source = developmentSource, LocalPath = \"index.html\", ResourceHandler = assets.HandleAsync, " + context + " });";
     if (!source.Contains(creation, StringComparison.Ordinal)) throw new InvalidOperationException("The generated starter changed; update its real desktop package fixture.");

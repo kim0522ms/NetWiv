@@ -48,7 +48,7 @@ public static class AssetPipeline
     public static void Stage(string source, string destination) => Stage(source, destination, false);
 
     internal static void Stage(string source, string destination, bool whiteLabel,
-        string? scopedCssBundle = null, string? scopedCssName = null)
+        string? scopedCssBundle = null, string? scopedCssName = null, bool ipc = false)
     {
         var manifest = Inspect(source);
         Dictionary<string, string>? sourceKeys = null;
@@ -140,6 +140,25 @@ public static class AssetPipeline
         // An existing nonempty parent may prevent a case-only directory rename. Keep
         // its contents and reject the mismatched physical spelling instead of publishing it.
         var staged = Inspect(targetRoot);
+        if (whiteLabel && ipc)
+        {
+            var stamp = Path.Combine(targetRoot, "ipc.fingerprint");
+            using var original = JsonDocument.Parse(File.ReadAllBytes(stamp));
+            using var buffer = new MemoryStream();
+            using (var writer = new Utf8JsonWriter(buffer))
+            {
+                writer.WriteStartObject();
+                writer.WriteString("fingerprint", original.RootElement.GetProperty("fingerprint").GetString());
+                writer.WriteStartObject("files");
+                foreach (var asset in staged.Assets)
+                    if (sourceKeys!.TryGetValue(asset.Key, out var sourceKey) && original.RootElement.GetProperty("files").TryGetProperty(sourceKey, out _))
+                        writer.WriteString(asset.Key, asset.Sha256);
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+            }
+            File.WriteAllBytes(stamp, buffer.ToArray());
+            staged = Inspect(targetRoot);
+        }
         if (!staged.Assets.Select(entry => entry.Key).SequenceEqual(manifest.Assets.Select(entry => entry.Key), StringComparer.Ordinal))
             throw new InvalidDataException("Asset output path casing does not match the source. Choose an empty dedicated asset output directory.");
         File.WriteAllText(manifestPath,

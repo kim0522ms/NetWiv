@@ -26,6 +26,7 @@ public sealed class ExportDesktopFrontend : Microsoft.Build.Utilities.Task
             if (contract.Typescript is null || contract.Schema is null) throw new InvalidDataException("The generated desktop contract payload is incomplete.");
             Directory.CreateDirectory(OutputDirectory);
             Write("endpoints.ts", contract.Typescript); Write("endpoints.schema.json", contract.Schema);
+            if (contract.Identities is not null) Write("ipc.contract.json", contract.Identities);
             return true;
             void Write(string name, string contents)
             {
@@ -41,6 +42,7 @@ public sealed class ExportDesktopFrontend : Microsoft.Build.Utilities.Task
 internal sealed class GeneratedDesktopContract
 {
     public string? Typescript { get; set; }
+    public string? Identities { get; set; }
     public string? Schema { get; set; }
 }
 

@@ -347,6 +347,111 @@ Windows에서 확장 로드를 허용하려면 컨텍스트에 `BrowserExtension
 `manifest.json`이 있는 신뢰하는 로컬 절대 경로만 지정한다. 영속 프로필은 설치한
 확장을 유지한다. [Windows 창과 WebView 설정](../src/NetWiv.Desktop.Windows/README.md)을 참고한다.
 
+## 배포용 IPC 식별자와 웹 자산
+
+기본 IPC는 원래 이름을 쓴다. 아래 설정은 Release에서 생성된 명령, 이벤트와
+명시적으로 선택한 DTO 필드의 이름을 바꾸고 웹 자산을 앱에 내장한다.
+`whiteLabel`, `ipc.identifierMode`, `protectAssets`는 각각 독립적이다.
+Debug에서는 기존 이름과 디렉터리 기반 개발 서버를 사용한다.
+
+```json
+{
+  "schemaVersion": 1,
+  "assetsDirectory": "dist",
+  "frontendContractDirectory": "obj/contract",
+  "beforeBuild": {
+    "fileName": "node",
+    "arguments": ["node_modules/vite/bin/vite.js", "build"]
+  },
+  "deployment": {
+    "ipc": { "identifierMode": "opaque", "unresolvedReferences": "error" },
+    "protectAssets": true
+  }
+}
+```
+
+1. 앱별로 암호학적 난수 32바이트를 Base64 한 줄로 인코딩해 프로젝트 밖의
+   `ipc.seed`에 보관한다. 빌드 프로세스의 `NETWIV_IPC_SEED_FILE`을 해당 파일의
+   절대 경로로 설정한다. 서로 호환되어야 하는 빌드는 같은 시드를 사용한다.
+2. Vite와 TypeScript를 개발 의존성으로 설치한다. 아래 플러그인은 생성 파일과
+   같은 디렉터리의 스키마와 내부 계약을 읽는다. 소스맵은 끈다.
+3. 기존 앱에서는 등록, 권한, 정책, 한도, 직접 호출과 이벤트 송수신의 원문
+   문자열을 생성 참조로 바꾼다. 보호 번들을 쓰는 기존 앱은 자산을
+   `AssetBundle.FromApplication(typeof(Program).Assembly, resourceDirectory)`로 읽는다.
+   웹 자산은 별도 Content나 EmbeddedResource로 중복 포함하지 않는다.
+4. 앱 루트에서 `netwiv build --aot` 또는 `netwiv build`를 실행한다. CLI는
+   호스트 계약 생성, Vite 빌드, 게시를 순서대로 실행한다. 직접 게시할 때는
+   같은 RID와 Release 구성으로 `dotnet build -p:NetWivGenerateFrontendOnly=true`를
+   실행한 뒤 Vite를 빌드하고 게시한다. opaque 관리형 앱에는 자체 포함 배포와
+   `PublishTrimmed=true`가 필요하다. 트리밍을 지원하지 않는 Blazor Hybrid는
+   named를 유지한다. 이전 일반 배포본과 다른 빈 출력 폴더를 사용한다.
+
+```js
+// vite.config.mjs
+import { netwivIpc } from '@netwiv/desktop/vite'
+export default { plugins: [netwivIpc({ contract: './obj/contract/ipc.contract.json' })] }
+```
+
+```csharp
+using NetWiv.Desktop.Generated;
+DesktopEndpoints.Register(builder.Endpoints);
+builder.Permissions.AllowLocal(DesktopEndpoints.Commands.loadLibrary);
+builder.Permissions.AllowBackend("session", DesktopEndpoints.Commands.loadLibrary);
+builder.Endpoints.SetJsonLimits(DesktopEndpoints.Commands.loadLibrary, requestBytes: 1048576);
+```
+
+```ts
+import { createCommands, eventIds, fieldIds, requireContract } from './obj/contract/endpoints'
+requireContract(serverFingerprint)
+const commands = createCommands(client)
+await commands.loadLibrary({ [fieldIds.libraryKey]: key })
+subscribe(eventIds.libraryChanged)
+```
+
+명령명에 점 등 C# 식별자에 쓸 수 없는 문자가 있으면 내부 계약의
+`commandMembers`에서 생성 멤버를 찾는다. `permissions compile`에도
+`--contract obj/contract/ipc.contract.json`을 주면 생성 상수를 사용한다.
+정적 named import와 점 표기, 문자열 리터럴 인덱스만 지원한다. 명령 객체를
+넘기거나 열거하거나 동적 키로 호출하면 빌드 오류가 발생한다. 직접 만든
+라우터, 수동 등록, 정책 목록, 응답 검증기, 원격 API는 앱이 관리한다.
+앱이 별도 공개 API를 제공할 때는 생성 명령과 구분해 등록한다.
+
+`[assembly: EventPayload(...)]`를 선언한 이벤트에 `DesktopEndpoints.Events`와
+`eventIds`를 사용한다. 일반 JSON 안의 name은 바뀌지 않는다. 생성기가 독립적으로
+직렬화하는 DTO에서만 `[IpcField]`를 사용한다. 같은 JSON 키는 같은 앱 내에서
+같은 필드 ID를 쓴다. 공유 JsonContext와 확장 데이터가 있는 타입은 제외한다.
+사전 키, 다형성 판별자, 저장용 직렬화, 명명 인수는 변환하지 않는다.
+
+브라우저와 서버를 별도로 배포하면 앱이 첫 요청 전에
+`DesktopEndpoints.ContractFingerprint`와 프런트엔드 `contractFingerprint`를 교환하고
+`DesktopEndpoints.RequireContract` 및 `requireContract`로 검사한다. 불일치 시
+호출을 차단하고 새로 고침 또는 맞는 버전을 안내한다. 자동 재전송하지 않는다.
+지문은 호출 종류, ID, 입력·출력과 직렬화 규칙을 담은 생성 스키마를 기준으로 한다.
+시드 교체나 롤백 때도 같은 검사를 한다. 인증과 권한 검사는 별도로 유지한다.
+
+### 산출물 검사
+
+```sh
+netwiv audit --published ./published --contract obj/contract/ipc.contract.json --strict
+```
+
+일반 빌드에서 노출 기준을 측정할 때는 `--strict`를 생략한다. 기본 출력은
+종류별 UTF-8·UTF-16LE 고유 수와 출현 수, 미검사 수다. `--details`는 원문과
+경로, 위치를 출력하므로 비공개 로컬 터미널에서만 사용한다. 진단에 필요한
+ID 역조회는 내부 계약의 commands, events, fields에서 한다. 시드, 계약표,
+개발 스키마와 소스맵은 배포물에 포함하지 않는다. 설치 파일은 해제 후에도 검사한다.
+
+검사는 ZIP, gzip, Brotli와 내장 보호 번들을 열어 본다. 전체 512 MiB, 32,768개
+항목, 중첩 5단계 한도를 넘거나 읽을 수 없는 영역, 인식한 미지원 압축 파일은
+미검사로 처리한다. 엄격 모드는 누락, 미검사, 금지된 원문과 디버그 파일에서
+실패한다. 짧은 부분 일치는 경고로 구분한다. 바이트 검색은 임의의 외부 포맷,
+인코딩과 실행 중 생성되는 문자열을 모두 판별할 수 없다.
+
+보호 번들은 웹 파일별로 Brotli 압축과 AES-256-GCM 인증 암호화를 적용하고
+요청 시 복호화한다. 앱이 로컬에서 읽을 수 있도록 번들 키도 함께 배포한다.
+배포본 분석이나 WebView 관찰로 웹 코드와 전송 ID를 복원할 수 있다.
+비밀값은 웹 자산에 넣지 않는다. IPC 빌드 시드는 번들 키와 독립적이다.
+
 ## 배포 폴더 화이트라벨
 
 앱의 `netwiv.conf.json`에서 기존 설정을 유지한 채 아래 항목을 추가하거나 변경한다.

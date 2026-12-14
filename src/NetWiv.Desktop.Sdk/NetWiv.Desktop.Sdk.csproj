@@ -9,6 +9,9 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Build.Framework" Version="17.11.48" PrivateAssets="all" ExcludeAssets="runtime" />
     <PackageReference Include="Microsoft.Build.Utilities.Core" Version="17.11.48" PrivateAssets="all" ExcludeAssets="runtime" />
+    <ProjectReference Include="../NetWiv.Desktop.Assets/NetWiv.Desktop.Assets.csproj" PrivateAssets="all" />
+    <None Include="bin/$(Configuration)/net8.0/NetWiv.Desktop.Assets.dll;bin/$(Configuration)/net8.0/NetWiv.Desktop.dll" Pack="true" PackagePath="tools/net8.0/" />
+    <Compile Include="../NetWiv.Toolchain/IpcAudit.cs" Link="IpcAudit.cs" />
     <Compile Include="../NetWiv.Toolchain/AssetPipeline.cs" Link="AssetPipeline.cs" />
     <Compile Include="../NetWiv.Toolchain/WhiteLabel.cs" Link="WhiteLabel.cs" />
     <Compile Include="../NetWiv.Toolchain/DesktopConfiguration.cs" Link="DesktopConfiguration.cs" />

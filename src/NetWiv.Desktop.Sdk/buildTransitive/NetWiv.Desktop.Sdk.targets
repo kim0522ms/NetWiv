@@ -10,9 +10,11 @@
     <_NetWivDesktopTaskAssembly>$(MSBuildThisFileDirectory)../tools/net8.0/NetWiv.Desktop.Sdk.dll</_NetWivDesktopTaskAssembly>
     <_NetWivDesktopTaskAssembly Condition="!Exists('$(_NetWivDesktopTaskAssembly)')">$(MSBuildThisFileDirectory)../bin/$(Configuration)/net8.0/NetWiv.Desktop.Sdk.dll</_NetWivDesktopTaskAssembly>
   </PropertyGroup>
+  <UsingTask TaskName="NetWiv.Desktop.Sdk.EmbedDesktopAssets" AssemblyFile="$(_NetWivDesktopTaskAssembly)" />
   <UsingTask TaskName="NetWiv.Desktop.Sdk.StageDesktopAssets" AssemblyFile="$(_NetWivDesktopTaskAssembly)" />
   <UsingTask TaskName="NetWiv.Desktop.Sdk.PrepareWhiteLabelAssemblies" AssemblyFile="$(_NetWivDesktopTaskAssembly)" />
   <UsingTask TaskName="NetWiv.Desktop.Sdk.DesktopBuildMetadata" AssemblyFile="$(_NetWivDesktopTaskAssembly)" />
+  <UsingTask TaskName="NetWiv.Desktop.Sdk.VerifyIpcContract" AssemblyFile="$(_NetWivDesktopTaskAssembly)" />
   <UsingTask TaskName="NetWiv.Desktop.Sdk.ExportDesktopFrontend" AssemblyFile="$(_NetWivDesktopTaskAssembly)" />
   <UsingTask TaskName="NetWiv.Desktop.Sdk.StageDesktopResources" AssemblyFile="$(_NetWivDesktopTaskAssembly)" />
   <UsingTask TaskName="NetWiv.Desktop.Sdk.GenerateInstalledPlugins" AssemblyFile="$(_NetWivDesktopTaskAssembly)" />
@@ -50,8 +52,39 @@
     </NetWiv.Desktop.Sdk.GenerateInstalledPlugins>
     <ItemGroup><Compile Include="@(_NetWivInstalledPluginSource)" /></ItemGroup>
   </Target>
+  <Target Name="NetWivPrepareIpc" BeforeTargets="CoreCompile" DependsOnTargets="NetWivDesktopBuildMetadata"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(IsCrossTargetingBuild)' != 'true'">
+    <PropertyGroup>
+      <_NetWivProtectAssets Condition="'$(Configuration)' == 'Debug' or '$(NetWivGenerateFrontendOnly)' == 'true'">false</_NetWivProtectAssets>
+      <_NetWivOpaqueIpc Condition="'$(Configuration)' == 'Debug' and '$(NetWivIpcForPublish)' != 'true'">false</_NetWivOpaqueIpc>
+    </PropertyGroup>
+    <Error Condition="'$(_NetWivOpaqueIpc)' == 'true' and (!Exists('$(NETWIV_IPC_SEED_FILE)') or $([System.IO.Path]::GetFileName('$(NETWIV_IPC_SEED_FILE)')) != 'ipc.seed')"
+           Text="Opaque IPC requires NETWIV_IPC_SEED_FILE pointing to a private ipc.seed outside the project." />
+    <ItemGroup Condition="'$(_NetWivOpaqueIpc)' == 'true'">
+      <AdditionalFiles Include="$(NETWIV_IPC_SEED_FILE)" />
+      <RuntimeHostConfigurationOption Include="Desktop.OpaqueIpc" Value="true" Trim="true" />
+    </ItemGroup>
+    <PropertyGroup Condition="'$(_NetWivOpaqueIpc)' == 'true'">
+      <DefineConstants>$(DefineConstants);NETWIV_OPAQUE_IPC</DefineConstants>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(_NetWivOpaqueIpc)' == 'true' or '$(_NetWivProtectAssets)' == 'true'">
+      <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+    </PropertyGroup>
+    <ItemGroup><CustomAdditionalCompileInputs Include="$(NetWivConfigPath)" /></ItemGroup>
+  </Target>
+  <Target Name="NetWivEmbedDesktopAssets" BeforeTargets="CoreCompile" DependsOnTargets="NetWivPrepareIpc" Condition="'$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup Condition="'$(_NetWivProtectAssets)' == 'true'">
+      <_AssetResource>$(IntermediateOutputPath)desktop-assets/application.assets</_AssetResource>
+    </PropertyGroup>
+    <NetWiv.Desktop.Sdk.EmbedDesktopAssets Condition="'$(_NetWivProtectAssets)' == 'true'"
+        SourceDirectory="$(NetWivAssetsDirectory)" OutputFile="$(_AssetResource)" WhiteLabel="$(_NetWivWhiteLabel)"
+        ScopedCssBundle="$(NetWivScopedCssBundle)" ScopedCssName="$(NetWivScopedCssName)"
+        Opaque="$(_NetWivOpaqueIpc)" ContractDirectory="$(NetWivDesktopFrontendOutput)" />
+    <ItemGroup Condition="'$(_NetWivProtectAssets)' == 'true'">
+      <_CoreCompileResourceInputs Include="$(_AssetResource)" LogicalName="application.assets" WithCulture="false" />
+    </ItemGroup>
+  </Target>
   <Target Name="NetWivExportDesktopFrontend" AfterTargets="CoreCompile" DependsOnTargets="NetWivResolveDesktopFrontendContract"
-          Inputs="@(_NetWivDesktopContract);$(_NetWivDesktopTaskAssembly)" Outputs="$(NetWivDesktopFrontendOutput)/endpoints.ts;$(NetWivDesktopFrontendOutput)/endpoints.schema.json"
           Condition="'$(DesignTimeBuild)' != 'true'">
     <NetWiv.Desktop.Sdk.ExportDesktopFrontend GeneratedDirectory="$(CompilerGeneratedFilesOutputPath)" OutputDirectory="$(NetWivDesktopFrontendOutput)" />
   </Target>
@@ -65,6 +98,8 @@
       <Output TaskParameter="Description" PropertyName="Description" />
       <Output TaskParameter="FrontendOutput" PropertyName="_NetWivConfiguredFrontendOutput" />
       <Output TaskParameter="AssetsDirectory" PropertyName="NetWivAssetsDirectory" />
+      <Output TaskParameter="ProtectAssets" PropertyName="_NetWivProtectAssets" />
+      <Output TaskParameter="OpaqueIpc" PropertyName="_NetWivOpaqueIpc" />
       <Output TaskParameter="WhiteLabel" PropertyName="_NetWivWhiteLabel" />
       <Output TaskParameter="Manifest" PropertyName="ApplicationManifest" Condition="'$(RuntimeIdentifier)' == 'win-x64'" />
       <Output TaskParameter="Icon" PropertyName="ApplicationIcon" Condition="'$(RuntimeIdentifier)' == 'win-x64'" />
@@ -75,7 +110,7 @@
     </PropertyGroup>
   </Target>
   <Target Name="NetWivStageDesktopBuildAssets" AfterTargets="CopyFilesToOutputDirectory" Condition="'$(DesignTimeBuild)' != 'true' and '$(IsCrossTargetingBuild)' != 'true' and '$(NetWivGenerateFrontendOnly)' != 'true'">
-    <NetWiv.Desktop.Sdk.StageDesktopAssets ScopedCssBundle="$(NetWivScopedCssBundle)" ScopedCssName="$(NetWivScopedCssName)" SourceDirectory="$(NetWivAssetsDirectory)" DestinationDirectory="$(TargetDir)wwwroot" Condition="'$(Configuration)' != 'Debug' or '$(NetWivSkipLocalAssets)' != 'true'" />
+    <NetWiv.Desktop.Sdk.StageDesktopAssets ScopedCssBundle="$(NetWivScopedCssBundle)" ScopedCssName="$(NetWivScopedCssName)" SourceDirectory="$(NetWivAssetsDirectory)" DestinationDirectory="$(TargetDir)wwwroot" Condition="'$(_NetWivProtectAssets)' != 'true' and ('$(Configuration)' != 'Debug' or '$(NetWivSkipLocalAssets)' != 'true')" />
   </Target>
   <Target Name="NetWivWhiteLabelBundle" AfterTargets="PrepareForBundle" Condition="'$(_NetWivWhiteLabel)' == 'true' and '$(PublishSingleFile)' == 'true'">
     <NetWiv.Desktop.Sdk.PrepareWhiteLabelAssemblies Inputs="@(FilesToBundle)" Bundle="true" OutputDirectory="$(IntermediateOutputPath)white-label-bundle">
@@ -112,6 +147,16 @@
           Condition="('%(ResolvedFileToPublish.RelativePath)' == 'libdesktop-apple.dylib' and '$(_NetWivWhiteLabel)' != 'true')
                   or ('%(ResolvedFileToPublish.RelativePath)' == 'libnetwiv-apple.dylib' and '$(_NetWivWhiteLabel)' == 'true')" />
     </ItemGroup>
+    <ItemGroup Condition="'$(_NetWivProtectAssets)' == 'true'">
+      <ResolvedFileToPublish Remove="$(NetWivAssetsDirectory)/**/*" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(_NetWivOpaqueIpc)' == 'true' or '$(_NetWivProtectAssets)' == 'true'">
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+          Condition="'%(ResolvedFileToPublish.Extension)' == '.pdb' or '%(ResolvedFileToPublish.Extension)' == '.dbg' or '%(ResolvedFileToPublish.Extension)' == '.dSYM'
+              or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'ipc.contract.json'
+              or '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'endpoints.schema.json'
+              or '%(ResolvedFileToPublish.FullPath)' == '$(NetWivConfigPath)'" />
+    </ItemGroup>
     <Error Condition="'$(_NetWivWhiteLabel)' == 'true' and '$(PublishAot)' != 'true' and '$(PublishSingleFile)' != 'true'"
            Text="deployment.whiteLabel requires managed single-file publishing. Use netwiv build or pass -p:PublishSingleFile=true to dotnet publish." />
     <ItemGroup Condition="'$(_NetWivWhiteLabel)' == 'true'">
@@ -134,14 +179,26 @@
       </ResolvedFileToPublish>
     </ItemGroup>
   </Target>
-  <Target Name="NetWivStageDesktopPublishAssets" AfterTargets="Publish" Condition="'$(DesignTimeBuild)' != 'true' and '$(IsCrossTargetingBuild)' != 'true' and '$(NetWivGenerateFrontendOnly)' != 'true'">
+  <Target Name="NetWivVerifyIpc" BeforeTargets="ComputeFilesToPublish" DependsOnTargets="NetWivPrepareIpc" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Error Condition="'$(_NetWivOpaqueIpc)' == 'true' and '$(PublishAot)' != 'true' and '$(PublishTrimmed)' != 'true'"
+           Text="Opaque IPC requires PublishTrimmed or PublishAot to remove generator attributes and identifier metadata." />
+    <NetWiv.Desktop.Sdk.VerifyIpcContract ContractDirectory="$(NetWivDesktopFrontendOutput)" AssetsDirectory="$(NetWivAssetsDirectory)" Opaque="$(_NetWivOpaqueIpc)">
+      <Output TaskParameter="Fingerprint" PropertyName="_IpcFingerprint" />
+    </NetWiv.Desktop.Sdk.VerifyIpcContract>
+  </Target>
+  <!-- .NET 8 replaces the apphost in another AfterTargets=Publish step.
+       Verify the final native binary regardless of package import order. -->
+  <PropertyGroup Condition="'$(PublishAot)' == 'true'">
+    <_NetWivNativePublishDependency>CopyNativeBinary</_NetWivNativePublishDependency>
+  </PropertyGroup>
+  <Target Name="NetWivStageDesktopPublishAssets" AfterTargets="Publish" DependsOnTargets="$(_NetWivNativePublishDependency)" Condition="'$(DesignTimeBuild)' != 'true' and '$(IsCrossTargetingBuild)' != 'true' and '$(NetWivGenerateFrontendOnly)' != 'true'">
     <PropertyGroup>
       <_NetWivExecutable Condition="'$(PublishAot)' == 'true'">$(TargetName)$(NativeBinaryExt)</_NetWivExecutable>
       <_NetWivExecutable Condition="'$(PublishSingleFile)' == 'true'">$(PublishedSingleFileName)</_NetWivExecutable>
     </PropertyGroup>
-    <NetWiv.Desktop.Sdk.StageDesktopAssets ScopedCssBundle="$(NetWivScopedCssBundle)" ScopedCssName="$(NetWivScopedCssName)" SourceDirectory="$(NetWivAssetsDirectory)" DestinationDirectory="$(PublishDir)wwwroot" WhiteLabel="$(_NetWivWhiteLabel)" Condition="'$(Configuration)' != 'Debug' or '$(NetWivSkipLocalAssets)' != 'true'" />
+    <NetWiv.Desktop.Sdk.StageDesktopAssets ScopedCssBundle="$(NetWivScopedCssBundle)" ScopedCssName="$(NetWivScopedCssName)" SourceDirectory="$(NetWivAssetsDirectory)" DestinationDirectory="$(PublishDir)wwwroot" Opaque="$(_NetWivOpaqueIpc)" WhiteLabel="$(_NetWivWhiteLabel)" Condition="'$(_NetWivProtectAssets)' != 'true' and ('$(Configuration)' != 'Debug' or '$(NetWivSkipLocalAssets)' != 'true')" />
     <NetWiv.Desktop.Sdk.StageDesktopResources ConfigurationPath="$(NetWivConfigPath)" ApplicationDirectory="$(NetWivApplicationRoot)" DestinationDirectory="$(PublishDir)" />
-    <NetWiv.Desktop.Sdk.WriteDesktopDeploymentManifest PublishDirectory="$(PublishDir)" RuntimeIdentifier="$(RuntimeIdentifier)" HostRuntimeIdentifier="$(NETCoreSdkRuntimeIdentifier)" RuntimeReferences="@(ReferencePath)" WhiteLabel="$(_NetWivWhiteLabel)" Executable="$(_NetWivExecutable)" />
+    <NetWiv.Desktop.Sdk.WriteDesktopDeploymentManifest ProtectedAssets="$(_NetWivProtectAssets)" Fingerprint="$(_IpcFingerprint)" ContractDirectory="$(NetWivDesktopFrontendOutput)" PublishDirectory="$(PublishDir)" RuntimeIdentifier="$(RuntimeIdentifier)" HostRuntimeIdentifier="$(NETCoreSdkRuntimeIdentifier)" RuntimeReferences="@(ReferencePath)" WhiteLabel="$(_NetWivWhiteLabel)" Executable="$(_NetWivExecutable)" />
   </Target>
   <ItemGroup Condition="'$(NETWIV_DESKTOP_WATCH)' != '1'">
     <Watch Include="$(NetWivAssetsDirectory)/**/*" />

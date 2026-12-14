@@ -30,8 +30,10 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         var endpoints = context.SyntaxProvider.ForAttributeWithMetadataName("NetWiv.Desktop.DesktopEndpointAttribute",
             static (node, _) => node is MethodDeclarationSyntax,
             static (value, _) => (IMethodSymbol)value.TargetSymbol);
-        context.RegisterSourceOutput(endpoints.Collect().Combine(context.CompilationProvider),
-            static (output, pair) => Generate(output, pair.Left, pair.Right));
+        var seeds = context.AdditionalTextsProvider.Where(static file => System.IO.Path.GetFileName(file.Path) == "ipc.seed")
+            .Select(static (file, token) => file.GetText(token)?.ToString().Trim() ?? "").Collect();
+        context.RegisterSourceOutput(endpoints.Collect().Combine(context.CompilationProvider).Combine(seeds),
+            static (output, pair) => Generate(output, pair.Left.Left, pair.Left.Right, pair.Right));
         var plugins = context.SyntaxProvider.ForAttributeWithMetadataName("NetWiv.Desktop.DesktopPluginAttribute",
             static (node, _) => node is MethodDeclarationSyntax, static (value, _) => (IMethodSymbol)value.TargetSymbol);
         context.RegisterSourceOutput(plugins.Collect(), static (output, methods) => GeneratePlugins(output, methods));
@@ -55,12 +57,15 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
     private sealed class EventModel(string name, ITypeSymbol type, Codecs codec)
     {
         public string Name { get; } = name;
+        public string WireName { get; set; } = "";
         public ITypeSymbol Type { get; } = type;
         public Codecs Codec { get; } = codec;
     }
 
-    private static void Generate(SourceProductionContext output, ImmutableArray<IMethodSymbol> methods, Compilation compilation)
+    private static void Generate(SourceProductionContext output, ImmutableArray<IMethodSymbol> methods, Compilation compilation, ImmutableArray<string> seeds)
     {
+        var opaque = compilation.SyntaxTrees.FirstOrDefault()?.Options is CSharpParseOptions flags &&
+            flags.PreprocessorSymbolNames.Contains("NETWIV_OPAQUE_IPC");
         var events = compilation.Assembly.GetAttributes().Where(IsEvent).ToList();
         var imports = new HashSet<IAssemblySymbol>(SymbolEqualityComparer.Default);
         foreach (var attribute in compilation.Assembly.GetAttributes().Where(a =>
@@ -147,7 +152,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
             models.Add(new Endpoint(id, method, args, result, async, kind, codec, named, scoped, noResult));
         }
         var payloads = new List<EventModel>();
-        foreach (var attribute in events)
+        foreach (var attribute in events.OrderBy(a => a.ConstructorArguments.FirstOrDefault().Value as string, StringComparer.Ordinal))
         {
             if (attribute.ConstructorArguments.Length != 2 || attribute.ConstructorArguments[0].Value is not string name ||
                 string.IsNullOrWhiteSpace(name) || name.Length > 128 || !ValidUnicode(name) || name.Contains('\0') ||
@@ -164,8 +169,33 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         }
         foreach (var codec in codecs) codec.ValidateUnions();
         if (codecs.Any(codec => codec.HasErrors)) return;
+        var ipc = BindIdentities(output, opaque, seeds, models, payloads, codecs);
+        if (ipc is null) return;
+        if (opaque)
+        {
+            foreach (var tree in compilation.SyntaxTrees)
+            {
+                var semantic = compilation.GetSemanticModel(tree);
+                foreach (var arg in tree.GetRoot(output.CancellationToken).DescendantNodes().OfType<ArgumentSyntax>())
+                {
+                    if (semantic.GetConstantValue(arg.Expression, output.CancellationToken).Value is not string raw ||
+                        !ipc.Commands.ContainsKey(raw) && !ipc.Events.ContainsKey(raw)) continue;
+                    var parameter = (semantic.GetOperation(arg, output.CancellationToken) as Microsoft.CodeAnalysis.Operations.IArgumentOperation)?.Parameter;
+                    if ((parameter?.ContainingType?.ContainingNamespace.ToDisplayString() == "NetWiv.Desktop" &&
+                        parameter.Name is "endpoint" or "id" or "eventName") ||
+                        arg.Parent?.Parent is InvocationExpressionSyntax call && call.Expression.ToString().Contains("DesktopEndpoints.EventMetadata"))
+                        output.ReportDiagnostic(Diagnostic.Create(IdentityError, arg.GetLocation(),
+                            "Use a generated DesktopEndpoints.Commands or DesktopEndpoints.Events reference in opaque builds."));
+                }
+            }
+        }
+        foreach (var codec in codecs) codec.ValidateUnions();
+        if (codecs.Any(codec => codec.HasErrors)) return;
+        var schema = EmitSchema(models, codecs, payloads);
+        var fingerprint = Fingerprint(schema);
         var source = new StringBuilder("// <auto-generated />\n#nullable enable\nnamespace NetWiv.Desktop.Generated;\n\n");
         source.AppendLine("internal static class DesktopEndpoints\n{");
+        ipc.EmitReferences(source, fingerprint);
         EmitRegistration(source, models);
         if (payloads.Count > 0)
         {
@@ -174,7 +204,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
                 .AppendLine("        global::System.Text.Json.Serialization.Metadata.JsonTypeInfo? info = name switch")
                 .AppendLine("        {");
             foreach (var payload in payloads)
-                source.Append("            ").Append(Literal(payload.Name)).Append(" => Contract_").Append(payload.Codec.Group)
+                source.Append("            ").Append(Literal(ipc.Events[payload.Name])).Append(" => Contract_").Append(payload.Codec.Group)
                     .Append(".Info_").Append(payload.Codec.Index(payload.Type)).AppendLine(",");
             source.AppendLine("            _ => null")
                 .AppendLine("        };")
@@ -190,10 +220,9 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         source.AppendLine("}");
         output.AddSource("DesktopEndpoints.g.cs", source.ToString());
         EmitPartialConstructors(output, codecs);
-        var ts = EmitTypeScript(models, codecs, payloads);
-        var schema = EmitSchema(models, codecs, payloads);
+        var ts = EmitTypeScript(models, codecs, payloads, ipc, fingerprint).Replace("\r\n", "\n");
         // The build task reads this compiler output. No generator filesystem access or assembly loading.
-        var contract = Encoding.UTF8.GetBytes("{\"typescript\":" + Json(ts) + ",\"schema\":" + Json(schema) + "}");
+        var contract = Encoding.UTF8.GetBytes("{\"typescript\":" + Json(ts) + ",\"schema\":" + Json(schema) + ",\"identities\":" + Json(ipc.Manifest(fingerprint, ts)) + "}");
         output.AddSource("NetWivDesktopFrontendContract.g.cs", "// <auto-generated />\n// netwiv-desktop-contract-v1:" +
             Convert.ToBase64String(contract) + "\n");
         if (compilation.SyntaxTrees.FirstOrDefault()?.Options is CSharpParseOptions options &&
@@ -201,7 +230,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
             EmitContractUpdate(output, contract);
     }
 
-    private static string EmitTypeScript(List<Endpoint> endpoints, List<Codecs> codecs, List<EventModel> payloads)
+    private static string EmitTypeScript(List<Endpoint> endpoints, List<Codecs> codecs, List<EventModel> payloads, Identities ipc, string fingerprint)
     {
         var source = new StringBuilder("// Generated by NetWiv.Desktop.Generators.\n");
         var kinds = endpoints.Select(e => e.Kind).Distinct().ToArray();
@@ -219,6 +248,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
             }
             source.AppendLine();
         }
+        ipc.EmitTypescript(source, fingerprint);
         source.AppendLine("/** Exact decimal wire encoding, including all signed/unsigned 64-bit values. */\nexport type DecimalString = string;\n");
         foreach (var codec in codecs)
         {
@@ -248,7 +278,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         }
         source.AppendLine("export interface EventPayloads {");
         foreach (var payload in payloads)
-            source.Append("  ").Append(Json(payload.Name)).Append(": ").Append(payload.Codec.Ts(payload.Type, false)).AppendLine(";");
+            source.Append("  ").Append(Json(payload.WireName)).Append(": ").Append(payload.Codec.Ts(payload.Type, false)).AppendLine(";");
         source.AppendLine("}").AppendLine("export const endpoints = Object.freeze({");
         foreach (var endpoint in endpoints)
         {
@@ -257,7 +287,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
                 .Append(Descriptor(endpoint.Kind))
                 .Append('<').Append(endpoint.RequestType);
             if (!endpoint.Binary) source.Append(", ").Append(endpoint.NoResult ? "null" : codec.Ts(endpoint.Result, false));
-            source.Append(">(").Append(Json(endpoint.Id)).AppendLine("),");
+            source.Append(">(").Append(Json(endpoint.WireId)).AppendLine("),");
         }
         source.AppendLine("} as const);");
         source.AppendLine().Append("export function createCommands(");
@@ -287,11 +317,11 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
     private static string EmitSchema(List<Endpoint> endpoints, List<Codecs> codecs, List<EventModel> payloads)
     {
         return "{\"version\":1,\"integer64\":\"per-node\",\"defaultInteger64\":\"decimal-string\",\"endpoints\":[" +
-            string.Join(",", endpoints.Select(e => "{\"id\":" + Json(e.Id) + ",\"kind\":" + Json(e.Kind) +
+            string.Join(",", endpoints.Select(e => "{\"id\":" + Json(e.WireId) + ",\"kind\":" + Json(e.Kind) +
                 ",\"request\":" + e.RequestSchema +
                 (e.Buffered ? ",\"body\":{\"type\":\"binary\",\"maxBytes\":1048576}" : e.Upload ? ",\"body\":{\"type\":\"binary\"}" : "") +
                 ",\"result\":" + (e.Binary ? "{\"type\":\"binary\"}" : e.NoResult ? "{\"type\":\"null\"}" : e.Codec.Schema(e.Result, false)) + "}")) +
-            "],\"events\":{" + string.Join(",", payloads.Select(p => Json(p.Name) + ":" + p.Codec.Schema(p.Type, false))) +
+            "],\"events\":{" + string.Join(",", payloads.Select(p => Json(p.WireName) + ":" + p.Codec.Schema(p.Type, false))) +
             "},\"definitions\":{" + string.Join(",", codecs.SelectMany(codec => new[] { true, false }.SelectMany(reading =>
                 codec.Types.Where(type => type.Kind is "object" or "union" && (reading ? type.InputUsed : type.OutputUsed))
                 .Select(type => Json(codec.Alias(type, reading)) + ":" + codec.Definition(type, reading))))) + "}}";
@@ -323,7 +353,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         public ITypeSymbol Type => Symbol is IPropertySymbol property ? property.Type : ((IFieldSymbol)Symbol).Type;
         public bool CanSet => Symbol is IPropertySymbol property ? property.SetMethod?.DeclaredAccessibility == Accessibility.Public : !((IFieldSymbol)Symbol).IsReadOnly;
         public bool Required => Symbol is IPropertySymbol property ? property.IsRequired : ((IFieldSymbol)Symbol).IsRequired;
-        public string JsonName { get; } = jsonName;
+        public string JsonName { get; set; } = jsonName;
         public bool CanGet => Symbol is IFieldSymbol || Symbol is IPropertySymbol property && property.GetMethod?.DeclaredAccessibility == Accessibility.Public;
         public int Ignore { get; set; }
         public bool ExplicitIgnore { get; set; }

@@ -4,7 +4,15 @@ using System.Text.Json.Serialization;
 
 namespace NetWiv.Toolchain;
 
-public sealed record DeploymentPayloadManifest(int SchemaVersion, string RuntimeIdentifier, string Backend);
+public sealed record DeploymentPayloadManifest(int SchemaVersion, string RuntimeIdentifier, string Backend)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? IpcFingerprint { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AssetDigest { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ProtectedAssets { get; init; }
+}
 
 [JsonSerializable(typeof(DeploymentPayloadManifest))]
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, WriteIndented = true)]
@@ -21,10 +29,17 @@ public static class DeploymentPayload
     public static void Write(string directory, string runtimeIdentifier, string backend) =>
         Write(directory, runtimeIdentifier, backend, false);
 
-    public static void Write(string directory, string runtimeIdentifier, string backend, bool whiteLabel)
+    public static void Write(string directory, string runtimeIdentifier, string backend, bool whiteLabel) =>
+        Write(directory, runtimeIdentifier, backend, whiteLabel, null, false);
+
+    internal static void Write(string directory, string runtimeIdentifier, string backend, bool whiteLabel, string? fingerprint, bool protect)
     {
         if (whiteLabel) CheckNames(directory);
-        var manifest = new DeploymentPayloadManifest(1, runtimeIdentifier, backend);
+        var manifest = new DeploymentPayloadManifest(1, runtimeIdentifier, backend)
+        {
+            IpcFingerprint = fingerprint, ProtectedAssets = protect,
+            AssetDigest = fingerprint is null || protect ? null : IpcAudit.Digest(Path.Combine(directory, "wwwroot"))
+        };
         ValidateIdentity(manifest, runtimeIdentifier);
         ValidateNativeAssets(directory, manifest, whiteLabel);
         var path = Path.Combine(Path.GetFullPath(directory), whiteLabel ? NeutralManifest : ManifestFileName);
@@ -48,6 +63,8 @@ public static class DeploymentPayload
         var manifest = Read(directory, whiteLabel);
         ValidateIdentity(manifest, runtimeIdentifier);
         ValidateNativeAssets(directory, manifest, whiteLabel);
+        if (manifest.AssetDigest != null && manifest.AssetDigest != IpcAudit.Digest(Path.Combine(directory, "wwwroot")))
+            throw new InvalidDataException("Published IPC assets have changed.");
         return manifest;
     }
 

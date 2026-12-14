@@ -44,7 +44,23 @@ public static partial class DesktopBundler
     {
         var config = DesktopConfiguration.Load(directory, configurationPath);
         var publish = Path.GetFullPath(publishDirectory); var output = Path.GetFullPath(outputDirectory);
-        DeploymentPayload.Validate(publish, rid, config.Deployment.WhiteLabel);
+        var deployment = DeploymentPayload.Validate(publish, rid, config.Deployment.WhiteLabel);
+        if ((config.Deployment.Ipc?.IdentifierMode == "opaque") != (deployment.IpcFingerprint is not null) ||
+            deployment.ProtectedAssets != config.Deployment.ProtectAssets)
+            throw new InvalidDataException("Published asset or IPC mode differs from deployment configuration.");
+        void VerifyPublication(string root)
+        {
+            if (!deployment.ProtectedAssets && deployment.IpcFingerprint == null) return;
+            string? contract = null;
+            if (config.FrontendContractDirectory is { } outputPath && deployment.IpcFingerprint != null)
+            {
+                contract = Path.Combine(DesktopConfiguration.ResolveChild(directory, outputPath), "ipc.contract.json");
+                if (!File.Exists(contract)) throw new InvalidDataException("Missing private IPC contract for the selected publication.");
+            }
+            var audit = new IpcAudit(contract);
+            audit.DirectoryTree(root);
+            if (audit.Failed) throw new InvalidDataException("Asset or IPC audit failed for the supplied publication.");
+        }
         var formats = ValidateFormats(config, rid, requested);
         ToolchainCli.ValidateOutput(directory, config, output);
         if (Overlaps(publish, output)) throw new ArgumentException("Bundle output and publish payload must not overlap.");
@@ -59,6 +75,7 @@ public static partial class DesktopBundler
         {
             var payload = Path.Combine(temporary, "payload"); CopyTree(publish, payload);
             DeploymentResources.Stage(directory, config.Deployment.Resources, payload, config.Deployment.WhiteLabel);
+            VerifyPublication(payload);
             if (rid == "win-x64" && !noSign)
             {
                 await SignWindowsAsync(config, Path.Combine(payload, binary), directory, cancellationToken).ConfigureAwait(false);

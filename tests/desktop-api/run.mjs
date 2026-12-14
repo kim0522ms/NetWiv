@@ -21,7 +21,8 @@ try {
   npm(['run', 'build'], source);
   run(process.execPath, ['--test', path.join(root, 'tests/desktop-api/runtime.test.mjs'),
     path.join(root, 'tests/desktop-api/streams.test.mjs'), path.join(root, 'tests/desktop-api/uploads.test.mjs'),
-    path.join(root, 'tests/desktop-api/desktop.test.mjs'), path.join(root, 'tests/desktop-api/extensions.test.mjs')], root);
+    path.join(root, 'tests/desktop-api/desktop.test.mjs'), path.join(root, 'tests/desktop-api/extensions.test.mjs'),
+    path.join(root, 'tests/desktop-api/ipc.test.mjs')], root);
   const [packed] = JSON.parse(npm(['pack', '--json', '--pack-destination', '.'], source));
   const tarball = path.join(source, packed.filename);
   try {

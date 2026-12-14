@@ -10,6 +10,9 @@ public sealed class WriteDesktopDeploymentManifest : Microsoft.Build.Utilities.T
     public string RuntimeIdentifier { get; set; } = "";
     public string HostRuntimeIdentifier { get; set; } = "";
     public ITaskItem[] RuntimeReferences { get; set; } = [];
+    public string Fingerprint { get; set; } = "";
+    public bool ProtectedAssets { get; set; }
+    public string ContractDirectory { get; set; } = "";
     public bool WhiteLabel { get; set; }
     public string Executable { get; set; } = "";
 
@@ -30,7 +33,20 @@ public sealed class WriteDesktopDeploymentManifest : Microsoft.Build.Utilities.T
                 if (Executable.Length == 0) throw new InvalidDataException("Missing white-label executable name.");
                 Toolchain.WhiteLabel.VerifyExecutable(Path.Combine(PublishDirectory, Executable), EngineRevisions());
             }
-            DeploymentPayload.Write(PublishDirectory, rid, backend, WhiteLabel);
+            if (ProtectedAssets && (Directory.Exists(Path.Combine(PublishDirectory, "wwwroot")) ||
+                File.Exists(Path.Combine(PublishDirectory, WhiteLabel ? "app.assets.json" : "netwiv.assets.json"))))
+                throw new InvalidDataException("Protected assets require an output without previous loose web files.");
+            DeploymentPayload.Write(PublishDirectory, rid, backend, WhiteLabel, Fingerprint.Length == 0 ? null : Fingerprint, ProtectedAssets);
+            if (Fingerprint.Length != 0 || ProtectedAssets)
+            {
+                var audit = new IpcAudit(Fingerprint.Length == 0 ? null : Path.Combine(ContractDirectory, "ipc.contract.json"), seedFile: Fingerprint.Length == 0 ? null : Environment.GetEnvironmentVariable("NETWIV_IPC_SEED_FILE"));
+                audit.DirectoryTree(PublishDirectory);
+                if (audit.Failed || ProtectedAssets && audit.Bundles != 1)
+                {
+                    audit.Report();
+                    throw new InvalidDataException("Published artifact audit failed. Use audit --details outside the distribution.");
+                }
+            }
             return true;
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException or System.Xml.XmlException)

@@ -11,6 +11,7 @@ public static class ToolchainCli
             if (args.Length == 0 || args[0] is "--help" or "-h" or "help")
             {
                 Console.WriteLine($"netwiv init <directory> [--blazor | --integrate --assets <directory>] [--framework net8.0|net9.0|net10.0] (default {Starter.DefaultFramework}) [--yes] [--version <package-version>] [--source <NuGet-feed>] [--framework-source <directory>]\n" +
+                    "netwiv audit --published <directory> --contract <ipc.contract.json> [--strict] [--details]\n" +
                     "netwiv build [--directory <app>] [--config <file>] [--rid win-x64|linux-x64|osx-arm64] [--aot | --framework-dependent] [--output <directory>]\n" +
                     "netwiv bundle [--directory <app>] [--config <file>] [--formats <comma-separated-formats>] [--aot | --framework-dependent] [--publish-directory <directory>] [--output <directory>] [--no-sign]\n" +
                     "netwiv plugin init <directory> [--name <identifier>] [--id <reverse-DNS>] [--version <package-version>] [--framework-source <directory>]\n" +
@@ -28,6 +29,21 @@ public static class ToolchainCli
             }
             if (args is ["--version"]) { Console.WriteLine(CurrentPackageVersion); return 0; }
             var options = Parse(args[1..]);
+            if (args[0] == "audit")
+            {
+                RequireOptions(options, "published", "contract", "strict", "details");
+                if (options.Positionals.Count != 0 || options.Value("published") is not { } published || options.Value("contract") is not { } contract)
+                    throw new ArgumentException("audit requires --published and --contract.");
+                try
+                {
+                    var audit = new IpcAudit(contract, options.Has("details"), Environment.GetEnvironmentVariable("NETWIV_IPC_SEED_FILE"));
+                    audit.DirectoryTree(published);
+                    audit.Report();
+                    return options.Has("strict") && audit.Failed ? 1 : 0;
+                }
+                catch (Exception e) when (e is FormatException or KeyNotFoundException or IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException)
+                { throw new InvalidDataException("Cannot inspect audit inputs."); }
+            }
             if (args[0] == "update-feed")
             {
                 RequireOptions(options, "app", "rid", "version", "url", "key", "output");
@@ -203,6 +219,9 @@ public static class ToolchainCli
         if (aot && frameworkDependent) throw new ArgumentException("--aot and --framework-dependent cannot be combined.");
         var config = await ProjectConfiguration.LoadAsync(directory, rid, configurationPath, cancellationToken).ConfigureAwait(false);
         var whiteLabel = config.Deployment.WhiteLabel;
+        var opaque = config.Deployment.Ipc?.IdentifierMode == "opaque";
+        if (opaque && frameworkDependent)
+            throw new ArgumentException("Opaque IPC requires a trimmed self-contained application or --aot.");
         var destination = Path.GetFullPath(output ?? PublishDirectory(directory, rid, aot, frameworkDependent, whiteLabel));
         ValidateOutput(directory, config, destination);
         if (whiteLabel && Directory.Exists(destination)) DeploymentPayload.CheckNames(destination);
@@ -212,8 +231,16 @@ public static class ToolchainCli
             "--self-contained", frameworkDependent ? "false" : "true", "-p:PublishAot=" + aot.ToString().ToLowerInvariant(),
             "-p:NetWivAssetsDirectory=" + EscapeMsBuild(DesktopConfiguration.ResolveChild(directory, config.AssetsDirectory)), "-o", destination };
         arguments.AddRange(MetadataArguments(directory, config));
+        if (opaque && !aot) arguments.Add("-p:PublishTrimmed=true");
         if (whiteLabel && !aot) arguments.Add("-p:PublishSingleFile=true");
         await ProcessRunner.RunAsync(new() { FileName = "dotnet", Arguments = arguments.ToArray() }, directory, cancellationToken).ConfigureAwait(false);
+        if (opaque || config.Deployment.ProtectAssets)
+        {
+            var payload = DeploymentPayload.Validate(destination, rid, whiteLabel);
+            if ((payload.IpcFingerprint is not null) != opaque ||
+                payload.ProtectedAssets != config.Deployment.ProtectAssets)
+                throw new InvalidDataException("Refresh the desktop SDK before publishing protected assets or opaque IPC.");
+        }
         if (whiteLabel)
         {
             DeploymentPayload.Validate(destination, rid, whiteLabel: true);
@@ -310,7 +337,7 @@ public static class ToolchainCli
             if (!argument.StartsWith("--", StringComparison.Ordinal)) { result.Positionals.Add(argument); continue; }
             var key = argument[2..];
             string? value = null;
-            if (key is not ("aot" or "framework-dependent" or "no-watch" or "no-sign" or "integrate" or "yes" or "blazor" or "hot-reload" or "no-hot-reload"))
+            if (key is not ("strict" or "details" or "aot" or "framework-dependent" or "no-watch" or "no-sign" or "integrate" or "yes" or "blazor" or "hot-reload" or "no-hot-reload"))
             {
                 if (++index == args.Length || args[index].StartsWith("--", StringComparison.Ordinal))
                     throw new ArgumentException($"--{key} requires a value.");

@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="NetWiv.Toolchain.Tests" />
+    <ProjectReference Include="../NetWiv.Desktop.Assets/NetWiv.Desktop.Assets.csproj" />
     <ProjectReference Include="../NetWiv.Desktop/NetWiv.Desktop.csproj" />
     <PackageReference Include="ModelContextProtocol.Core" Version="2.3.0" />
     <PackageReference Include="System.Text.Json" Version="10.0.16" />

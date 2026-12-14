@@ -123,6 +123,16 @@ public sealed class PrepareWhiteLabelAssemblies : Microsoft.Build.Utilities.Task
                 || value.Contains("netwiv.localhost", StringComparison.Ordinal) || value.Contains("netwiv://app", StringComparison.Ordinal))
                 WriteString(heap + MetadataTokens.GetHeapOffset(handle), value);
         }
+        if (name == "NetWiv.Desktop" && pe.PEHeaders.TryGetDirectoryOffset(pe.PEHeaders.CorHeader!.ResourcesDirectory, out var startOfResources))
+        {
+            foreach (var handle in reader.ManifestResources)
+            {
+                var resource = reader.GetManifestResource(handle);
+                if (!resource.Implementation.IsNil || reader.GetString(resource.Name) != "ILLink.LinkAttributes.xml") continue;
+                var blob = image.AsSpan(checked(startOfResources + (int)resource.Offset));
+                ReplaceNames(blob.Slice(4, System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(blob)), true);
+            }
+        }
         if (Bundle)
         {
             // A managed single-file bundle retains PE debug records and Win32 version data.

@@ -31,6 +31,7 @@ public sealed partial class DesktopEndpointGenerator
         bool async, string kind, Codecs codec, bool named, bool scoped, bool noResult)
     {
         public string Id { get; } = id;
+        public string WireId { get; set; } = "";
         public IMethodSymbol Method { get; } = method;
         public IParameterSymbol[] Args { get; } = args;
         public bool Buffered { get; } = method.Parameters.Any(IsBody);
@@ -90,7 +91,7 @@ public sealed partial class DesktopEndpointGenerator
             "uploadBinary" => endpoint.Buffered ? "AddBodyBinary" : "AddUploadBinary", _ => "Add"
         }).Append('<').Append(request);
         if (!endpoint.Binary) source.Append(", ").Append(resultType);
-        source.Append(">(").Append(Literal(endpoint.Id)).Append(", ").Append(endpoint.Named ? "Json" : endpoint.Metadata(endpoint.Args[0].Type));
+        source.Append(">(").Append(Literal(endpoint.WireId)).Append(", ").Append(endpoint.Named ? "Json" : endpoint.Metadata(endpoint.Args[0].Type));
         if (!endpoint.Binary) source.Append(", ").Append(endpoint.NoResult ? "Json" : endpoint.Metadata(endpoint.Result));
         source.Append(endpoint.Scoped ? ", " : ", static ").Append(awaitable ? "async " : "")
             .AppendLine(endpoint.Upload ? "(args, body, context, cancellation) =>" : "(args, context, cancellation) =>")

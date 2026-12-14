@@ -19,6 +19,8 @@ public sealed class DesktopBuildMetadata : Microsoft.Build.Utilities.Task
     [Output] public string Icon { get; set; } = "";
     [Output] public string FrontendOutput { get; set; } = "";
     [Output] public string AssetsDirectory { get; set; } = "";
+    [Output] public bool ProtectAssets { get; set; }
+    [Output] public bool OpaqueIpc { get; set; }
     [Output] public bool WhiteLabel { get; set; }
 
     public override bool Execute()
@@ -27,6 +29,8 @@ public sealed class DesktopBuildMetadata : Microsoft.Build.Utilities.Task
         {
             var root = string.IsNullOrEmpty(ApplicationDirectory) ? Path.GetDirectoryName(Path.GetFullPath(ConfigurationPath))! : Path.GetFullPath(ApplicationDirectory);
             var config = DesktopConfiguration.Load(root, ConfigurationPath);
+            ProtectAssets = config.Deployment.ProtectAssets;
+            OpaqueIpc = config.Deployment.Ipc?.IdentifierMode == "opaque";
             WhiteLabel = config.Deployment.WhiteLabel;
             AssetsDirectory = DesktopConfiguration.ResolveChild(root, config.AssetsDirectory);
             Product = config.Application.Name; Version = config.Application.Version;

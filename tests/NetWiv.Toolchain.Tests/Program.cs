@@ -176,6 +176,34 @@ try
             File.WriteAllText(Path.Combine(input, "app.deployment.json"), """{"protectedAssets":true}""");
             Assert(await ToolchainCli.RunAsync([.. arguments, "--strict"]) == 1);
         });
+        await TestAsync("strict IPC audit verifies loose files, stamp and deployment digest independently", async () =>
+        {
+            var input = Directory.CreateDirectory(Path.Combine(directory, "loose")).FullName;
+            var web = Directory.CreateDirectory(Path.Combine(input, "wwwroot")).FullName;
+            var script = Path.Combine(web, "chunk.js");
+            var stamp = Path.Combine(web, "ipc.fingerprint");
+            var contract = Path.Combine(directory, "loose-contract.json");
+            var fingerprint = new string('0', 64);
+            File.WriteAllText(contract, JsonSerializer.Serialize(new { version = 1, opaque = true, fingerprint, commands = new { }, events = new { }, fields = new { } }));
+            File.WriteAllText(script, "original");
+            var hash = AssetPipeline.Inspect(web).Assets.Single().Sha256;
+            File.WriteAllText(stamp, JsonSerializer.Serialize(new { fingerprint, files = new Dictionary<string, string> { ["chunk.js"] = hash } }));
+            Task<int> Audit() => ToolchainCli.RunAsync(["audit", "--published", input, "--contract", contract, "--strict"]);
+            Assert(await Audit() == 0);
+            File.WriteAllText(script, "modified");
+            Assert(await Audit() == 1);
+            File.Delete(script);
+            Assert(await Audit() == 1);
+            File.WriteAllText(script, "original");
+            DeploymentPayload.Write(input, "linux-x64", "none", true, fingerprint, false);
+            Assert(await Audit() == 0);
+            var extra = Path.Combine(web, "extra.css");
+            File.WriteAllText(extra, "main{}");
+            Assert(await Audit() == 1);
+            File.Delete(extra);
+            File.Delete(stamp);
+            Assert(await Audit() == 1);
+        });
         await TestAsync("white-label publishing specializes the staged bridge and hashes the deployed bytes", () =>
         {
             var app = Path.Combine(directory, "white label starter");
@@ -204,6 +232,16 @@ try
             Assert(!client.Contains("netwiv", StringComparison.OrdinalIgnoreCase));
             var manifest = JsonSerializer.Deserialize<AssetManifest>(File.ReadAllText(Path.Combine(app, "out", "app.assets.json")), ConfigurationJsonContext.Default.AssetManifest)!;
             Assert(manifest.Assets.SequenceEqual(AssetPipeline.Inspect(target).Assets));
+            var embedded = Path.Combine(app, "embedded", "wwwroot");
+            var stamp = Path.Combine(source, "ipc.fingerprint");
+            var hashes = AssetPipeline.Inspect(source).Assets.ToDictionary(a => a.Key, a => a.Sha256);
+            File.WriteAllText(stamp, JsonSerializer.Serialize(new { fingerprint = "test", files = hashes }));
+            AssetPipeline.Stage(source, embedded, true, ipc: true, embedded: true);
+            Assert(File.ReadAllText(Path.Combine(embedded, "app.js")).Contains("./appweb-desktop.js", StringComparison.Ordinal));
+            Assert(File.ReadAllText(Path.Combine(embedded, "appweb-desktop.js")) == staged);
+            Assert(File.ReadAllText(Path.Combine(embedded, "appweb-desktop", "index.js")) == client);
+            Assert(IpcAudit.VerifyAssets(embedded, "test") == "test");
+            File.Delete(stamp);
             File.WriteAllText(Path.Combine(source, "_desktop-bridge.js"), "user file");
             Throws<InvalidDataException>(() => AssetPipeline.Stage(source, target, true));
             Assert(staged == File.ReadAllText(Path.Combine(target, "_desktop-bridge.js")));
@@ -632,6 +670,28 @@ try
             Assert(position == icns.Length && types.SequenceEqual(new[] { "icp4", "icp5", "icp6", "ic07", "ic08", "ic09", "ic10" }));
             await ThrowsAsync<IOException>(() => IconBuilder.GenerateAsync(source, output));
             Assert(ico.SequenceEqual(File.ReadAllBytes(Path.Combine(output, "application.ico"))));
+        });
+    if (args.Contains("--consumer") || packageFeed is not null)
+        await TestAsync("protected Blazor publication serves scoped CSS without a loose web root", async () =>
+        {
+            var app = Path.Combine(directory, "protected razor");
+            var output = Path.Combine(directory, "published razor");
+            Starter.Create(app, packageVersion, packageFeed is null ? RepositoryRoot() : null, blazor: true);
+            WriteNuGetConfiguration(app);
+            File.WriteAllText(Path.Combine(app, "netwiv.conf.json"), """{"schemaVersion":1,"deployment":{"protectAssets":true}}""");
+            File.WriteAllText(Path.Combine(app, "Program.cs"), """
+                using NetWiv.Desktop.Assets;
+                var assets = AssetBundle.FromApplication(typeof(Program).Assembly, AppContext.BaseDirectory);
+                var css = await assets.HandleAsync(new(new("netwiv://app/App.styles.css"), "GET", [], default));
+                return css.Status == 200 && System.Text.Encoding.UTF8.GetString(css.Body.Span).Contains("main[b-") ? 0 : 1;
+                """);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            await ConsumerProcess.RunAsync(new() { FileName = "dotnet", Arguments =
+                ["publish", "App.csproj", "-c", "Release", "-r", ToolchainCli.HostRid(), "--self-contained", "false",
+                 "--disable-build-servers", "-o", output] }, app, timeout.Token);
+            Assert(!Directory.Exists(Path.Combine(output, "wwwroot")));
+            Assert(!File.Exists(Path.Combine(output, "NuGet.Config")) && !File.Exists(Path.Combine(output, "dotnet-tools.json")));
+            await ProcessRunner.RunAsync(new() { FileName = Path.Combine(output, OperatingSystem.IsWindows() ? "App.exe" : "App") }, output, timeout.Token);
         });
     if (args.Contains("--consumer") || packageFeed is not null)
         await TestAsync("fresh generated application compiles with SDK assets", async () =>

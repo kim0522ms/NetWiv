@@ -25,16 +25,11 @@ public sealed class EmbedDesktopAssets : Microsoft.Build.Utilities.Task
                 if (!audit.Opaque) throw new InvalidDataException("Run the Release frontend prebuild first.");
                 IpcAudit.VerifyAssets(SourceDirectory, audit.Fingerprint!);
             }
-            AssetPipeline.Stage(SourceDirectory, stage, WhiteLabel, ScopedCssBundle, ScopedCssName, Opaque);
+            AssetPipeline.Stage(SourceDirectory, stage, WhiteLabel, ScopedCssBundle, ScopedCssName, Opaque, embedded: true);
             audit.DirectoryTree(stage);
             if (audit.Failed) throw new InvalidDataException("Protected asset audit failed before encryption.");
             var files = AssetPipeline.Inspect(stage).Assets.Select(entry =>
-            {
-                var key = entry.Key;
-                if (WhiteLabel && (key == "_desktop-bridge.js" || key.StartsWith("_desktop-bridge/", StringComparison.Ordinal)))
-                    key = "netwiv-desktop" + key["_desktop-bridge".Length..];
-                return new AssetFile(key, File.ReadAllBytes(Path.Combine(stage, entry.Key)));
-            });
+                new AssetFile(entry.Key, File.ReadAllBytes(Path.Combine(stage, entry.Key))));
             using var output = File.Create(OutputFile);
             AssetBundle.WriteApplication(output, files);
             return true;

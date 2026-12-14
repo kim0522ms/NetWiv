@@ -48,7 +48,7 @@ public static class AssetPipeline
     public static void Stage(string source, string destination) => Stage(source, destination, false);
 
     internal static void Stage(string source, string destination, bool whiteLabel,
-        string? scopedCssBundle = null, string? scopedCssName = null, bool ipc = false)
+        string? scopedCssBundle = null, string? scopedCssName = null, bool ipc = false, bool embedded = false)
     {
         var manifest = Inspect(source);
         Dictionary<string, string>? sourceKeys = null;
@@ -60,7 +60,8 @@ public static class AssetPipeline
             {
                 var key = asset.Key;
                 if (key == "netwiv-desktop.js" || key.StartsWith("netwiv-desktop/", StringComparison.Ordinal))
-                    key = "_desktop-bridge" + key["netwiv-desktop".Length..];
+                    // Only loose files pass through the directory loader's URL mapping.
+                    key = (embedded ? "appweb-desktop" : "_desktop-bridge") + key["netwiv-desktop".Length..];
                 else if (key.Equals("_desktop-bridge.js", StringComparison.OrdinalIgnoreCase) ||
                          key.StartsWith("_desktop-bridge/", StringComparison.OrdinalIgnoreCase) ||
                          key.Equals("_desktop-bridge", StringComparison.OrdinalIgnoreCase) ||

@@ -76,7 +76,25 @@ internal sealed class IpcAudit
     public void DirectoryTree(string root)
     {
         if (!Directory.Exists(root)) throw new DirectoryNotFoundException("Missing audit directory.");
+        var stamps = new HashSet<string>(StringComparer.Ordinal);
+        var deployments = new Dictionary<string, (string Fingerprint, string Digest)>(StringComparer.Ordinal);
         Visit(Path.GetFullPath(root));
+        if (Unchecked != 0) return;
+        try
+        {
+            foreach (var (directory, expected) in deployments)
+            {
+                if (!stamps.Remove(directory)) { Unchecked++; continue; }
+                var entries = AssetPipeline.Inspect(directory).Assets;
+                if (Digest(entries) != expected.Digest) Unchecked++;
+                VerifyAssets(directory, expected.Fingerprint, entries);
+            }
+            if (Fingerprint != null)
+                foreach (var directory in stamps) VerifyAssets(directory, Fingerprint);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException or KeyNotFoundException or JsonException)
+        { Unchecked++; }
+
         void Visit(string path)
         {
             try
@@ -97,6 +115,21 @@ internal sealed class IpcAudit
                 var data = new byte[(int)file.Length];
                 file.ReadExactly(data);
                 Scan(Path.GetRelativePath(root, path), data);
+                var name = Path.GetFileName(path);
+                if (name == "ipc.fingerprint") stamps.Add(Path.GetDirectoryName(path)!);
+                if (name is "app.deployment.json" or "netwiv.deployment.json")
+                {
+                    using var manifest = JsonDocument.Parse(data);
+                    var payload = manifest.RootElement;
+                    if (payload.TryGetProperty("ipcFingerprint", out var fingerprint) &&
+                        !(payload.TryGetProperty("protectedAssets", out var flag) && flag.GetBoolean()))
+                    {
+                        var directory = Path.Combine(Path.GetDirectoryName(path)!, "wwwroot");
+                        if (fingerprint.GetString() is not { Length: 64 } id ||
+                            payload.GetProperty("assetDigest").GetString() is not { Length: 64 } digest ||
+                            !deployments.TryAdd(directory, (id, digest))) Unchecked++;
+                    }
+                }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or NotSupportedException or KeyNotFoundException or JsonException) { Unchecked++; }
         }
@@ -125,11 +158,6 @@ internal sealed class IpcAudit
                 }
             }
             catch (Exception e) when (e is JsonException or InvalidOperationException) { Unchecked++; }
-        }
-        if (depth == 0 && name == "ipc.fingerprint" && Fingerprint != null)
-        {
-            using var stamp = JsonDocument.Parse(data);
-            if (stamp.RootElement.GetProperty("fingerprint").GetString() != Fingerprint) Unchecked++;
         }
         var span = data.Span;
         foreach (var (kind, value, encoding, bytes) in patterns)
@@ -231,9 +259,9 @@ internal sealed class IpcAudit
         Scan(path, output.GetBuffer().AsMemory(0, (int)output.Length), depth + 1);
     }
 
-    internal static string VerifyAssets(string directory, string fingerprint)
+    internal static string VerifyAssets(string directory, string fingerprint, AssetEntry[]? entries = null)
     {
-        var entries = AssetPipeline.Inspect(directory).Assets;
+        entries ??= AssetPipeline.Inspect(directory).Assets;
         using var stamp = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory, "ipc.fingerprint")));
         if (stamp.RootElement.GetProperty("fingerprint").GetString() != fingerprint)
             throw new InvalidDataException("IPC contract mismatch. Rebuild the frontend.");
@@ -247,9 +275,11 @@ internal sealed class IpcAudit
         return fingerprint;
     }
 
-    internal static string Digest(string directory) =>
+    internal static string Digest(string directory) => Digest(AssetPipeline.Inspect(directory).Assets);
+
+    private static string Digest(AssetEntry[] entries) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n",
-            AssetPipeline.Inspect(directory).Assets.Select(a => a.Sha256 + " " + a.Key)))));
+            entries.Select(a => a.Sha256 + " " + a.Key)))));
 }
 
 [System.Text.Json.Serialization.JsonSerializable(typeof(string))]

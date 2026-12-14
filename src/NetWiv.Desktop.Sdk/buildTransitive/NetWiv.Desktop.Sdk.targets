@@ -69,6 +69,7 @@
     </PropertyGroup>
     <PropertyGroup Condition="'$(_NetWivOpaqueIpc)' == 'true' or '$(_NetWivProtectAssets)' == 'true'">
       <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+      <PathMap>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)'))=/_/,$(PathMap)</PathMap>
     </PropertyGroup>
     <ItemGroup><CustomAdditionalCompileInputs Include="$(NetWivConfigPath)" /></ItemGroup>
   </Target>
@@ -159,7 +160,7 @@
     </ItemGroup>
     <Error Condition="'$(_NetWivWhiteLabel)' == 'true' and '$(PublishAot)' != 'true' and '$(PublishSingleFile)' != 'true'"
            Text="deployment.whiteLabel requires managed single-file publishing. Use netwiv build or pass -p:PublishSingleFile=true to dotnet publish." />
-    <ItemGroup Condition="'$(_NetWivWhiteLabel)' == 'true'">
+    <ItemGroup Condition="'$(_NetWivWhiteLabel)' == 'true' or '$(_NetWivProtectAssets)' == 'true' or '$(_NetWivOpaqueIpc)' == 'true'">
       <!-- Razor includes JSON from the project root as publish content. Keep build inputs out of the app. -->
       <_NetWivBuildInput Include="@(ResolvedFileToPublish)"
           Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '^(artifacts|\.netwiv)[/\\]'))
@@ -168,6 +169,8 @@
                   or '%(ResolvedFileToPublish.RelativePath)' == 'netwiv.conf.json'
                   or '%(ResolvedFileToPublish.FullPath)' == '$(NetWivConfigPath)'" />
       <ResolvedFileToPublish Remove="@(_NetWivBuildInput)" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(_NetWivWhiteLabel)' == 'true'">
       <!-- Keep symbols in the build tree. Single-file publishing leaves referenced PDBs loose. -->
       <_NetWivSymbols Include="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Extension)' == '.pdb' or '%(ResolvedFileToPublish.Extension)' == '.dbg' or '%(ResolvedFileToPublish.Extension)' == '.dSYM'" />
       <ResolvedFileToPublish Remove="@(_NetWivSymbols)" />

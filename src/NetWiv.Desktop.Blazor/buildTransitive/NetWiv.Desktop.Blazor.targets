@@ -19,13 +19,20 @@
   </Target>
   <!-- The Razor SDK leaves old bundles under obj when the last scoped stylesheet is
        removed. Use the inputs of this build rather than testing file existence. -->
-  <Target Name="NetWivResolveScopedCss" BeforeTargets="NetWivStageDesktopBuildAssets;NetWivStageDesktopPublishAssets"
+  <Target Name="NetWivResolveScopedCss" BeforeTargets="NetWivEmbedDesktopAssets;NetWivStageDesktopBuildAssets;NetWivStageDesktopPublishAssets"
           Condition="'$(UsingMicrosoftNETSdkRazor)' == 'true' and '$(ScopedCssEnabled)' == 'true' and '$(DisableScopedCssBundling)' != 'true'"
           DependsOnTargets="BundleScopedCssFiles">
     <PropertyGroup Condition="'@(_ScopedCss)' != '' or '@(_ScopedCssProjectBundles)' != ''">
       <NetWivScopedCssBundle>$(_ScopedCssOutputPath)</NetWivScopedCssBundle>
       <NetWivScopedCssName>$(AssemblyName).styles.css</NetWivScopedCssName>
     </PropertyGroup>
+  </Target>
+  <!-- Razor copies its own wwwroot (including compressed variants) outside
+       ResolvedFileToPublish. The embedded resource is the only published copy. -->
+  <Target Name="NetWivSkipLooseRazorAssets" BeforeTargets="CopyStaticWebAssetsToPublishDirectory"
+          Condition="'$(_NetWivProtectAssets)' == 'true'">
+    <ItemGroup><StaticWebAsset Remove="@(StaticWebAsset)" /></ItemGroup>
+    <PropertyGroup><StaticWebAssetEndpointsPublishManifestPath /></PropertyGroup>
   </Target>
   <Target Name="NetWivRefreshScopedCss" DependsOnTargets="NetWivResolveScopedCss">
     <NetWiv.Desktop.Sdk.StageDesktopAssets SourceDirectory="$(NetWivAssetsDirectory)" DestinationDirectory="$(TargetDir)wwwroot"

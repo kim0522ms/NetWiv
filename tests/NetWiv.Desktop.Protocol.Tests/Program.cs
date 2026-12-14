@@ -61,13 +61,14 @@ static void Backpressure()
 {
     var moved = 0;
     using var f = new Fixture(registry => registry.AddStream("items", Json.Default.Int32, Json.Default.Int32,
-        (int count, EndpointContext _, CancellationToken cancellation) => Items(count, () => moved++, cancellation)));
+        (int count, EndpointContext _, CancellationToken cancellation) => Items(count, () => Interlocked.Increment(ref moved), cancellation)));
     f.Send("s", credits: 2, args: "4");
-    f.Until(() => f.Items == 2);
-    f.Drain();
-    Check(moved == 2 && f.Ends == 0, "No producer prefetch without credit.");
-    f.Send("s", "credit", sequence: "0"); f.Until(() => f.Items == 3);
-    f.Send("s", "credit", sequence: "1"); f.Until(() => f.Items == 4);
+    f.WaitForCredit(1, 2);
+    Check(moved == 2 && f.Items == 2 && f.Ends == 0, "No producer prefetch without credit.");
+    f.Send("s", "credit", sequence: "0"); f.WaitForCredit(1, 3);
+    Check(moved == 3 && f.Items == 3, "One credit permits one advance.");
+    f.Send("s", "credit", sequence: "1"); f.WaitForCredit(1, 4);
+    Check(moved == 4 && f.Items == 4 && f.Ends == 0, "EOF also requires credit.");
     f.Send("s", "credit", sequence: "2"); f.Until(() => f.Ends == 1);
     Check(f.Frames.Last().GetProperty("sequence").GetString() == "4", "EOF sequence must equal emitted item count.");
     f.Send("s", "credit", sequence: "3"); f.Drain();
@@ -78,7 +79,7 @@ static void Admission()
 {
     var moved = 0;
     using var f = new Fixture(registry => registry.AddStream("items", Json.Default.Int32, Json.Default.Int32,
-        (int count, EndpointContext _, CancellationToken cancellation) => Items(count, () => moved++, cancellation)));
+        (int count, EndpointContext _, CancellationToken cancellation) => Items(count, () => Interlocked.Increment(ref moved), cancellation)));
     f.Send("bad", credits: 0); f.Until(() => f.Ends == 1);
     Check(f.Error == "invalid_arguments" && moved == 0, "Invalid credit must fail before enumeration.");
     f.Send("forged", capability: "forged");
@@ -126,12 +127,12 @@ static void AggregateBudget()
     using var f = new Fixture(registry => registry.AddStream("items", Json.Default.Int32, Json.Default.Int32,
         (int count, EndpointContext _, CancellationToken cancellation) => Items(count, () => Interlocked.Increment(ref moved), cancellation)));
     for (var index = 0; index < 8; index++) f.Send("s" + index, credits: 32, args: "100");
-    f.Until(() => f.Items == 32); f.Drain();
+    f.WaitForCredit(8, 32);
     Check(moved == 32 && f.Items == 32, "The view has one shared 32-item budget.");
     var first = f.Frames.First();
     f.Send(first.GetProperty("id").GetString()!, "credit", sequence: "0");
-    f.Until(() => f.Items == 33); f.Drain();
-    Check(moved == 33, "One consumed item restores exactly one aggregate permit.");
+    f.WaitForCredit(8, 33);
+    Check(moved == 33 && f.Items == 33, "One consumed item restores exactly one aggregate permit.");
 }
 
 static void Binary()
@@ -427,6 +428,12 @@ sealed class Fixture : IDisposable
         var clock = Stopwatch.StartNew();
         while (!done() && clock.Elapsed < TimeSpan.FromSeconds(5)) { dispatcher.Drain(); Thread.Sleep(1); }
         if (!done()) throw new Exception("Protocol fixture timed out.");
+    }
+    public void WaitForCredit(int streams, int delivered)
+    {
+        // A delivered frame does not imply its producer has attempted the next read.
+        Until(() => (Items >= delivered && window.WaitingForStreamCredit == streams) || Ends != 0);
+        if (Ends != 0) throw new Exception("Stream ended before reaching the credit barrier.");
     }
     public void Drain() => dispatcher.Drain();
     public void Dispose() { window.Invalidate(); Drain(); session.End(); }

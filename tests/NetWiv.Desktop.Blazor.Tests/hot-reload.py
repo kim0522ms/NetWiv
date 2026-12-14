@@ -105,15 +105,29 @@ def exercise(app, framework):
             initial = wait("same initial|before one" + saved + "11px|17px", timeout=120)
             instance = initial.split("same initial|")[0]
             unchanged = instance + "same initial|"
-            replace(razor, "before @State", "after @State")
-            wait(unchanged + "after one" + saved + "11px|17px")
+            # The first render can precede dotnet watch's source baseline. Reissue
+            # a distinct rendered value so a missed baseline cannot turn the next
+            # attempt into a no-op. Only the original DOM may acknowledge it.
+            heading = "before"
+            deadline = time.monotonic() + 90
+            attempt = 0
+            while True:
+                attempt += 1
+                previous, heading = heading, f"after{attempt}"
+                replace(razor, previous + " @State", heading + " @State")
+                try:
+                    wait(unchanged + heading + " one" + saved + "11px|17px", timeout=min(5, deadline - time.monotonic()))
+                    break
+                except TimeoutError:
+                    if time.monotonic() >= deadline:
+                        raise
             replace(code, '"one"', '"two"')
-            wait(unchanged + "after two" + saved + "11px|17px")
+            wait(unchanged + heading + " two" + saved + "11px|17px")
             replace(css, "11px", "12px")
-            wait(unchanged + "after two" + saved + "12px|17px")
+            wait(unchanged + heading + " two" + saved + "12px|17px")
             replace(scoped, "17px", "19px")
-            wait(unchanged + "after two" + saved + "12px|19px")
-            replace(razor, "after @State", "after @!oops! @State")
+            wait(unchanged + heading + " two" + saved + "12px|19px")
+            replace(razor, heading + " @State", "after @!oops! @State")
             # SDK 8 can report the generated C# diagnostic instead of Razor's.
             wait("RZ1005", "CS1525")
             replace(razor, "after @!oops! @State", "fixed @State")

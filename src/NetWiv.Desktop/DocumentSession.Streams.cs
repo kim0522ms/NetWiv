@@ -9,6 +9,11 @@ internal sealed partial class DocumentSession
 {
     private const int BinaryChunkBytes = 48 * 1024;
 
+    internal int WaitingForStreamCredit
+    {
+        get { lock (gate) return pending.Values.Count(request => request.Credit?.IsWaiting == true); }
+    }
+
     private async Task ExecuteStreamAsync(Request request, EndpointRegistry.Endpoint endpoint, JsonElement args, Uri origin)
     {
         lock (gate)

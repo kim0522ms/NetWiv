@@ -10,7 +10,8 @@ public static partial class DesktopBundler
     {
         var start = new ProcessStartInfo(tool) { WorkingDirectory = directory, UseShellExecute = false,
             RedirectStandardError = true, ArgumentList = { "verify", image } };
-        for (int attempt = 1; ; attempt++)
+        var contention = Stopwatch.StartNew();
+        while (true)
         {
             cancellation.ThrowIfCancellationRequested();
             using var process = Process.Start(start) ?? throw new InvalidOperationException("Cannot start hdiutil.");
@@ -20,9 +21,9 @@ public static partial class DesktopBundler
             var message = await error.ConfigureAwait(false);
             cancellation.ThrowIfCancellationRequested();
             if (process.ExitCode == 0) return;
-            if (attempt == 4 || !message.Contains("hdiutil: verify failed - Resource temporarily unavailable", StringComparison.Ordinal))
+            if (contention.Elapsed >= TimeSpan.FromMinutes(2) || !message.Contains("hdiutil: verify failed - Resource temporarily unavailable", StringComparison.Ordinal))
                 throw new InvalidOperationException($"hdiutil verify failed with code {process.ExitCode}. {message.Trim()}");
-            await Task.Delay(TimeSpan.FromSeconds(attempt), cancellation).ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromMilliseconds(250), cancellation).ConfigureAwait(false);
         }
     }
 
@@ -69,7 +70,12 @@ public static partial class DesktopBundler
         var main = Path.Combine(executables, binary);
         foreach (var file in Directory.EnumerateFiles(app, "*", SearchOption.AllDirectories).OrderBy(path => path == main).ThenByDescending(path => path.Length))
             if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) == 0 && IsMachO(file))
+            {
+                // A vendor's inconsistent CMS timestamps can make even --force fail.
+                // Only strip the staged copy immediately before applying our own signature.
+                await Run(RequireTool("codesign"), ["--remove-signature", file], work, cancellation).ConfigureAwait(false);
                 await SignMac(file, identity, file == main ? entitlements : null, work, cancellation).ConfigureAwait(false);
+            }
         await SignMac(app, identity, entitlements, work, cancellation).ConfigureAwait(false);
         await Run(RequireTool("codesign"), ["--verify", "--deep", "--strict", app], work, cancellation).ConfigureAwait(false);
         if (format == "app") return app;

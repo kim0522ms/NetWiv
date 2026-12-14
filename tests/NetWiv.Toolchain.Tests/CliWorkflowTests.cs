@@ -8,7 +8,12 @@ internal static class CliWorkflowTests
     {
         using var child = ProcessRunner.Start(new() { FileName = "dotnet", Arguments = [typeof(Program).Assembly.Location, "--child", "wait", childFile] }, Environment.CurrentDirectory);
         File.WriteAllText(processFile, Environment.ProcessId.ToString());
-        await Task.Delay(250);
+        using var startup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        while (!File.Exists(childFile) || new FileInfo(childFile).Length == 0)
+        {
+            if (child.HasExited) throw new InvalidOperationException("Server child exited before registration.");
+            await Task.Delay(25, startup.Token);
+        }
         var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, new Uri(url).Port);
         try
         {
@@ -245,13 +250,14 @@ internal static class CliWorkflowTests
                     File.WriteAllText(config, File.ReadAllText(config));
                     File.WriteAllText(Path.Combine(app, "View.tsx"), "export default () => <p>live</p>");
                     File.WriteAllText(Path.Combine(app, "View.css"), "p { color: red; }");
-                    await Task.Delay(500, timeout.Token);
                     // The app can start before dotnet watch has loaded its workspace.
                     for (var edit = 0; ; edit++)
                     {
                         File.WriteAllText(source, $$"""static class State { public static string Value() => "second"; } // {{edit}}""");
-                        await Task.Delay(2500, timeout.Token);
-                        if (File.Exists(Path.Combine(app, ".netwiv", "second"))) break;
+                        var updated = Path.Combine(app, ".netwiv", "second");
+                        for (int poll = 0; poll < 25 && !running.IsCompleted && !File.Exists(updated); poll++)
+                            await Task.Delay(100, timeout.Token);
+                        if (File.Exists(updated)) break;
                         if (running.IsCompleted) throw new InvalidOperationException("Hot Reload exited before applying an edit.");
                     }
                     Check(await Read("second") == first);
@@ -325,7 +331,6 @@ internal static class CliWorkflowTests
                     pids.Add(int.Parse(File.ReadAllText(serverPid))); pids.Add(int.Parse(File.ReadAllText(serverChildPid)));
                     Directory.CreateDirectory(Path.Combine(app, ".netwiv/packages"));
                     File.WriteAllText(Path.Combine(app, ".netwiv/packages/ignored.txt"), "ignored cache change");
-                    await Task.Delay(500, timeout.Token);
                     Check(ReadLaunches().Length == 1);
                     var held = Path.Combine(app, "bin", "held.cs");
                     File.Move(source, held);

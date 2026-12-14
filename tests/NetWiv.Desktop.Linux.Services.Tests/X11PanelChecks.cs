@@ -99,7 +99,7 @@ internal static partial class X11PanelChecks
                 });
                 InteractionInput.Click(center.X, center.Y, 1);
                 await WaitFor(TrayPointerEventKind.Click, center);
-                await Task.Delay(200);
+                await InteractionInput.WaitForPopup();
                 InteractionInput.Keys(0xff50); InteractionInput.Keys(0xff0d);
                 await LinuxInteractionChecks.Eventually(async () => await session.Dispatcher.InvokeAsync(() =>
                     selections == 1), "popup from pointer click");
@@ -123,7 +123,7 @@ internal static partial class X11PanelChecks
                 await session.Dispatcher.InvokeAsync(() => { FocusOwnedPlug(); return true; });
                 InteractionInput.Keys(0xff0d);
                 await WaitFor(TrayPointerEventKind.KeyboardActivate, center);
-                await Task.Delay(200);
+                await InteractionInput.WaitForPopup();
                 InteractionInput.Keys(0xff50); InteractionInput.Keys(0xff0d);
                 await LinuxInteractionChecks.Eventually(async () => await session.Dispatcher.InvokeAsync(() =>
                     selections == 2), "popup from keyboard activation after remapping");

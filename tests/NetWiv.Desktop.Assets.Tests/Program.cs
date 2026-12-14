@@ -3,6 +3,9 @@ using NetWiv.Desktop;
 using NetWiv.Desktop.Assets;
 
 await ProtectedAssetTests.Run();
+foreach (var invalid in new[] { "css:invalid;location.reload()", "css:", "reload:", "other:valid", "css:../file", "css:a:b" })
+    Equal("", AssetBundle.ParseDevelopmentSignal(invalid));
+Equal("reload:valid_1-a", AssetBundle.ParseDevelopmentSignal(" reload:valid_1-a "));
 byte[] mutable = Encoding.UTF8.GetBytes("hello");
 AssetBundle bundle = AssetBundle.FromFiles([new("index.html", mutable), new("nested/한글.js", "export{}"u8.ToArray())]);
 mutable[0] = 0;

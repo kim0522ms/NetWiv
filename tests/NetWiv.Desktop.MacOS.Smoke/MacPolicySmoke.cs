@@ -174,7 +174,6 @@ internal static class MacPolicySmoke
         let stale=false;actual.__NETWIV_DESKTOP__.subscribe(message=>{if(message.value==='stale-policy-secret')stale=true;});
         actual.policyFixture={async checkReplacement(){try{
           if(!await client.invoke(defineEndpoint('policy-probe'),true))throw Error('policy producer probe');
-          await new Promise(resolve=>setTimeout(resolve,80));
           if(stale)throw Error('stale policy reply entered replacement document');await report('replacement:clean');
         }catch(error){await report('FAIL:'+String(error));}}};
         await report('replacement:ready');

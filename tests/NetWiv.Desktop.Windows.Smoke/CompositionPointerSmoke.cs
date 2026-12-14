@@ -33,7 +33,7 @@ internal static partial class NativeDragFixture
         if (result != 0) throw new InvalidOperationException("Native pointer packet mapping failed.");
     }
 
-    private static readonly ConcurrentDictionary<nint, int[]> PointerControls = new();
+    private static readonly ConcurrentDictionary<nint, TaskCompletionSource> PointerControls = new();
     internal static unsafe nint CreatePointerControl(nint owner)
     {
         string name = "NetWiv.Smoke.Pointer." + Guid.NewGuid().ToString("N");
@@ -46,30 +46,23 @@ internal static partial class NativeDragFixture
         Point point = Center(owner);
         nint control = CreateWindow(8, name, "Owned pointer baseline", 0x90000000, point.X - 60, point.Y - 40, 120, 80, owner, 0, NativeMethods.GetModuleHandle(null), 0);
         if (control == 0) throw new InvalidOperationException("Owned pointer control creation failed.");
-        PointerControls[control] = new int[2];
+        PointerControls[control] = new(TaskCreationOptions.RunContinuationsAsynchronously);
         return control;
     }
-    internal static void CheckPointerControl(nint control)
-    {
-        int[] counts = PointerControls[control];
-        if (Volatile.Read(ref counts[0]) == 0)
-            throw new InvalidOperationException("Synthetic pointer baseline received no pointer messages (mouse " + Volatile.Read(ref counts[1]) + ").");
-    }
+    internal static Task WaitForPointerControl(nint control) =>
+        PointerControls[control].Task.WaitAsync(TimeSpan.FromSeconds(15));
     internal static void DestroyPointerControl(nint control) { PointerControls.TryRemove(control, out _); DestroyWindow(control); }
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static nint PointerControlProcedure(nint window, uint message, nuint wParam, nint lParam)
     {
-        if (PointerControls.TryGetValue(window, out int[]? counts))
-        {
-            if (message is >= 0x0245 and <= 0x024b) Interlocked.Increment(ref counts[0]);
-            if (message == 0x0201) Interlocked.Increment(ref counts[1]);
-        }
+        if (message == 0x0246 && PointerControls.TryGetValue(window, out var down)) down.TrySetResult(); // WM_POINTERDOWN
         return NativeMethods.DefWindowProc(window, message, wParam, lParam);
     }
 
-    internal static unsafe void InjectOwnedPointer(nint window, bool pen)
+    internal static unsafe void InjectOwnedPointer(nint window, bool pen, Task received, Func<Task>? released = null)
     {
-        Point point = Center(window);
+        // Avoid the file picker at y=140 in the reparented document.
+        Point point = released is null ? Center(window) : HostingPoint(window, 210, 220);
         if (WindowFromPoint(point) != window) throw new InvalidOperationException("Owned pointer target was covered.");
         uint kind = pen ? 3u : 2u;
         nint device = CreateSyntheticPointerDevice(kind, 1, 3);
@@ -82,22 +75,28 @@ internal static partial class NativeDragFixture
                 Kind = kind, Id = 1, Pixel = new NetWiv.Desktop.Windows.Interop.Point { X = point.X, Y = point.Y },
                 Flags = 0x00010006
             };
-            if (pen) input.Pen = new PointerPenInfo { Pointer = pointer, Mask = 1, Pressure = 512 };
+            if (pen)
+            {
+                input.Pen = new PointerPenInfo { Pointer = pointer, Mask = 1, Pressure = 512 };
+                input.Pen.Pointer.Flags = 0x00020002; // Hover in range before contact.
+                Check(InjectSyntheticPointerInput(device, &input, 1));
+                input.Pen.Pointer.Flags = pointer.Flags;
+            }
             else input.Touch = new PointerTouchInfo
             {
                 Pointer = pointer, Mask = 7, Pressure = 512, Orientation = 90,
                 Contact = new NetWiv.Desktop.Windows.Interop.Rect { Left = point.X - 2, Top = point.Y - 2, Right = point.X + 2, Bottom = point.Y + 2 }
             };
             Check(InjectSyntheticPointerInput(device, &input, 1));
-            Thread.Sleep(300);
-            Thread.Sleep(40);
+            // Keep the device and contact alive until the application handles the down packet.
+            received.WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
             if (pen) input.Pen.Pointer.Flags = 0x00020006;
             else input.Touch.Pointer.Flags = 0x00020006;
             Check(InjectSyntheticPointerInput(device, &input, 1));
-            Thread.Sleep(40);
             if (pen) input.Pen.Pointer.Flags = 0x00040002;
-            else input.Touch.Pointer.Flags = 0x00040002;
+            else input.Touch.Pointer.Flags = 0x00040000;
             Check(InjectSyntheticPointerInput(device, &input, 1));
+            released?.Invoke().GetAwaiter().GetResult();
         }
         finally { DestroySyntheticPointerDevice(device); }
     }

@@ -246,9 +246,9 @@ context/primary menu selection. It has been authored but not executed here.
 Its final phase leaves a native menu open while a worker disposes its service;
 the menu must dismiss and disposal must finish within ten seconds.
 
-The separate `--activation-startup` fixture delays lifecycle handler registration
-for two seconds. Bundle the smoke with the synthetic `netwiv-synthetic` URL scheme,
+The separate `--activation-startup` fixture registers its lifecycle handler only after
+AppKit receives both URLs. Bundle the smoke with the `netwiv-synthetic` URL scheme,
 launch it with that argument, then send `netwiv-synthetic://first/` and
 `netwiv-synthetic://second/` together through Launch Services during startup.
-It requires ordered delivery after registration and closes automatically. This
-fixture has been authored for an interactive Apple gate and has not been run.
+It requires ordered delivery after registration and closes automatically.
+Launch Services can deliver the URLs in separate callbacks.

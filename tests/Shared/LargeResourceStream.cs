@@ -27,9 +27,9 @@ internal sealed class LargeResourceStream(bool hold = false) : Stream
 
     private async ValueTask<int> HoldAsync(CancellationToken token)
     {
-        try { await Task.Delay(TimeSpan.FromSeconds(15), token); }
+        try { await Task.Delay(Timeout.InfiniteTimeSpan, token); }
         catch (OperationCanceledException) { Cancelled.TrySetResult(); throw; }
-        throw new TimeoutException("The active read was not cancelled.");
+        return 0;
     }
     protected override void Dispose(bool disposing)
     {

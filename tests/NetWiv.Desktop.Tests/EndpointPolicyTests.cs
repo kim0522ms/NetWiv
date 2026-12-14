@@ -79,7 +79,7 @@ internal static class EndpointPolicyTests
     {
         foreach (var navigate in new[] { false, true })
         {
-            var decision = new TaskCompletionSource<JsonElement?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var decision = new TaskCompletionSource<JsonElement?>();
             var entered = false;
             using var fixture = new Fixture(permissions =>
             {
@@ -91,7 +91,7 @@ internal static class EndpointPolicyTests
             if (navigate) fixture.Activate(Fixture.Local);
             else fixture.Send("pending", "cancel");
             decision.SetResult(Json("\"approved-late\""));
-            fixture.PumpFor(TimeSpan.FromMilliseconds(30));
+            fixture.Dispatcher.Drain();
             Check(fixture.Calls == 0 && fixture.Session.Failure is null, "A late policy decision must not revive revoked request authority.");
             if (!navigate)
             {

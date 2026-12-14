@@ -212,7 +212,7 @@ internal static class FileAssetChecks
             let ran=false;addEventListener('message',event=>{if(event.data==='selected-script-ran')ran=true;});
             const frame=document.createElement('iframe'),loaded=new Promise(resolve=>frame.onload=resolve);frame.src=html;document.body.append(frame);await loaded;
             let opaque=false;try{opaque=frame.contentDocument===null;}catch{opaque=true;}
-            await new Promise(resolve=>setTimeout(resolve,100));if(!opaque||ran)throw Error('selected HTML sandbox');frame.remove();
+            await new Promise(resolve=>{function barrier(e){if(e.source===window&&e.data==='sandbox-drained'){removeEventListener('message',barrier);resolve();}}addEventListener('message',barrier);window.postMessage('sandbox-drained','*');});if(!opaque||ran)throw Error('selected HTML sandbox');frame.remove();
           }else if(operation==='own'){
             await read(own,200,bytes(0,16));await read(other,404,[]);
           }else if(operation==='original')await read(own,200,bytes(0,16));

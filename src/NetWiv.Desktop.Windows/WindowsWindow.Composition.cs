@@ -96,7 +96,6 @@ internal sealed partial class WindowsWindow
         if (_composition is { } composition)
         {
             if (NativeMethods.GetCapture() == Handle) NativeMethods.ReleaseCapture();
-            foreach (uint id in _capturedPointers.ToArray()) NativeMethods.ReleasePointerCapture(id);
             _capturedPointers.Clear();
             _trackingMouse = false;
             Reset(() => NativeMethods.Check(composition.SendMouseInput(0x2a3, 0, 0, default)));

@@ -5,7 +5,13 @@ internal static partial class InteractionInput
     // This test owns a fixed panel containing exactly one systray item. Locate
     // that panel by its retained process identity, then click the sole slot.
     // This is not an AppIndicator rectangle API or a search of a user desktop.
-    internal static (int X, int Y) PanelPoint(uint processId)
+    internal static async Task<(int X, int Y)> PanelPoint(uint processId)
+    {
+        (int X, int Y)? slot = null;
+        await LinuxInteractionChecks.Eventually(() => Task.FromResult((slot = FindSlot(processId)).HasValue), "mapped tray slot");
+        return slot!.Value;
+    }
+    private static (int X, int Y)? FindSlot(uint processId)
     {
         var display = Open();
         try
@@ -16,9 +22,10 @@ internal static partial class InteractionInput
                 if (Property(display, window, "_NET_WM_PID").FirstOrDefault() != processId) continue;
                 if (XGetGeometry(display, window, out _, out _, out _, out var width, out var height, out _, out _) == 0 || width < 128 || height > 128) continue;
                 if (XTranslateCoordinates(display, window, root, 0, 0, out var x, out var y, out _) == 0) continue;
+                if (XTranslateCoordinates(display, root, window, x + 16, y + (int)height / 2, out _, out _, out var slot) == 0 || slot == 0) continue;
                 return (x + 16, y + checked((int)height / 2));
             }
-            throw new InvalidOperationException("The exact owned panel window was not mapped.");
+            return null;
         }
         finally { XCloseDisplay(display); }
     }
@@ -37,6 +44,65 @@ internal static partial class InteractionInput
         }
         finally { if (data != 0) XFree(data); }
     }
+    // The owned display has one menu at a time. Never take a grab away
+    // from GTK while checking whether its popup has actually mapped.
+    internal static async Task WaitForPopup(bool visible = true)
+    {
+        var display = Open();
+        try
+        {
+            var popup = XInternAtom(display, "_NET_WM_WINDOW_TYPE_POPUP_MENU", 0);
+            await LinuxInteractionChecks.Eventually(() =>
+            {
+                // Keep the tree and its attributes consistent across popup dismissal.
+                // The server belongs exclusively to this test. Never wait while grabbed.
+                XGrabServer(display);
+                nint children = 0;
+                try
+                {
+                    if (XQueryTree(display, XDefaultRootWindow(display), out _, out _, out children, out var count) == 0)
+                        throw new InvalidOperationException("Cannot read the owned X11 window tree.");
+                    for (int i = 0; i < count; i++)
+                    {
+                        var window = (nuint)Marshal.ReadIntPtr(children, i * IntPtr.Size);
+                        if (Property(display, window, "_NET_WM_WINDOW_TYPE").Contains(popup) &&
+                            XGetWindowAttributes(display, window, out var attributes) != 0 && attributes.MapState == 2)
+                            return Task.FromResult(visible);
+                    }
+                    return Task.FromResult(!visible);
+                }
+                finally
+                {
+                    XUngrabServer(display);
+                    XSync(display, 0);
+                    if (children != 0) XFree(children);
+                }
+            }, visible ? "GTK popup mapping" : "GTK popup dismissal");
+        }
+        finally { XCloseDisplay(display); }
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowAttributes
+    {
+        internal int X, Y, Width, Height, Border, Depth;
+        internal nint Visual, Root;
+        internal int Class, BitGravity, WinGravity, BackingStore;
+        internal nuint BackingPlanes, BackingPixel;
+        internal int SaveUnder;
+        internal nuint Colormap;
+        internal int Installed, MapState;
+        internal nint AllEvents, Events, Propagation;
+        internal int OverrideRedirect;
+        internal nint Screen;
+    }
+    [LibraryImport("libX11.so.6")] private static partial int XGrabServer(nint display);
+    [LibraryImport("libX11.so.6")] private static partial int XUngrabServer(nint display);
+    [LibraryImport("libX11.so.6")] private static partial int XQueryTree(nint display, nuint window, out nuint root, out nuint parent, out nint children, out uint count);
+    [LibraryImport("libX11.so.6")] private static partial int XGetWindowAttributes(nint display, nuint window, out WindowAttributes attributes);
+
+    [LibraryImport("libgtk-3.so.0", EntryPoint = "gtk_window_set_focus")]
+    internal static partial void SetWindowFocus(nint window, nint focus);
+
     internal static void Keys(params nuint[] symbols)
     {
         var display = Open();

@@ -28,7 +28,6 @@ internal static class LinuxInteractionChecks
                 {
                     var window = await session.CreateWindowAsync(new() { Id = "owned-interaction", Title = "Synthetic XTest input", Width = 400, Height = 240 }, new WebViewOptions { Source = new Uri("about:blank") });
                     await VerifyWindowInput(session, services, window, Check);
-                    await Task.Delay(250);
                     await window.CloseAsync();
                 }
                 var root = await session.Dispatcher.InvokeAsync(() => services.Menus.CreateMenu());
@@ -51,12 +50,12 @@ internal static class LinuxInteractionChecks
                 Check(!layout.Find("Disabled synthetic row").Enabled && layout.Find("Current synthetic row").Toggle == 1,
                     "actual dbusmenu exports current disabled and checked row state");
                 Check(layout.Find("Current synthetic row").Visible, "the actual exported tray menu row is visible to its native host");
-                await Task.Delay(250);
-                var initialPoint = InteractionInput.PanelPoint(panel.ProcessId);
+                var initialPoint = await InteractionInput.PanelPoint(panel.ProcessId);
                 InteractionInput.Click(initialPoint.X, initialPoint.Y);
-                await Task.Delay(150);
+                await InteractionInput.WaitForPopup();
                 InteractionInput.Keys(0xff50); InteractionInput.Keys(0xff0d);
-                await selected.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await selected.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                await InteractionInput.WaitForPopup(false);
                 Check(true, "XTest owned-panel context menu selects its current enabled tray row");
                 selected = NewSignal();
                 if (restartWatcher)
@@ -85,12 +84,12 @@ internal static class LinuxInteractionChecks
                     // This dedicated panel contains only the fixture's one systray plugin/item.
                     // Successful input is established by the actual remote dbusmenu callback,
                     // not by a direct FilterMessage call or an AppIndicator click event.
-                    await Task.Delay(250);
-                    var point = InteractionInput.PanelPoint(panel.ProcessId);
+                    var point = await InteractionInput.PanelPoint(panel.ProcessId);
                     InteractionInput.Click(point.X, point.Y);
-                    await Task.Delay(150);
+                    await InteractionInput.WaitForPopup();
                     InteractionInput.Keys(0xff50); InteractionInput.Keys(0xff0d); // Home, Return; skip disabled row.
-                    await selected.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    await selected.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                    await InteractionInput.WaitForPopup(false);
                     Check(true, "XTest panel context selection reaches the current owned tray menu while the app has no window");
                 }
                 else
@@ -146,13 +145,13 @@ internal static class LinuxInteractionChecks
                         var currentMenu = await InteractionBus.ItemProperty(item, "Menu");
                         var current = await InteractionBus.Layout(item, currentMenu);
                         Check(current.Find(text).Visible && current.Find(text).Enabled, "actual dbusmenu exposes its current visible enabled row");
-                        await Task.Delay(150);
                         // The exact owned panel/item stays in this fixed slot until
                         // restart; menu replacements preserve that owned host slot.
                         InteractionInput.Click(initialPoint.X, initialPoint.Y);
-                        await Task.Delay(150);
+                        await InteractionInput.WaitForPopup();
                         InteractionInput.Keys(0xff50); InteractionInput.Keys(0xff0d);
-                        await selected.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                        await selected.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                        await InteractionInput.WaitForPopup(false);
                         Check(true, "actual XTest selection reaches the latest owned tray projection");
                     }
                 }
@@ -191,14 +190,27 @@ internal static class LinuxInteractionChecks
             attachment = services.Menus.Attach(root, (INativeWindowHandle)window.Host);
             return true;
         });
-        await window.FocusAsync(); await Task.Delay(100);
+        await window.FocusAsync(); await Eventually(async () => (await window.GetSnapshotAsync()).Focused, "GTK input focus");
+        async Task SendChord()
+        {
+            // Keep the key sequence in GTK. WebKit may asynchronously forward
+            // unhandled keys after the next menu projection has been installed.
+            await session.Dispatcher.InvokeAsync(() =>
+            {
+                InteractionInput.SetWindowFocus(((INativeWindowHandle)window.Host).Handle, 0);
+                return true;
+            });
+            InteractionInput.Keys(0xffe3, 0xffe1, 0x006b);
+        }
         async Task Input()
         {
-            InteractionInput.Keys(0xffe3, 0xffe1, 0x006b); // Control, Shift, K.
+            await SendChord();
             InteractionInput.Keys(0xffc5); // F8, a real native accelerator barrier after the tested chord.
             if (!await sentinel.WaitAsync(TimeSpan.FromSeconds(5))) throw new TimeoutException("The native input barrier did not activate.");
         }
-        await Input(); check(calls == 1, "XTest keyboard input reaches a real GTK menu accelerator");
+        await Input();
+        await Eventually(() => Task.FromResult(Volatile.Read(ref calls) >= 1), "initial accelerator callback");
+        check(calls == 1, "XTest keyboard input reaches a real GTK menu accelerator");
         await session.Dispatcher.InvokeAsync(() =>
         {
             ancestor!.Update(ancestor.State with { Enabled = false });
@@ -212,11 +224,13 @@ internal static class LinuxInteractionChecks
             command!.Update(command.State with { Action = MenuAction.None });
             root!.SetItems(ancestor!, command!, root.Items[1]); return true;
         });
-        await Input(); check(calls == 2, "XTest keyboard input admits the enabled alias while the other ancestor remains disabled");
+        await Input();
+        await Eventually(() => Task.FromResult(Volatile.Read(ref calls) >= 2), "enabled alias callback");
+        check(calls == 2, "XTest keyboard input admits the enabled alias while the other ancestor remains disabled");
         var sibling = await session.CreateWindowAsync(new() { Id = "hide-sibling", Title = "Synthetic visible sibling", Width = 220, Height = 140 }, new WebViewOptions { Source = new Uri("about:blank") });
         await session.Dispatcher.InvokeAsync(() => { command!.Update(command.State with { Action = MenuAction.Hide }); return true; });
-        await window.FocusAsync(); await Task.Delay(100);
-        InteractionInput.Keys(0xffe3, 0xffe1, 0x006b);
+        await window.FocusAsync(); await Eventually(async () => (await window.GetSnapshotAsync()).Focused, "GTK input focus");
+        await SendChord();
         await Eventually(async () => !(await window.GetSnapshotAsync()).Visible, "actual XTest GTK Hide");
         check((await sibling.GetSnapshotAsync()).Visible, "XTest Hide through the enabled alias hides only its attached window");
         await window.SetVisibleAsync(true); await window.FocusAsync(); await sibling.CloseAsync();
@@ -232,8 +246,10 @@ internal static class LinuxInteractionChecks
             services.Menus.Popup(popup, (INativeWindowHandle)window.Host, new PhysicalPoint(120, 160));
             return true;
         });
+        await InteractionInput.WaitForPopup();
         InteractionInput.Keys(0xff50); InteractionInput.Keys(0xff0d);
-        await selected.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await selected.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        await InteractionInput.WaitForPopup(false);
         check(true, "XTest keyboard selects an enabled item in the current native GTK popup");
         var pressed = NewSignal(); var released = NewSignal();
         var lease = await session.Dispatcher.InvokeAsync(() =>

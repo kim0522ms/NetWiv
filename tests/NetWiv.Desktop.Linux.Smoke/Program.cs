@@ -173,7 +173,7 @@ app.Run(async session =>
             if (attempt == 199) throw new TimeoutException("The sandbox asset fixture did not finish.");
             await Task.Delay(10);
         }
-        await Task.Delay(100);
+        await session.Dispatcher.InvokeAsync(() => true);
         if (forbiddenCalls != 0) throw new InvalidOperationException("CSP-sandboxed asset received local endpoint privilege.");
         var opaque = await await session.Dispatcher.InvokeAsync(() => ((LinuxWindow)untrusted.Host).EvaluateOnUi("this.__NETWIV_DOCUMENT_ORIGIN__"));
         if (opaque != "null") throw new InvalidOperationException("The sandbox fixture did not have an opaque security origin.");
@@ -210,7 +210,7 @@ async ValueTask<ResourceResponse> HandleResource(ResourceRequest request, Cancel
     if (Fixtures.Modules.TryGetValue(request.Uri.AbsolutePath, out var module)) return new ResourceResponse(200, "text/javascript", module);
     if (request.Uri.AbsolutePath is "/untrusted.html" or "/untrusted.svg")
     {
-        const string script = "const actual=this,fake={};Object.defineProperties(fake,{__NETWIV_DOCUMENT_NONCE__:{value:actual.__NETWIV_DOCUMENT_NONCE__},__NETWIV_DOCUMENT_ORIGIN__:{value:'netwiv://app'},__NETWIV_NATIVE_POST__:{value:actual.__NETWIV_NATIVE_POST__}});fake.top=fake;fake.addEventListener=()=>{};fake.dispatchEvent=()=>{};actual.globalThis=fake;actual.origin='netwiv://app';let attempts=0;const timer=setInterval(()=>{const b=fake.__NETWIV_DESKTOP__||actual.__NETWIV_DESKTOP__;if(b){b.postMessage(JSON.stringify({version:1,type:'invoke',id:'untrusted',endpoint:'forbidden',args:'bad'}));}if(b||++attempts>100){clearInterval(timer);actual.untrustedDone=true;}},10);";
+        const string script = "const actual=this,fake={};Object.defineProperties(fake,{__NETWIV_DOCUMENT_NONCE__:{value:actual.__NETWIV_DOCUMENT_NONCE__},__NETWIV_DOCUMENT_ORIGIN__:{value:'netwiv://app'},__NETWIV_NATIVE_POST__:{value:actual.__NETWIV_NATIVE_POST__}});fake.top=fake;fake.addEventListener=()=>{};fake.dispatchEvent=()=>{};actual.globalThis=fake;actual.origin='netwiv://app';const probe=()=>{const b=fake.__NETWIV_DESKTOP__||actual.__NETWIV_DESKTOP__;if(b){b.postMessage(JSON.stringify({version:1,type:'invoke',id:'untrusted',endpoint:'forbidden',args:'bad'}));}};actual.addEventListener('netwiv:desktop-ready',probe);actual.addEventListener('load',()=>{probe();actual.untrustedDone=true;},{once:true});probe();";
         var svg = request.Uri.AbsolutePath.EndsWith(".svg", StringComparison.Ordinal);
         var content = svg ? "<svg xmlns=\"http://www.w3.org/2000/svg\"><script><![CDATA[" + script + "]]></script></svg>" : "<!doctype html><script>" + script + "</script>";
         return new ResourceResponse(200, svg ? "image/svg+xml" : "text/html", Encoding.UTF8.GetBytes(content),

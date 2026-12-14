@@ -265,7 +265,7 @@ static void StaleQueuedInvocation()
 
 static void StaleCompletion()
 {
-    var response = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var response = new TaskCompletionSource<string>();
     CancellationToken token = default;
     using var fixture = new Fixture(permission => permission.AllowLocal("echo"), (_, _, cancellation) =>
     {
@@ -278,7 +278,7 @@ static void StaleCompletion()
     fixture.Activate(new Uri("https://example.invalid/"));
     Check(token.IsCancellationRequested, "Navigation must cancel document work.");
     response.SetResult("secret-old-result");
-    fixture.PumpFor(TimeSpan.FromMilliseconds(30));
+    fixture.Dispatcher.Drain();
     Check(fixture.Host.Scripts.Count == 0, "An old document must never deliver into a replacement document.");
 }
 
@@ -373,7 +373,7 @@ static void CloseVetoAndDeferral()
     veto.Window.Callbacks.CloseRequested!();
     Check(events == 0, "Native user close must not run user handlers in the callback frame.");
     veto.Until(() => events == 1);
-    veto.PumpFor(TimeSpan.FromMilliseconds(10));
+    veto.Dispatcher.Drain();
     Check(veto.Host.CloseCount == 0, "Veto must preserve the native window.");
 
     using var deferred = new Fixture();
@@ -561,11 +561,6 @@ sealed class Fixture : IDisposable
         var timeout = Stopwatch.StartNew();
         while (!done() && timeout.Elapsed < TimeSpan.FromSeconds(5)) { Dispatcher.Drain(); Thread.Sleep(1); }
         if (!done()) throw new Exception("Fixture timed out.");
-    }
-    public void PumpFor(TimeSpan duration)
-    {
-        var time = Stopwatch.StartNew();
-        while (time.Elapsed < duration) { Dispatcher.Drain(); Thread.Sleep(1); }
     }
     public void Dispose() { Window.Invalidate(); session.End(); }
 }

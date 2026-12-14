@@ -12,6 +12,8 @@ internal static partial class AyatanaRecoveryBaseline
     {
         if (Environment.GetEnvironmentVariable("NETWIV_TEST_INTERACTION_SESSION") is null)
             throw new InvalidOperationException("Use the dedicated interaction helper.");
+        // Keep the session connection alive across the watcher's asynchronous startup.
+        using var sessionBus = new LinuxBus(CancellationToken.None);
         var panel = OwnedInteractionPanel.StartAsync().GetAwaiter().GetResult();
         if (gtk_init_check(0, 0) == 0) throw new InvalidOperationException("The private GTK display is unavailable.");
         var loop = g_main_loop_new(0, 0);
@@ -32,21 +34,24 @@ internal static partial class AyatanaRecoveryBaseline
             {
                 await LinuxInteractionChecks.Eventually(async () => (await InteractionBus.Items()).Length == 1, "direct Ayatana registration");
                 var item = (await InteractionBus.Items()).Single();
-                await Task.Delay(250); // Let the owned host construct its registered icon button.
-                var point = InteractionInput.PanelPoint(panel.ProcessId);
+                var point = await InteractionInput.PanelPoint(panel.ProcessId);
                 InteractionInput.Click(point.X, point.Y);
-                await Task.Delay(150);
+                await InteractionInput.WaitForPopup();
                 InteractionInput.Keys(0xff50); InteractionInput.Keys(0xff0d);
+                await InteractionInput.WaitForPopup(false);
                 var menuPath = await InteractionBus.ItemProperty(item, "Menu");
                 await LinuxInteractionChecks.Eventually(async () => (await InteractionBus.Layout(item, menuPath)).Find("Synthetic baseline menu").Toggle == 0,
                     "direct Ayatana native menu selection");
                 for (var restart = 0; restart < (statusNotifierOnly ? 6 : 2); restart++)
                 {
+                    var expected = restart % 2 == 0 ? "Active" : "Passive";
+                    await LinuxInteractionChecks.Eventually(async () => await InteractionBus.ItemProperty(item, "Status") == expected,
+                        "Ayatana state before restarting the watcher");
                     var previous = await InteractionBus.WatcherOwner();
                     await panel.RestartAsync();
                     await LinuxInteractionChecks.Eventually(async () => (await InteractionBus.Items()).Contains(item), "direct Ayatana watcher recovery");
                     if (previous == await InteractionBus.WatcherOwner()) throw new InvalidOperationException("The owned watcher was not replaced.");
-                    if (await InteractionBus.ItemProperty(item, "Status") != (restart % 2 == 0 ? "Active" : "Passive"))
+                    if (await InteractionBus.ItemProperty(item, "Status") != expected)
                         throw new InvalidOperationException("The baseline lost its requested visibility during watcher replacement.");
                     if (restart > 0)
                     {
@@ -71,7 +76,8 @@ internal static partial class AyatanaRecoveryBaseline
                     }
                     else await OnUi(() => LinuxTrayNative.app_indicator_set_status(indicator, 1));
                 }
-                await Task.Delay(500); // Admit deferred GTK native events before declaring completion.
+                await LinuxInteractionChecks.Eventually(async () => await InteractionBus.ItemProperty(item, "Status") == "Active",
+                    "final Ayatana active status");
             }
             catch (Exception error) { failure = error; }
             finally { g_main_loop_quit(loop); }

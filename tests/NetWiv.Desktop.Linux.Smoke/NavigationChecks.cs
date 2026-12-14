@@ -95,7 +95,6 @@ internal static partial class NavigationChecks
                 pages.ReleaseHeld.TrySetResult();
                 await pages.HeldReturned.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 await session.Dispatcher.InvokeAsync(() => true);
-                await Task.Delay(100);
                 if (!child.IsClosed || observer.Count != callbacks)
                     throw new InvalidOperationException("A late response reached the closed view's failure callback.");
                 await Probe(main.WebView, "main", pages);
@@ -159,6 +158,15 @@ internal static partial class NavigationChecks
     }
 
     private sealed record Report(string Tag, string Name, string Nonce, string Epoch);
+    private sealed class LateBody(TaskCompletionSource disposed) : MemoryStream("<p>Late</p>"u8.ToArray())
+    {
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing) disposed.TrySetResult();
+        }
+    }
+
     private sealed class Pages
     {
         internal readonly Channel<Report> Reports = Channel.CreateBounded<Report>(64);
@@ -173,7 +181,8 @@ internal static partial class NavigationChecks
                 using var registration = token.Register(() => HeldCancelled.TrySetResult());
                 HeldStarted.TrySetResult();
                 await ReleaseHeld.Task; // Intentionally late: native close owns request cancellation.
-                HeldReturned.TrySetResult();
+                var body = new LateBody(HeldReturned);
+                return ResourceResponse.FromStream(200, "text/html", body, body.Length);
             }
             const string html = "<!doctype html><script type=module>import {connectDesktopClient,defineEndpoint} from '/netwiv-desktop.js';"
                 + "window.navigationProbe=async tag=>{try{const c=await connectDesktopClient();try{await c.invoke(defineEndpoint('navigation-probe'),"

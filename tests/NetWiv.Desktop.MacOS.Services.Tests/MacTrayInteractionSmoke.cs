@@ -1,8 +1,26 @@
 using NetWiv.Desktop;
 using NetWiv.Desktop.Services;
 
-internal static class MacTrayInteractionSmoke
+internal static partial class MacTrayInteractionSmoke
 {
+    private const string CoreFoundation = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
+    [System.Runtime.InteropServices.LibraryImport(CoreFoundation)] private static partial nint CFRunLoopGetMain();
+    [System.Runtime.InteropServices.LibraryImport(CoreFoundation)] private static partial nint CFRunLoopCopyCurrentMode(nint loop);
+    [System.Runtime.InteropServices.LibraryImport(CoreFoundation)] private static partial void CFRelease(nint value);
+    [System.Runtime.InteropServices.LibraryImport(CoreFoundation)] private static unsafe partial byte CFStringGetCString(nint text, byte* buffer, nint size, uint encoding);
+    private static unsafe bool IsTracking()
+    {
+        var mode = CFRunLoopCopyCurrentMode(CFRunLoopGetMain());
+        if (mode == 0) return false;
+        try
+        {
+            byte* buffer = stackalloc byte[128];
+            return CFStringGetCString(mode, buffer, 128, 0x08000100) != 0 &&
+                System.Runtime.InteropServices.Marshal.PtrToStringUTF8((nint)buffer) == "NSEventTrackingRunLoopMode";
+        }
+        finally { CFRelease(mode); }
+    }
+
     internal static async Task RunAsync(IUiDispatcher dispatcher, MacDesktopServices services, PixelBuffer icon)
     {
         var events = new HashSet<(TrayPointerEventKind, TrayPointerButton, TrayPointerButtonState)>();
@@ -72,9 +90,8 @@ internal static class MacTrayInteractionSmoke
                 if (pointer.Kind != TrayPointerEventKind.ContextMenu || disposing.Task.IsCompleted) return;
                 disposing.TrySetResult(Task.Run(async () =>
                 {
-                    // Allow the synchronous native popup to enter tracking;
-                    // the operator leaves it open until worker disposal ends it.
-                    await Task.Delay(250);
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                    while (!IsTracking()) await Task.Delay(10, timeout.Token);
                     await owner.DisposeAsync();
                 }));
             };

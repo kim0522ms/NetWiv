@@ -6,8 +6,8 @@ if (args is ["verify", "fixture-busy.dmg" or "fixture-invalid.dmg"])
 {
     var busy = args[1] == "fixture-busy.dmg";
     var marker = args[1] + ".attempt";
-    if (File.Exists(marker)) return 0;
-    File.WriteAllText(marker, "");
+    File.AppendAllText(marker, "x");
+    if (new FileInfo(marker).Length > (busy ? 5 : 1)) return 0;
     Console.Error.WriteLine("hdiutil: verify failed - " + (busy ? "Resource temporarily unavailable" : "Invalid checksum"));
     return 1;
 }

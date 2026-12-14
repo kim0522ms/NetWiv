@@ -298,7 +298,7 @@ internal sealed class MacIpcCancellation
         let stale=false;__NETWIV_DESKTOP__.subscribe(message=>{if(message.value==='synthetic-stale-secret')stale=true;});
         actual.ipcFixture={
           async checkReplacement(){try{
-            await client.invoke(defineEndpoint('ipc-check'),'replacement');await new Promise(resolve=>setTimeout(resolve,80));
+            await client.invoke(defineEndpoint('ipc-check'),'replacement');
             if(stale)throw Error('stale reply entered replacement document');await report('replacement:clean');
           }catch(error){await report('FAIL:'+String(error));}},
           startClose(){void client.invoke(defineEndpoint('ipc-wait'),'close').catch(()=>{});}
@@ -395,10 +395,13 @@ internal sealed class MacIpcTransfers
             switch (value)
             {
                 case "paused":
-                    await creditFull.Task.WaitAsync(TimeSpan.FromSeconds(5)); await Task.Delay(60);
+                    await creditFull.Task.WaitAsync(TimeSpan.FromSeconds(5));
                     if (Volatile.Read(ref produced) != 2) throw new InvalidOperationException("An unconsumed native stream exceeded two credits.");
                     break;
-                case "items-closed": await creditClosed.Task.WaitAsync(TimeSpan.FromSeconds(5)); break;
+                case "items-closed":
+                    await creditClosed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    if (Volatile.Read(ref produced) > 3) throw new InvalidOperationException("The producer exceeded two initial credits and one consumed item.");
+                    break;
                 case "binary-closed":
                     await binaryClosed.Task.WaitAsync(TimeSpan.FromSeconds(5));
                     if (Volatile.Read(ref cancelledBinaryRead) is <= 0 or > 2 * 48 * 1024) throw new InvalidOperationException("A cancelled binary stream exceeded its available credits.");

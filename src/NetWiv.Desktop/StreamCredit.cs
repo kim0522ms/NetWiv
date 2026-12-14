@@ -9,17 +9,28 @@ internal sealed class StreamCredit(int capacity, SemaphoreSlim documentBudget) :
     private long acknowledged;
     private int reserved;
     private bool revoked;
+    private volatile Task? waiting;
+
+    internal bool IsWaiting => waiting is { IsCompleted: false };
+
+    private Task WaitForPermit(SemaphoreSlim permits, CancellationToken cancellation)
+    {
+        var wait = permits.WaitAsync(cancellation);
+        if (!wait.IsCompleted) waiting = wait;
+        return wait;
+    }
 
     internal async ValueTask TakeAsync(CancellationToken cancellation)
     {
-        await available.WaitAsync(cancellation).ConfigureAwait(false);
-        try { await documentBudget.WaitAsync(cancellation).ConfigureAwait(false); }
+        await WaitForPermit(available, cancellation).ConfigureAwait(false);
+        try { await WaitForPermit(documentBudget, cancellation).ConfigureAwait(false); }
         catch
         {
             // Cancelling the second wait must not consume the stream's own permit.
             available.Release();
             throw;
         }
+        waiting = null;
         lock (gate)
         {
             if (revoked) { documentBudget.Release(); throw new OperationCanceledException(); }

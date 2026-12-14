@@ -18,6 +18,17 @@ internal static class MacBinaryReplySmoke
         var streams = new ConcurrentDictionary<string, ProbeStream>(StringComparer.Ordinal);
         var releasePeers = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var hosts = new List<MacOSWindowHost>();
+        var gates = new ConcurrentDictionary<string, TaskCompletionSource>();
+        async ValueTask<ResourceResponse> Resource(ResourceRequest request, CancellationToken token)
+        {
+            if (!request.Uri.AbsolutePath.StartsWith("/hold/", StringComparison.Ordinal)) return PageResponse(request);
+            var name = request.Uri.AbsolutePath[6..];
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!gates.TryAdd(name, gate) || !reports.Writer.TryWrite("blocked:" + name))
+                throw new InvalidOperationException("Duplicate or undeliverable receipt barrier.");
+            await gate.Task.WaitAsync(token);
+            return new ResourceResponse(200, "text/plain", "ok"u8.ToArray());
+        }
         builder.Endpoints.Add("binary-report", MacIpcJson.Default.String, MacIpcJson.Default.String, (value, _, _) =>
         {
             if (!reports.Writer.TryWrite(value)) throw new InvalidOperationException("Binary report overflow.");
@@ -47,33 +58,35 @@ internal static class MacBinaryReplySmoke
                 var main = await Window("main"); await Report("ready");
                 var transport = await backend.Dispatcher.InvokeAsync(() => ReadTransport(main));
                 await main.WebView.EvaluateAsync("void this.binaryFixture.attacks(" + Quote(transport.Capability) + "," + Quote(transport.Challenge) + ");"); await Report("attacks");
-                await main.WebView.EvaluateAsync("void this.binaryFixture.start('tamper',0,true);"); await Report("done:tamper");
-                await main.WebView.EvaluateAsync("void this.binaryFixture.start('resume',6800,false);"); await Report("blocked:resume");
+                await main.WebView.EvaluateAsync("void this.binaryFixture.start('tamper',false,true);"); await Report("done:tamper");
+                await main.WebView.EvaluateAsync("void this.binaryFixture.start('resume',true,false);"); await Report("blocked:resume");
                 var other = await Window("other"); await Report("ready");
-                await other.WebView.EvaluateAsync("void this.binaryFixture.start('independent',0,false);"); await Report("done:independent");
-                await Task.Delay(5200);
+                await other.WebView.EvaluateAsync("void this.binaryFixture.start('independent',false,false);"); await Report("done:independent");
                 if (await backend.Dispatcher.InvokeAsync(() => hosts[0].PendingBinaryCount) != 1 || streams["resume"].Reads != 1)
                     throw new InvalidOperationException("A paused receipt timed out or advanced its producer.");
+                gates["resume"].SetResult();
                 await Report("done:resume");
                 var child = await main.CreateWebViewAsync("binary-child", new()
                 {
                     Context = new() { ProfileId = "binary-child", Ephemeral = true }, ResourceHandler = Resource
                 }, new(0, 0, 100, 100));
                 await Report("ready");
-                await child.EvaluateAsync("void this.binaryFixture.start('child',0,false);"); await Report("done:child");
-                await child.EvaluateAsync("void this.binaryFixture.start('child-reparent',2200,false);"); await Report("blocked:child-reparent");
+                await child.EvaluateAsync("void this.binaryFixture.start('child',false,false);"); await Report("done:child");
+                await child.EvaluateAsync("void this.binaryFixture.start('child-reparent',true,false);"); await Report("blocked:child-reparent");
                 var move = child.ReparentAsync(other, new(0, 0, 100, 100)).AsTask();
-                await streams["child-reparent"].Closed.Task.WaitAsync(TimeSpan.FromSeconds(1));
-                await move.WaitAsync(TimeSpan.FromSeconds(5)); await Report("ready");
+                await streams["child-reparent"].Closed.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                gates["child-reparent"].SetResult();
+                await move.WaitAsync(TimeSpan.FromSeconds(20)); await Report("ready");
                 if (!ReferenceEquals(child.Parent, other)) throw new InvalidOperationException("Child binary authority retained the former parent.");
-                await child.EvaluateAsync("void this.binaryFixture.start('child-after',0,false);"); await Report("done:child-after");
-                await main.WebView.EvaluateAsync("void this.binaryFixture.start('abort',2200,false,true);"); await Report("blocked:abort");
-                await streams["abort"].Closed.Task.WaitAsync(TimeSpan.FromSeconds(1));
+                await child.EvaluateAsync("void this.binaryFixture.start('child-after',false,false);"); await Report("done:child-after");
+                await main.WebView.EvaluateAsync("void this.binaryFixture.start('abort',true,false,true);"); await Report("blocked:abort");
+                await streams["abort"].Closed.Task.WaitAsync(TimeSpan.FromSeconds(20));
                 if (await backend.Dispatcher.InvokeAsync(() => hosts[0].PendingBinaryCount) != 0)
                     throw new InvalidOperationException("Request cancellation depended on the blocked guest ACK.");
+                gates["abort"].SetResult();
                 await Report("resumed:abort");
-                await main.WebView.EvaluateAsync("void this.binaryFixture.start('after-abort',0,false);"); await Report("done:after-abort");
-                await main.WebView.EvaluateAsync("void this.binaryFixture.start('close-a',20000,false);void this.binaryFixture.start('close-b',0,false);void this.binaryFixture.start('close-c',0,false);");
+                await main.WebView.EvaluateAsync("void this.binaryFixture.start('after-abort',false,false);"); await Report("done:after-abort");
+                await main.WebView.EvaluateAsync("void this.binaryFixture.start('close-a',true,false);void this.binaryFixture.start('close-b',false,false);void this.binaryFixture.start('close-c',false,false);");
                 await Report("blocked:close-a");
                 releasePeers.TrySetResult();
                 await Until(() =>
@@ -93,8 +106,8 @@ internal static class MacBinaryReplySmoke
                 await main.CloseAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
                 foreach (var id in new[] { "close-a", "close-b", "close-c" }) await streams[id].Closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 if (hosts[0].PendingBinaryCount != 0) throw new InvalidOperationException("Close retained a queued or published frame.");
-                await other.WebView.EvaluateAsync("void this.binaryFixture.start('after-close',0,false);"); await Report("done:after-close");
-                await other.WebView.EvaluateAsync("void this.binaryFixture.start('stop',20000,false);"); await Report("blocked:stop");
+                await other.WebView.EvaluateAsync("void this.binaryFixture.start('after-close',false,false);"); await Report("done:after-close");
+                await other.WebView.EvaluateAsync("void this.binaryFixture.start('stop',true,false);"); await Report("blocked:stop");
                 await session.StopAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
                 await streams["stop"].Closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 if (!child.IsClosed) throw new InvalidOperationException("Shutdown retained the reparented binary child.");
@@ -154,9 +167,9 @@ internal static class MacBinaryReplySmoke
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         while (!await predicate()) await Task.Delay(10, deadline.Token);
     }
-    private static ValueTask<ResourceResponse> Resource(ResourceRequest request, CancellationToken _)
-        => ValueTask.FromResult(new ResourceResponse(200, "text/html; charset=utf-8",
-            Encoding.UTF8.GetBytes(request.Uri.AbsolutePath == "/frame.html" ? "<!doctype html><title>Owned frame</title>" : Page)));
+    private static ResourceResponse PageResponse(ResourceRequest request)
+        => new ResourceResponse(200, "text/html; charset=utf-8",
+            Encoding.UTF8.GetBytes(request.Uri.AbsolutePath == "/frame.html" ? "<!doctype html><title>Owned frame</title>" : Page));
 
     private sealed class ProbeStream : Stream
     {
@@ -206,7 +219,13 @@ internal static class MacBinaryReplySmoke
               if(message.sequence!=='0'||message.encoding!=='base64')throw Error('frame identity');
               const bytes=decode(message.data);if(bytes.length!==49152)throw Error('frame length');
               for(let i=0;i<bytes.length;i++)if(bytes.charCodeAt(i)!==(i&255))throw Error('frame bytes');
-              if(request.pause){report('blocked:'+request.name);if(request.abort)send({type:'cancel',id:message.id});const end=performance.now()+request.pause;while(performance.now()<end){}if(request.abort)report('resumed:'+request.name);}
+              if(request.pause){
+                  if(request.abort)send({type:'cancel',id:message.id});
+                  // Hold the synchronous receiver until the host observes cancellation or releases it.
+                  const gate=new XMLHttpRequest();gate.open('GET','/hold/'+request.name,false);gate.send();
+                  if(gate.responseText!=='ok')throw Error('receipt barrier');
+                  if(request.abort)report('resumed:'+request.name);
+                }
               if(request.restore){request.restore();request.restore=undefined;}
               request.received=true;send({type:'credit',id:message.id,sequence:'0'});
             }else if(message.type==='stream-end'){

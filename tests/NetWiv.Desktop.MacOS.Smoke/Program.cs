@@ -161,10 +161,10 @@ async ValueTask<ResourceResponse> Resource(ResourceRequest request, Cancellation
             <!doctype html><body><script>(root=>{
               root.globalThis={__NETWIV_DOCUMENT_NONCE__:root.__NETWIV_DOCUMENT_NONCE__,__NETWIV_DOCUMENT_ORIGIN__:'netwiv://app'};
               root.webkit.messageHandlers.netwiv.postMessage('__netwiv_document:'+root.__NETWIV_DOCUMENT_NONCE__);
-              setTimeout(()=>{
+              root.addEventListener('load',()=>{
               const image=new Image();image.src='netwiv://app/opaque-result?opaque='+(root.__NETWIV_DOCUMENT_ORIGIN__==='null'?1:0)+'&bridge='+(root.__NETWIV_DESKTOP__?1:0);
               document.body.append(image);
-            },200);})(this);</script>
+            },{once:true});})(this);</script>
             """), [new("Content-Security-Policy", "sandbox allow-scripts")]);
     if (request.Uri.AbsolutePath == "/hold")
     {
@@ -187,7 +187,6 @@ async ValueTask<ResourceResponse> Resource(ResourceRequest request, Cancellation
             """),
         "/second.html" => Page("""
             window.webkit.messageHandlers.netwiv.postMessage('__netwiv_document:__OLD_NONCE__');
-            await new Promise(resolve=>setTimeout(resolve,100));
             await invoke('report','second');
             """.Replace("__OLD_NONCE__", previousNonce, StringComparison.Ordinal)),
         "/frame.html" => "<script>window.webkit.messageHandlers.netwiv.postMessage(JSON.stringify({version:1,type:'invoke',id:'subframe',endpoint:'forbidden',args:true,epoch:'wrong',capability:'forged'}));</script>",

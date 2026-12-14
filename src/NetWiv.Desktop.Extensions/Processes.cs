@@ -158,7 +158,13 @@ public sealed class ProcessLease : IAsyncDisposable
     public async IAsyncEnumerable<ProcessOutput> ReadOutputAsync([EnumeratorCancellation] CancellationToken cancellation = default)
     {
         if (Interlocked.Exchange(ref reading, 1) != 0) throw new InvalidOperationException("A process output stream has one reader.");
-        try { await foreach (var item in output.Reader.ReadAllAsync(cancellation).ConfigureAwait(false)) yield return item; }
+        try
+        {
+            await foreach (var item in output.Reader.ReadAllAsync(cancellation).ConfigureAwait(false)) yield return item;
+            // The reader can resume from TryComplete before ObserveAsync returns.
+            // Do not treat normal EOF as an abandoned stream and cancel the lease.
+            await Completion.ConfigureAwait(false);
+        }
         finally { if (!Completion.IsCompleted) await DisposeAsync().ConfigureAwait(false); }
     }
 
@@ -168,8 +174,9 @@ public sealed class ProcessLease : IAsyncDisposable
         {
             await Task.WhenAll(PumpAsync(process.StandardOutput.BaseStream, ProcessOutputKind.StandardOutput),
                 PumpAsync(process.StandardError.BaseStream, ProcessOutputKind.StandardError), process.WaitForExitAsync(lifetime.Token)).ConfigureAwait(false);
+            var exitCode = process.ExitCode;
             output.Writer.TryComplete();
-            return process.ExitCode;
+            return exitCode;
         }
         catch (Exception error)
         {

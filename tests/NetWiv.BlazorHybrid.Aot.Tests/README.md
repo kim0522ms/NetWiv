@@ -160,7 +160,7 @@ component or interop support.
 The full form sample has additional upstream AOT diagnostics and a narrower
 tested binding contract; see [NativeAOT limits](../../docs/blazor-hybrid.md#experimental-nativeaot-limits).
 
-Microsoft packages are pinned to `8.0.32`, `9.0.21` or `10.0.13`, according to
+Microsoft packages are pinned to `8.0.32`, `9.0.21` or `10.0.16`, according to
 the consumer's target. Known upstream `IL2072`/`IL3050` diagnostics are allowed
 as visible warnings only in this experimental test project; other warnings
 remain errors. Adapted product source origins and MIT

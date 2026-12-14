@@ -6,7 +6,7 @@ internal static class FrameworkTests
     internal static Task MatchingTarget()
     {
 #if NET10_0_OR_GREATER
-        const string expected = "10.0.13";
+        const string expected = "10.0.16";
 #elif NET9_0_OR_GREATER
         const string expected = "9.0.21";
 #else

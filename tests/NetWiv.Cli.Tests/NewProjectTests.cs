@@ -192,7 +192,7 @@ internal static class NewProjectTests
             Check(new[] { "PublishAot", "PublishSingleFile", "UseAppHost" }
                 .All(property => browserValues[property]!.GetValue<string>() == "false"),
                 "Desktop publish properties changed the browser deployment graph.");
-            foreach (var (target, version) in new[] { ("net8.0", "8.0.32"), ("net9.0", "9.0.21"), ("net10.0", "10.0.13") })
+            foreach (var (target, version) in new[] { ("net8.0", "8.0.32"), ("net9.0", "9.0.21"), ("net10.0", "10.0.16") })
             {
                 using var selectionTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
                 var selection = await NetWiv.Build.Execution.ProcessRunner.RunAsync(new(

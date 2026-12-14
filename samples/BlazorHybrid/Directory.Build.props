@@ -5,7 +5,7 @@
     <TargetFramework>$(NetWivBlazorTargetFramework)</TargetFramework>
     <BlazorFrameworkVersion Condition="'$(TargetFramework)' == 'net8.0'">8.0.32</BlazorFrameworkVersion>
     <BlazorFrameworkVersion Condition="'$(TargetFramework)' == 'net9.0'">9.0.21</BlazorFrameworkVersion>
-    <BlazorFrameworkVersion Condition="'$(TargetFramework)' == 'net10.0'">10.0.13</BlazorFrameworkVersion>
+    <BlazorFrameworkVersion Condition="'$(TargetFramework)' == 'net10.0'">10.0.16</BlazorFrameworkVersion>
     <NetWivBlazorMode Condition="'$(NetWivBlazorMode)' == ''">Hybrid</NetWivBlazorMode>
   </PropertyGroup>
   <PropertyGroup Condition="Exists('$(MSBuildProjectDirectory)/HybridUiRegistration.cs') and '$(NetWivBindingsOnly)' != 'true'">

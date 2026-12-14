@@ -212,8 +212,10 @@ try
                     ("net8.0", ["-p:PublishAot=true"], "8.0.34"),
                     ("net8.0", ["-p:PublishAot=true", "-p:RuntimeFrameworkVersion=8.0.35"], "8.0.35"),
                     ("net8.0", ["-p:PublishAot=false"], ""),
-                    ("net9.0", ["-p:PublishAot=true"], project == consumer ? "" : "9.0.22"),
-                    ("net10.0", ["-p:PublishAot=true"], project == consumer ? "" : "10.0.14")
+                    ("net9.0", ["-p:PublishAot=true"], "9.0.23"),
+                    ("net10.0", ["-p:PublishAot=true"], "10.0.16"),
+                    ("net10.0", ["-p:PublishAot=true", "-p:RuntimeFrameworkVersion=10.0.17"], "10.0.17"),
+                    ("net10.0", ["-p:PublishAot=false"], "")
                 })
                 {
                     var result = await CaptureDotNetAsync(app, ["msbuild", project, "-nologo", "-getProperty:RuntimeFrameworkVersion",

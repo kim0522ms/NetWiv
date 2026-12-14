@@ -6,7 +6,7 @@ namespace NetWiv.Toolchain;
 
 internal static partial class DeveloperCommands
 {
-    private const string Commands = "init dev build bundle plugin permissions info completions icon mcp";
+    private const string Commands = "init dev build bundle audit plugin permissions info completions icon mcp";
 
     public static void Info(string directory, DesktopConfiguration? configuration = null)
     {

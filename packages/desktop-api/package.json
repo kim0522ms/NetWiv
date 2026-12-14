@@ -6,13 +6,16 @@
   "type": "module",
   "types": "./lib/index.d.ts",
   "exports": {
-    ".": { "types": "./lib/index.d.ts", "import": "./lib/index.js" }
+    ".": { "types": "./lib/index.d.ts", "import": "./lib/index.js" },
+    "./vite": { "types": "./vite.d.mts", "import": "./vite.mjs" }
   },
-  "files": ["lib", "LICENSE-APACHE", "README.md"],
+  "files": ["lib", "vite.mjs", "vite.d.mts", "LICENSE-APACHE", "README.md"],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test ../../tests/desktop-api/runtime.test.mjs ../../tests/desktop-api/streams.test.mjs ../../tests/desktop-api/uploads.test.mjs ../../tests/desktop-api/desktop.test.mjs ../../tests/desktop-api/extensions.test.mjs",
+    "test": "npm run build && node --test ../../tests/desktop-api/runtime.test.mjs ../../tests/desktop-api/streams.test.mjs ../../tests/desktop-api/uploads.test.mjs ../../tests/desktop-api/desktop.test.mjs ../../tests/desktop-api/extensions.test.mjs ../../tests/desktop-api/ipc.test.mjs",
     "prepack": "npm run build"
   },
+  "peerDependencies": { "typescript": ">=5.4" },
+  "peerDependenciesMeta": { "typescript": { "optional": true } },
   "devDependencies": { "typescript": "6.0.3" }
 }

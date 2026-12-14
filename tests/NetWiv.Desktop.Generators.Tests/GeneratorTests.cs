@@ -312,6 +312,9 @@ public sealed partial class GeneratorTests
         => Run(new CSharpParseOptions(LanguageVersion.CSharp12), source, modules);
 
     private static Result Run(CSharpParseOptions options, string source, params MetadataReference[] modules)
+        => RunWithSeed(options, source, null, modules);
+
+    private static Result RunWithSeed(CSharpParseOptions options, string source, string? seed, params MetadataReference[] modules)
     {
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Select(path => MetadataReference.CreateFromFile(path)).Cast<MetadataReference>().ToList();
@@ -320,6 +323,7 @@ public sealed partial class GeneratorTests
         var compilation = CSharpCompilation.Create("GeneratedConsumer", [CSharpSyntaxTree.ParseText(source, options)], references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new DesktopEndpointGenerator()).WithUpdatedParseOptions(options);
+        if (seed is not null) driver = driver.AddAdditionalTexts([new SeedText(seed)]);
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var generated, out var diagnostics);
         return new Result(generated, diagnostics, driver.GetRunResult().GeneratedTrees.Select(t => t.ToString()).ToArray());
     }

@@ -27,7 +27,10 @@ for (const project of projects) {
 const frontend = JSON.parse(await readFile(resolve(root, 'packages/desktop-api/package.json'), 'utf8'));
 assert.equal(frontend.name, '@netwiv/desktop');
 assert.deepEqual(frontend.dependencies ?? {}, {}, 'The desktop client must remain self-contained.');
-assert.deepEqual(frontend.peerDependencies ?? {}, {}, 'The desktop client must not acquire an implicit guest runtime.');
+assert.deepEqual(frontend.optionalDependencies ?? {}, {}, 'The desktop client must not install optional runtime packages.');
+// Only the Vite entry point needs the host project's TypeScript compiler.
+assert.deepEqual(frontend.peerDependencies, { typescript: '>=5.4' });
+assert.deepEqual(frontend.peerDependenciesMeta, { typescript: { optional: true } });
 
 // An optional published consumer directory verifies shipped filenames as well.
 // This supplements the restore graph; it is not an exhaustive binary import audit.

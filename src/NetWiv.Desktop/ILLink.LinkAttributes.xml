@@ -1,0 +1,10 @@
+<linker>
+  <assembly fullname="NetWiv.Desktop">
+    <type fullname="NetWiv.Desktop.EventPayloadAttribute" feature="Desktop.OpaqueIpc" featurevalue="true">
+      <attribute internal="RemoveAttributeInstances" />
+    </type>
+    <type fullname="NetWiv.Desktop.DesktopEndpointAttribute" feature="Desktop.OpaqueIpc" featurevalue="true">
+      <attribute internal="RemoveAttributeInstances" />
+    </type>
+  </assembly>
+</linker>

@@ -1,5 +1,27 @@
 # Desktop assets
 
+## Protected snapshots
+
+For release output, audit the final logical paths and bytes before calling
+`ProtectedAssetBundle.Write(output, files, key)`. Use a fresh random 32-byte
+key per build. The destination must be a new or truncated stream. Discard the
+output if writing fails. Each asset is Brotli-compressed and sealed with
+AES-256-GCM. The encrypted index authenticates the ordered payload, including
+the format version. Random nonces make repeated builds byte-distinct.
+
+`AssetBundle.FromProtectedBundle(bytes, key)` copies the encrypted payload
+and key, authenticates the snapshot, and applies the same path, header and
+uncompressed size limits as `FromFiles`. Each requested file is decrypted
+and decompressed once and retained for the snapshot lifetime. Budget for
+both the encrypted payload and the accessed plaintext. No plaintext files
+are written by this handler. Keep development reloads on `FromDirectory`.
+
+This discourages casual copying. A local user can recover a bundled key and
+observe plaintext in memory or the WebView. This format does not authenticate
+the publisher or protect secrets. Keep code signing and IPC authorization.
+
+## Directory snapshots
+
 `AssetBundle` serves snapshots of trusted application build output.
 Its local origin, CSP and size limits belong to the application. Single byte
 ranges use slices of that snapshot. `HEAD` has no response body.

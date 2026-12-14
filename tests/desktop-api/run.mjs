@@ -21,7 +21,8 @@ try {
   npm(['run', 'build'], source);
   run(process.execPath, ['--test', path.join(root, 'tests/desktop-api/runtime.test.mjs'),
     path.join(root, 'tests/desktop-api/streams.test.mjs'), path.join(root, 'tests/desktop-api/uploads.test.mjs'),
-    path.join(root, 'tests/desktop-api/desktop.test.mjs'), path.join(root, 'tests/desktop-api/extensions.test.mjs')], root);
+    path.join(root, 'tests/desktop-api/desktop.test.mjs'), path.join(root, 'tests/desktop-api/extensions.test.mjs'),
+    path.join(root, 'tests/desktop-api/ipc.test.mjs')], root);
   const [packed] = JSON.parse(npm(['pack', '--json', '--pack-destination', '.'], source));
   const tarball = path.join(source, packed.filename);
   try {
@@ -35,19 +36,12 @@ try {
   const manifest = JSON.parse(await readFile(path.join(source, 'package.json'), 'utf8'));
   assert.equal(manifest.dependencies, undefined);
   assert.deepEqual(Object.keys(manifest.devDependencies), ['typescript']);
-  await writeFile(path.join(temporary, 'package.json'), JSON.stringify({ private: true, type: 'module',
-    dependencies: { '@netwiv/desktop': 'file:./desktop.tgz' }, devDependencies: manifest.devDependencies }));
+  const consumer = { private: true, type: 'module', dependencies: { '@netwiv/desktop': 'file:./desktop.tgz' } };
+  await writeFile(path.join(temporary, 'package.json'), JSON.stringify(consumer));
   npm(['install', '--no-audit', '--no-fund'], temporary);
   npm(['ci', '--no-audit', '--no-fund'], temporary);
-  await copyFile(path.join(root, 'tests/desktop-api/public-types.ts'), path.join(temporary, 'public-types.ts'));
-  await copyFile(path.join(root, 'tests/desktop-api/extensions-types.ts'), path.join(temporary, 'extensions-types.ts'));
-  await copyFile(path.join(root, 'tests/desktop-api/desktop-types.ts'), path.join(temporary, 'desktop-types.ts'));
-  const compiler = path.join(temporary, 'node_modules/typescript/bin/tsc');
-  for (const [module, resolution] of [['NodeNext', 'NodeNext'], ['ESNext', 'Bundler']]) {
-    run(process.execPath, [compiler, '--strict', '--noEmit', '--module', module, '--moduleResolution', resolution,
-      '--target', 'ES2022', 'public-types.ts', 'extensions-types.ts', 'desktop-types.ts'], temporary);
-  }
   const modules = await readdir(path.join(temporary, 'node_modules'));
+  assert.ok(!modules.includes('typescript'));
   assert.ok(!modules.includes('@tauri-apps'));
   await writeFile(path.join(temporary, 'runtime.mjs'), `import assert from 'node:assert/strict';
 import { createDesktopClient, defineEndpoint } from '@netwiv/desktop';
@@ -66,6 +60,18 @@ await assert.rejects(import('@netwiv/desktop/lib/index.js'), { code: 'ERR_PACKAG
 await assert.rejects(import('@tauri-apps/api'), { code: 'ERR_MODULE_NOT_FOUND' });
 `);
   run(process.execPath, ['runtime.mjs'], temporary);
+
+  await writeFile(path.join(temporary, 'package.json'), JSON.stringify({ ...consumer, devDependencies: manifest.devDependencies }));
+  npm(['install', '--no-audit', '--no-fund'], temporary);
+  await copyFile(path.join(root, 'tests/desktop-api/public-types.ts'), path.join(temporary, 'public-types.ts'));
+  await copyFile(path.join(root, 'tests/desktop-api/extensions-types.ts'), path.join(temporary, 'extensions-types.ts'));
+  await copyFile(path.join(root, 'tests/desktop-api/desktop-types.ts'), path.join(temporary, 'desktop-types.ts'));
+  const compiler = path.join(temporary, 'node_modules/typescript/bin/tsc');
+  for (const [module, resolution] of [['NodeNext', 'NodeNext'], ['ESNext', 'Bundler']]) {
+    run(process.execPath, [compiler, '--strict', '--noEmit', '--module', module, '--moduleResolution', resolution,
+      '--target', 'ES2022', 'public-types.ts', 'extensions-types.ts', 'desktop-types.ts'], temporary);
+  }
+  run(process.execPath, ['--input-type=module', '-e', "import { netwivIpc } from '@netwiv/desktop/vite'"], temporary);
   console.log('PASS desktop SDK: runtime regressions, packed install, NodeNext/Bundler types, independent dependency graph');
 } finally {
   assert.equal(path.dirname(temporary), os.tmpdir());

@@ -63,7 +63,7 @@ NetWiv.Desktop.Generated.DesktopEndpoints.Register(builder.Endpoints);
 builder.Permissions.AllowLocal("greet");
 ```
 
-The starter ships with the JavaScript client. Change the argument in `wwwroot/app.js` to see a different greeting.
+The starter ships with the JavaScript client. If you use a bundler, import the same client from [`@netwiv/desktop`](packages/desktop-api/README.md). Change the argument in `wwwroot/app.js` to see a different greeting.
 
 ```js
 import { connectDesktopClient, defineEndpoint } from './netwiv-desktop.js';
@@ -174,4 +174,13 @@ No service-level agreement, response or resolution time, ongoing maintenance,
 security-update schedule or future release is promised by this project.
 Roadmaps and development priorities may change or be discontinued.
 
-Third-party components retain their original licenses and copyright notices. See [NOTICE](NOTICE) and [third-party notices](THIRD-PARTY-NOTICES.md).
+The TAURI framework and other third-party components retain their original licenses and
+copyright notices. See [NOTICE](NOTICE), [third-party notices](THIRD-PARTY-NOTICES.md)
+and the preserved [TAURI MIT license](licenses/Tauri-MIT.txt).
+
+---
+
+TAURI® is a trademark of The Tauri Programme within the Commons Conservancy.
+WRY and TAO are trademarks of The Tauri Programme within the Commons Conservancy.
+
+NetWiv is an independent project. Its framework, plugins and templates are not affiliated with, endorsed by, or officially approved by The Tauri Programme within the Commons Conservancy.

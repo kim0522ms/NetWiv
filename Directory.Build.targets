@@ -1,4 +1,8 @@
 <Project>
+  <!-- Keep the CodeView record in shipped engine assemblies independent of the build machine. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release' and '$(IsPackable)' != 'false' and $(MSBuildProjectName.StartsWith('NetWiv.Desktop'))">
+    <PathMap>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)'))=/_/,$(PathMap)</PathMap>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(PublishAot)' == 'true' and '$(RuntimeFrameworkVersion)' == ''">
     <!-- Keep repository AOT builds on patched servicing baselines.
          Project PublishAot settings are available here, after project evaluation. -->

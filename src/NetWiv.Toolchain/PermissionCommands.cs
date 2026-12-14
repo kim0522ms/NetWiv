@@ -39,7 +39,7 @@ public static class PermissionCommands
     public static string Compile(string json, string? contractJson = null)
     {
         var rules = Parse(json);
-        ValidateCatalog(rules, contractJson);
+        var members = ValidateCatalog(rules, contractJson);
         var source = new StringBuilder("// Generated explicit grants. Call ApplicationPermissions.Apply(builder.Permissions) before Build().\n")
             .AppendLine("namespace NetWiv.Desktop.Generated;")
             .AppendLine("public static class ApplicationPermissions\n{\n    public static void Apply(global::NetWiv.Desktop.EndpointPermissions permissions)\n    {")
@@ -47,7 +47,7 @@ public static class PermissionCommands
         foreach (var rule in rules)
         {
             source.Append("        permissions.").Append(rule.Effect == "allow" ? "Allow" : "Deny")
-                .Append(rule.Origin is null ? "Local(" : "Origin(").Append(Quote(rule.Endpoint));
+                .Append(rule.Origin is null ? "Local(" : "Origin(").Append(members is null ? Quote(rule.Endpoint) : "DesktopEndpoints.Commands.@" + members[rule.Endpoint]);
             if (rule.Origin is not null)
                 source.Append(", new global::System.Uri(").Append(Quote(rule.Origin.AbsoluteUri)).Append(", global::System.UriKind.Absolute)");
             source.AppendLine(");");
@@ -132,14 +132,29 @@ public static class PermissionCommands
         string.Equals(first.Scheme, second.Scheme, StringComparison.OrdinalIgnoreCase)
         && string.Equals(first.IdnHost, second.IdnHost, StringComparison.OrdinalIgnoreCase) && first.Port == second.Port;
 
-    private static void ValidateCatalog(Rule[] rules, string? json)
+    private static Dictionary<string, string>? ValidateCatalog(Rule[] rules, string? json)
     {
-        if (json is null) return;
+        if (json is null) return null;
         using var contract = Read(json);
         var root = contract.RootElement;
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("version", out var version)
-            || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number) || number != 1 || !root.TryGetProperty("endpoints", out var endpoints)
-            || endpoints.ValueKind != JsonValueKind.Array)
+            || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number) || number != 1)
+            throw new InvalidDataException("Expected a version 1 endpoint catalog.");
+        if (root.TryGetProperty("commandMembers", out var table) && table.ValueKind == JsonValueKind.Object)
+        {
+            var members = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var item in table.EnumerateObject())
+            {
+                if (item.Value.ValueKind != JsonValueKind.String || item.Value.GetString() is not { Length: > 0 } member ||
+                    char.IsAsciiDigit(member[0]) || member.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_') ||
+                    !members.TryAdd(item.Name, member))
+                    throw new InvalidDataException("Invalid generated permission reference.");
+            }
+            if (rules.Any(r => !members.ContainsKey(r.Endpoint)))
+                throw new InvalidDataException("Missing generated permission reference.");
+            return members;
+        }
+        if (!root.TryGetProperty("endpoints", out var endpoints) || endpoints.ValueKind != JsonValueKind.Array)
             throw new InvalidDataException("An endpoint catalog must be a generated frontend schema with version 1 and an endpoints array.");
         var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in endpoints.EnumerateArray())
@@ -151,6 +166,7 @@ public static class PermissionCommands
         }
         if (rules.Any(rule => !ids.Contains(rule.Endpoint)))
             throw new InvalidDataException("A permission rule names an endpoint missing from the supplied catalog.");
+        return null;
     }
 
     private static JsonDocument Read(string json)

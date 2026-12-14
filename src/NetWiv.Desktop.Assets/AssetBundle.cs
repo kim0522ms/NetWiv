@@ -34,7 +34,27 @@ public sealed partial class AssetBundle : IDevelopmentAssets
         ];
     }
 
-    public int Count => _files.Count;
+    private readonly FrozenDictionary<string, Lazy<AssetFile>>? _protectedFiles;
+
+    private AssetBundle(FrozenDictionary<string, Lazy<AssetFile>> files, AssetBundleOptions options)
+        : this(new Dictionary<string, AssetFile>(StringComparer.Ordinal), options) => _protectedFiles = files;
+
+    internal IEnumerable<AssetFile> ReadProtectedFiles()
+    {
+        if (_protectedFiles is null) throw new InvalidOperationException("Expected a protected asset bundle.");
+        foreach (var file in _protectedFiles.Values) yield return file.Value;
+    }
+
+    public int Count => _protectedFiles?.Count ?? _files.Count;
+
+    /// <summary>Authenticates a protected snapshot and materializes each asset on its first request.</summary>
+    public static AssetBundle FromProtectedBundle(ReadOnlyMemory<byte> bundle, ReadOnlySpan<byte> key,
+        AssetBundleOptions? options = null)
+    {
+        options ??= new();
+        Validate(options);
+        return new(ProtectedAssetBundle.Open(bundle, key, options), options);
+    }
 
     public static AssetBundle FromFiles(IEnumerable<AssetFile> files, AssetBundleOptions? options = null)
     {
@@ -166,7 +186,8 @@ public sealed partial class AssetBundle : IDevelopmentAssets
         if (!IsLocalOrigin(request.Uri)) return ValueTask.FromResult(Error(403));
         if (request.Method is not ("GET" or "HEAD")) return ValueTask.FromResult(Error(405));
         if (!TryRequestPath(request.Uri, out string? path)) return ValueTask.FromResult(Error(400));
-        if (!_files.TryGetValue(path, out AssetFile? file)) return ValueTask.FromResult(Error(404));
+        var file = _protectedFiles is null ? _files.GetValueOrDefault(path) : _protectedFiles.GetValueOrDefault(path)?.Value;
+        if (file is null) return ValueTask.FromResult(Error(404));
         // RFC 9110 section 14: only GET supports Range. Without a stored validator,
         // If-Range cannot match, so send the whole representation instead.
         if (request.Method == "GET" && request.Headers.Count > 0)
@@ -254,7 +275,7 @@ public sealed partial class AssetBundle : IDevelopmentAssets
         catch (ArgumentException) { return false; }
     }
 
-    private static void ValidatePath(string path)
+    internal static void ValidatePath(string path)
     {
         ArgumentNullException.ThrowIfNull(path);
         if (!ValidPath(path))
@@ -285,14 +306,14 @@ public sealed partial class AssetBundle : IDevelopmentAssets
         return attributes;
     }
 
-    private static void Validate(AssetBundleOptions options)
+    internal static void Validate(AssetBundleOptions options)
     {
         if (options.MaximumFileCount <= 0 || options.MaximumFileBytes <= 0 || options.MaximumTotalBytes <= 0)
             throw new ArgumentOutOfRangeException(nameof(options));
         ValidateHeader(options.ContentSecurityPolicy);
     }
 
-    private static void ValidateHeader(string value)
+    internal static void ValidateHeader(string value)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(value);
         if (value.Any(static c => c < 0x20 || c == 0x7f)) throw new ArgumentException("Header values must not contain control characters.");

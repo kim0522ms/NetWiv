@@ -2,6 +2,7 @@ using System.Text;
 using NetWiv.Desktop;
 using NetWiv.Desktop.Assets;
 
+await ProtectedAssetTests.Run();
 byte[] mutable = Encoding.UTF8.GetBytes("hello");
 AssetBundle bundle = AssetBundle.FromFiles([new("index.html", mutable), new("nested/한글.js", "export{}"u8.ToArray())]);
 mutable[0] = 0;

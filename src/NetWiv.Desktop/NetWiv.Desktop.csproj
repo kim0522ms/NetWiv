@@ -5,6 +5,7 @@
     <IsTrimmable>true</IsTrimmable>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="ILLink.LinkAttributes.xml" LogicalName="ILLink.LinkAttributes.xml" />
     <InternalsVisibleTo Include="NetWiv.Desktop.Tests" />
     <InternalsVisibleTo Include="NetWiv.Desktop.Protocol.Tests" />
     <InternalsVisibleTo Include="NetWiv.Desktop.Assets" />

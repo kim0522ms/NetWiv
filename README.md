@@ -5,108 +5,112 @@
   <img alt="NetWiv: Web frontends. C# backends. Native desktop apps." src="assets/brand/netwiv-banner-light.svg" width="100%">
 </picture>
 
-An independent .NET desktop framework using OS WebViews and an owned frontend SDK.
-
-[Development preview](docs/desktop-replacement-coverage.md) · [Performance comparisons](benchmarks/README.md) · [Getting started](docs/desktop-toolchain.md) · [License](#license)
+**Build desktop apps for Windows, Linux, and macOS with a web UI and a C# backend.**
 
 </div>
 
-NetWiv runs application code, IPC policy, window lifetimes and tooling in .NET.
-Windows uses Win32/WebView2, Linux uses GTK3/WebKitGTK 4.1, and macOS arm64 uses
-AppKit/WKWebView through a narrow Objective-C ABI. The default build, generated
-applications and package graph do not use Rust, Cargo, Tauri JavaScript or the
-retired `NetWiv.Core` runtime.
+NetWiv renders your interface in the system WebView. Your .NET code manages windows, handles files, and controls which operations the page can call.
 
-**This is a development preview, not a GA or complete platform-acceptance claim.**
-The independent implementation deliberately breaks the old C# API, frontend API,
-configuration and storage formats. Old profiles and Stronghold files are not
-opened or migrated automatically. Missing behavior never falls back to the old
-runtime. Consult the [fixed replacement inventory](docs/desktop-replacement-coverage.md)
-for implemented features, missing behavior and execution limits.
+[Quick start](https://netwiv.github.io/start/) · [Documentation](https://netwiv.github.io/guides/) · [Examples](https://github.com/NetWiv/netwiv-examples) · [Download 0.4.1](https://github.com/kim0522ms/NetWiv/releases/tag/v0.4.1) · [한국어 문서](https://netwiv.github.io/ko/start/)
 
-## Choose a toolchain
+**0.4.1 · Development preview** — [What’s new](https://netwiv.github.io/guides/changes/) · [Platform coverage](https://netwiv.github.io/guides/api-status/)
 
-| Project | Branch | Local .NET tool | Frontend SDK | New release tags |
-| --- | --- | --- | --- | --- |
-| NetWiv | `main` | `NetWiv.Toolchain` | `@netwiv/desktop` | `v*` |
-| NetWiv Classic (Rust adapter) | `maintenance/rust` | `NetWiv.Cli` | `@netwiv/api` | `classic-v*` |
+## Why NetWiv?
 
-New features ship on NetWiv. NetWiv Classic receives security fixes, major regression
-fixes and necessary OS or dependency updates. Existing Classic apps can keep
-their current packages. Moving to the .NET runtime requires porting the app.
+- **Keep your frontend.** Use plain HTML and JavaScript, connect a React, Vue, Svelte, or Angular build, or write the UI in C# with Blazor.
+- **Expose C# methods explicitly.** Declare endpoints, generate TypeScript contracts, and grant access to the pages that need them.
+- **Iterate in a running app.** Managed Hot Reload applies supported C# edits while the window stays open. Call the edited method again to see the result.
+- **Choose how to ship.** Include the .NET runtime by default, use an installed runtime, or compile a compatible app with NativeAOT. A minimal NativeAOT app measured **under 5 MB unpacked** on all three platforms.[^size]
 
-Both tools provide `netwiv`. Keep one tool in each project's local manifest.
-From the app root, run `dotnet tool restore` and `dotnet tool run netwiv -- dev`.
-See [package setup](docs/release-packages.md#use-a-verified-local-feed) for feed
-and version selection.
+## Run your first app
 
-## Quick start
+[Enter your project name and copy the setup commands or AI prompt →](https://netwiv.github.io/start/)
 
-Use the .NET 10 LTS SDK for new apps and the target platform’s WebView
-engine. Windows additionally needs WebView2 Runtime. Linux needs GTK3 and
-WebKitGTK 4.1 in a desktop session. NativeAOT publishing needs the platform C/C++
-compiler and linker. Maintainers building the macOS shim need Apple compiler tools.
+For a new app, install the **.NET 10 LTS SDK** and check the WebView requirements below. Download the [0.4.1 packages](https://github.com/kim0522ms/NetWiv/releases/tag/v0.4.1), [verify the checksums](https://netwiv.github.io/guides/release-packages/), and open a terminal in the parent directory of `packages`.
 
-New apps default to `net10.0`. The CLI accepts `--framework net8.0` or
-`--framework net9.0` for existing projects. Both targets have reached Microsoft
-end of support. The framework libraries still target `net8.0`.
-
-From this source checkout:
+In Bash or Zsh, set the package path with `feed="$(cd ./packages && pwd)"`. In PowerShell, use `$feed = (Resolve-Path './packages').Path`. Then run these commands in the same terminal.
 
 ```sh
-dotnet build NetWiv.sln -c Release
-dotnet run --project src/NetWiv.Toolchain -- init MyApp --framework-source .
-dotnet run --project src/NetWiv.Toolchain -- dev --directory MyApp
-dotnet run --project src/NetWiv.Toolchain -- build --directory MyApp --aot
+dotnet tool install NetWiv.Toolchain --tool-path ./tools --version 0.4.1 --add-source "$feed"
+./tools/netwiv init MyApp --framework net10.0 --version 0.4.1 --source "$feed" --yes
+cd MyApp
+dotnet tool restore
+dotnet tool run netwiv -- dev
 ```
 
-Managed `dev` enables [Hot Reload](docs/desktop-toolchain.md#개발-중-핫-리로드)
-by default. Use `--no-hot-reload` for full restarts or `--no-watch` to run once.
-Stop the development session with Ctrl+C before publishing.
+A desktop window opens and displays **Hello World**. Stop the development session with Ctrl+C, then run `dotnet tool run netwiv -- build` to publish locally.
 
-The starter contains an explicit C# endpoint, generated JSON/TypeScript contracts
-and local HTML/JavaScript assets. Application restore/build does not execute Node
-or Cargo. For React or another frontend build, configure its command and loopback
-development server explicitly; the old six-template generator is reference-only.
-For an existing frontend directory, use `init <directory> --integrate --assets dist`
-to add an isolated .NET host. `dev --aot` selects Debug NativeAOT development.
-See [integration and platform configuration](docs/desktop-toolchain.md#existing-frontend-integration-and-development).
+[Build from source](https://netwiv.github.io/guides/source/) · [Choose a frontend](https://netwiv.github.io/guides/choose/) · [Connect an existing app](https://netwiv.github.io/guides/integration/) · [Try Hot Reload](https://netwiv.github.io/guides/hot-reload/)
 
-The supported frontend entry point is [`@netwiv/desktop`](packages/desktop-api/README.md).
-Its client authenticates each native document and offers typed endpoints,
-cancellation and bounded response streams. Static C# registration uses
-[`NetWiv.Desktop.Generators`](src/NetWiv.Desktop.Generators/README.md).
-Existing `@netwiv/api` imports must be rewritten for the new contract.
+[Build NetWiv Notes in seven steps](https://netwiv.github.io/guides/notes-app/) or [compare the six frontend examples](https://github.com/NetWiv/netwiv-examples/tree/main/notes).
 
-For a local NuGet feed, use `scripts/pack-desktop.ps1 -Platform windows` (or the
-selected supported platform) and follow the [toolchain guide](docs/desktop-toolchain.md).
-No package publication is implied. `init --version <version> --source <feed>`
-creates package references and application-scoped NuGet sources for that feed.
-Installing the tool with `--add-source` does not configure app restore sources.
+## Call C# from JavaScript
 
-## Components and execution boundary
+The HTML starter declares a C# method and gives it the public name `greet`.
 
-| Component | Purpose |
-| --- | --- |
-| `NetWiv.Desktop` and platform backends | Typed windows, child WebViews, native dispatch, permissions and document lifetimes |
-| `NetWiv.Desktop.Assets` | Bounded immutable application assets and document-scoped file URLs |
-| `NetWiv.Desktop.Services` / `Extensions` / `Integration` | Explicit desktop services, static plugins, application integration and cooperative lifecycle |
-| `NetWiv.Desktop.Sdk` / `Generators` / `Bindings` | MSBuild assets, generated contracts and explicit guest operations |
-| `NetWiv.Toolchain` | Project creation, development, publish and platform packaging |
-| `NetWiv.Security.Vault` | New secret-storage format through the pinned libsodium C ABI |
-| `NetWiv.Desktop.Blazor` | Microsoft's managed Razor renderer, with NativeAOT and trimmed publishing explicitly unsupported |
+```csharp
+internal static class AppCommands
+{
+    [DesktopEndpoint("greet")]
+    public static string Greet(string name) => "Hello " + name;
+}
+```
 
-Windows x64 has focused native managed/NativeAOT and package-consumer checks.
-Linux x64 validation is platform-specific; X11 results do not establish physical
-Wayland acceptance. The new macOS arm64 shim requires native compilation and
-execution on an Apple host. Compilation of its C# wrapper or old runtime results
-does not establish new AppKit/WKWebView acceptance. macOS packages fail closed
-without the built arm64 shim. macOS x64 is not an official package target.
+The host registers the generated endpoints and grants the local page access to `greet`. Registration alone grants no access.
 
-Blazor's [standalone sample](samples/NetWiv.Desktop.BlazorApp) exercises real Razor
-components in the platform WebView. Its managed Windows smoke covers DOM input,
-JS interop, navigation, child authority denial and scope disposal. It does not
-establish Linux/macOS Blazor runtime acceptance.
+```csharp
+NetWiv.Desktop.Generated.DesktopEndpoints.Register(builder.Endpoints);
+builder.Permissions.AllowLocal("greet");
+```
+
+The starter ships with the JavaScript client. Change the argument in `wwwroot/app.js` to see a different greeting.
+
+```js
+import { connectDesktopClient, defineEndpoint } from './netwiv-desktop.js';
+
+const client = await connectDesktopClient({ timeoutMs: 10000 });
+const message = await client.invoke(defineEndpoint('greet'), 'Ada');
+console.log(message); // Hello Ada
+```
+
+[Endpoint guide](https://netwiv.github.io/guides/endpoints/) · [Permissions](https://netwiv.github.io/guides/permissions/) · [C# API](https://netwiv.github.io/api/) · [Frontend SDK](https://netwiv.github.io/frontend/)
+
+## Platforms and app size
+
+| Target | System WebView | Minimal app, unpacked[^size] |
+| --- | --- | ---: |
+| Windows x64 | WebView2 Runtime | 3.52 MB |
+| Linux x64 | GTK3 and WebKitGTK 4.1 on X11 or Wayland | 3.74 MB |
+| macOS 12+ arm64 | WKWebView | 4.46 MB |
+
+For NativeAOT, install the target platform’s native compiler and linker and publish with `dotnet tool run netwiv -- build --aot`. Blazor requires a managed build with trimming disabled. [Compare deployment options](https://netwiv.github.io/guides/deployment/).
+
+## Work with a coding agent
+
+Use [NetWiv Skills](https://github.com/NetWiv/skills) to give your agent the setup instructions and SDK conventions. Choose `netwiv-setup` to create or connect a project and `netwiv` to work on endpoints, permissions, and UI code.
+
+**Codex**
+
+```sh
+codex plugin marketplace add NetWiv/skills
+codex plugin add netwiv@netwiv
+```
+
+**Claude Code**
+
+```text
+/plugin marketplace add NetWiv/skills
+/plugin install netwiv@netwiv
+/reload-plugins
+```
+
+To inspect the project and generated contracts, [configure the MCP server](https://netwiv.github.io/guides/coding-agents/) with the app root as its working directory. For a package-based app, use `dotnet tool run netwiv -- mcp` as the stdio command.
+
+## Project resources
+
+[Release notes](https://netwiv.github.io/guides/changes/) · [Troubleshooting](https://netwiv.github.io/guides/troubleshooting/) · [Source and validation](docs/desktop-toolchain.md) · [Classic maintenance branch](https://github.com/kim0522ms/NetWiv/tree/maintenance/rust)
+
+[^size]: Measurements use a hand-written NetWiv 0.4.0 app at commit `2989ca5`, built with .NET 8 NativeAOT in Release mode with embedded HTML, size optimizations, invariant globalization, and no external plugins or UI framework. Figures include all unpacked app files, including the signed macOS bundle, and exclude the system WebView and installer. Each app opened a window and rendered HTML in a VM. 1 MB = 1,000,000 bytes. [Measurement details](https://netwiv.github.io/guides/app-size/).
 
 ## Development and validation
 
@@ -170,13 +174,4 @@ No service-level agreement, response or resolution time, ongoing maintenance,
 security-update schedule or future release is promised by this project.
 Roadmaps and development priorities may change or be discontinued.
 
-The TAURI framework and other third-party components retain their original licenses and
-copyright notices. See [NOTICE](NOTICE), [third-party notices](THIRD-PARTY-NOTICES.md)
-and the preserved [TAURI MIT license](licenses/Tauri-MIT.txt).
-
----
-
-TAURI® is a trademark of The Tauri Programme within the Commons Conservancy.
-WRY and TAO are trademarks of The Tauri Programme within the Commons Conservancy.
-
-NetWiv is an independent project. Its framework, plugins and templates are not affiliated with, endorsed by, or officially approved by The Tauri Programme within the Commons Conservancy.
+Third-party components retain their original licenses and copyright notices. See [NOTICE](NOTICE) and [third-party notices](THIRD-PARTY-NOTICES.md).

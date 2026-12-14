@@ -24,6 +24,7 @@ public sealed partial class WindowsDesktopBackend : IDesktopBackend
     private const uint WakeMessage = 0x8001;
     private readonly List<WindowsWindow> _windows = [];
     internal int OwnedWindowCount => _windows.Count;
+    internal IReadOnlyList<WindowsWindow> WindowsOnUiThread => _windows;
     internal int PendingBrowserPolicyCount => _windows.Count(window => window.IsWaitingForBrowserPolicy);
     private readonly List<Task> _creations = [];
     private readonly List<Task> _profileCleanup = [];

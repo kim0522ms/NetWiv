@@ -9,6 +9,10 @@ internal static class AllocationTests
     internal static readonly (string Name, Action Run)[] Cases =
     [
         ("owned serialized output preserves JSON bounds and exact decoded values", Serialization),
+        ("plain JSON string optimization preserves converters, escaping and errors", JsonDeliveryTests.StringContract),
+        ("JSON replies respect exact host, UTF8 lifetime and stale documents", JsonDeliveryTests.Delivery),
+        ("large JSON responses reserve the bounded queue before endpoint execution", JsonDeliveryTests.QueueBudget),
+        ("copied replies release admission before delayed worker continuations", JsonDeliveryTests.NativeReceipt),
         ("serialization failures and iterator disposal release output ownership", OutputOwnership),
         ("guarded fast evaluation binds exact host and preserves safe fallback", GuardedEvaluation),
         ("response strings survive subsequent serialization buffer reuse", ImmutableDelivery),
@@ -102,6 +106,10 @@ internal static class AllocationTests
     {
         foreach (var encoded in new[] { "", "Zg==", "Zh==", "Zm8=", "Zm9=", "Zm9v", "Z g==", "Zm8=\n", "====", "A===", "AA=A", "AA==AA==", "💥==", new string('A', 65536), new string('A', 65540) })
             Compare(encoded);
+        Compare("Zg==", "{\"data\":\"Zm8=\",\"data\":\"Zg==\"}");
+        Compare("Zm8=", "{\"data\" : \"\\u005am8=\"}");
+        Compare("Zh==", "{\"data\":\"Zg==\",\"data\":\"Zh==\"}");
+        Compare("////", "{\"data\":\"\\/\\/\\/\\/\"}");
         var random = new Random(2841);
         const string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/= \n-";
         for (var length = 1; length < 80; length++)
@@ -114,7 +122,7 @@ internal static class AllocationTests
                 Compare(new string(changed));
             }
         }
-        static void Compare(string encoded)
+        static void Compare(string encoded, string? envelope = null)
         {
             byte[]? expected = null;
             try
@@ -123,9 +131,18 @@ internal static class AllocationTests
                 if (encoded.Length <= 65536 && decoded.Length is > 0 and <= 49152 && Convert.ToBase64String(decoded) == encoded) expected = decoded;
             }
             catch (FormatException) { }
-            var accepted = UploadBody.TryDecodeChunk(encoded, out var actual);
+            envelope ??= "{\"data\":" + JsonSerializer.Serialize(encoded, TestJsonContext.Default.String) + "}";
+            using var document = JsonDocument.Parse(envelope);
+            using var upload = new UploadBody(_ => ValueTask.CompletedTask, () => { }, default);
+            Check(upload.Activate());
+            var accepted = upload.Item(0, document.RootElement.GetProperty("data"), envelope);
             Check(accepted == (expected is not null));
-            if (accepted) Check(actual.SequenceEqual(expected!));
+            if (accepted)
+            {
+                var actual = new byte[expected!.Length + 1];
+                Check(upload.ReadAsync(actual).GetAwaiter().GetResult() == expected.Length);
+                Check(actual.AsSpan(0, expected.Length).SequenceEqual(expected));
+            }
         }
     }
 

@@ -2,6 +2,7 @@ using System.Text;
 using System.Threading.Channels;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using NetWiv.Desktop;
 using NetWiv.Desktop.Bindings;
@@ -29,7 +30,9 @@ internal static class MacIpcChecks
             if (!reports.Writer.TryWrite(value)) throw new InvalidOperationException("Unexpected event report overflow.");
             return ValueTask.FromResult(value);
         });
-        foreach (var endpoint in new[] { "event-report", "desktop.app.info", "desktop.events.listen", "desktop.events.emit" }) builder.Permissions.AllowLocal(endpoint);
+        builder.Endpoints.Add("json-reply", MacIpcJson.Default.String, MacIpcJson.Default.MacRawReply,
+            (json, _, _) => ValueTask.FromResult(new MacRawReply(json)));
+        foreach (var endpoint in new[] { "event-report", "json-reply", "desktop.app.info", "desktop.events.listen", "desktop.events.emit" }) builder.Permissions.AllowLocal(endpoint);
         using var app = builder.Build();
         Task? work = null;
         app.Run(session => { work = CheckAsync(session); return new ValueTask(work); });
@@ -111,6 +114,15 @@ internal static class MacIpcChecks
             if (request.Uri.AbsolutePath == "/replacement.html") return ValueTask.FromResult(new ResourceResponse(200, "text/html", Encoding.UTF8.GetBytes(MacIpcCancellation.ReplacementPage)));
             if (request.Uri.AbsolutePath == "/frame.html") return ValueTask.FromResult(new ResourceResponse(200, "text/html", Encoding.UTF8.GetBytes(MacIpcCancellation.FramePage)));
             var body = request.Uri.AbsolutePath == "/event-after.html" ? "await report('child:after');" : """
+                if(name==='main'||name==='child'){
+                  const raw=wire=>client.invoke(defineEndpoint('json-reply'),wire);
+                  const literal="\"});this.unexpected=true;//'\\\r\n\0";
+                  if(await raw(JSON.stringify(literal))!==literal||actual.unexpected)throw Error('JSON string literal');
+                  const text=literal+'한국어\u2028\u2029'+'\\'.repeat(40000);
+                  const value=await raw('{"__proto__":false,"\\u005f_proto__":{"marker":17},"text":'+JSON.stringify(text)+'}');
+                  if(value.text!==text||!Object.prototype.hasOwnProperty.call(value,'__proto__')||value.__proto__.marker!==17||
+                    Object.getPrototypeOf(value)!==Object.prototype||actual.unexpected)throw Error('custom JSON reply');
+                }
                 const listeners=[];actual.eventFixture={api,client,createDesktopApi,report,listeners};
                 for(const scope of ['Window','WebView','App']){
                   const sub=api.events.listen('route',{scope});await sub.ready;listeners.push(sub);
@@ -302,6 +314,8 @@ internal sealed class MacIpcCancellation
             if(event.source!==parent||event.data?.kind!=='replay')return;
             const replay=JSON.parse(event.data.payload);replay.id='subframe-valid-authority';replay.args='subframe replay';
             webkit.messageHandlers.netwiv.postMessage(JSON.stringify(replay));
+            replay.id='large-subframe';replay.args='x'.repeat(65536);
+            webkit.messageHandlers.netwiv.postMessage(JSON.stringify(replay));
             parent.postMessage('replayed','*');
           });
           parent.postMessage('isolated','*');
@@ -310,6 +324,16 @@ internal sealed class MacIpcCancellation
         """;
 }
 
+[JsonConverter(typeof(MacRawReplyConverter))]
+internal sealed record MacRawReply(string Json);
+
+internal sealed class MacRawReplyConverter : JsonConverter<MacRawReply>
+{
+    public override MacRawReply Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) => throw new NotSupportedException();
+    public override void Write(Utf8JsonWriter writer, MacRawReply value, JsonSerializerOptions options) => writer.WriteRawValue(value.Json);
+}
+
+[JsonSerializable(typeof(MacRawReply))]
 [JsonSerializable(typeof(string))]
 internal partial class MacIpcJson : JsonSerializerContext;
 

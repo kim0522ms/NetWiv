@@ -63,6 +63,7 @@ internal static class UpdaterTests
                 new Uri("https://example.invalid/demo.AppImage"), 3, Convert.ToHexString(SHA256.HashData(new byte[] { 1, 2, 3 })));
             var signed = image.Sign(key);
             Expect<InvalidDataException>(() => (image with { Rid = "win-x64" }).Sign(key));
+            if (OperatingSystem.IsWindows()) VerifyWindowsRecovery(directory.FullName, key);
             if (OperatingSystem.IsLinux())
             {
                 VerifyLinuxRecovery(directory.FullName, key, image);
@@ -83,6 +84,56 @@ internal static class UpdaterTests
             }
         }
         finally { directory.Delete(true); }
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static void VerifyWindowsRecovery(string directory, ECDsa key)
+    {
+        // Use the test apphost as both installers. The worker copies the recovery EXE next to the package.
+        const string name = "NetWiv.Desktop.Tests";
+        var package = Path.Combine(directory, "setup.exe");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, name + ".exe"), package);
+        foreach (var file in new[] { name + ".dll", name + ".runtimeconfig.json", name + ".deps.json", "NetWiv.Desktop.dll" })
+            if (File.Exists(Path.Combine(AppContext.BaseDirectory, file)))
+                File.Copy(Path.Combine(AppContext.BaseDirectory, file), Path.Combine(directory, file));
+        var result = package + ".result";
+        var digest = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(package)));
+        var release = new UpdateRelease("receipt", "win-x64", new Version(3, 0, 0),
+            new Uri("https://example.invalid/setup.exe"), new FileInfo(package).Length, digest);
+        var installer = new DesktopUpdateInstaller(result, new Version(2, 0, 0), release, key.ExportSubjectPublicKeyInfoPem(), release.Sign(key));
+
+        // Model an inherited PowerShell 7 module that Windows PowerShell 5.1 cannot load.
+        const string utility = "Microsoft.PowerShell.Utility";
+        var module = Directory.CreateDirectory(Path.Combine(directory, utility));
+        File.WriteAllText(Path.Combine(module.FullName, utility + ".psd1"),
+            "@{ ModuleVersion='7.0'; PowerShellVersion='7.0'; FunctionsToExport=@('Get-FileHash') }");
+        foreach (var inherited in new[] { false, true })
+        {
+            Check("0", digest, digest, UpdateInstallationState.Installed, 0, "I");
+            Check("1", digest, digest, UpdateInstallationState.Recovered, 1, "IR");
+            Check("0", new string('0', 64), digest, UpdateInstallationState.Failed, null, "");
+            Check("1", digest, new string('0', 64), UpdateInstallationState.Failed, null, "");
+
+            void Check(string exit, string expected, string backup, UpdateInstallationState state, int? code, string calls)
+            {
+                DesktopUpdateInstaller.Write(result, new(release.Version, UpdateInstallationState.Installing));
+                File.WriteAllText(result + ".calls", "");
+                var start = installer.CreateWindowsWorker(package, package, false);
+                if (inherited) start.Environment["PSModulePath"] = directory;
+                else start.Environment.Remove("PSModulePath");
+                start.Environment["UPDATE_PARENT"] = "2147483647";
+                start.Environment["NETWIV_TEST_INSTALLER_EXIT"] = exit;
+                start.Environment["UPDATE_SHA"] = expected;
+                start.Environment["UPDATE_RECOVERY"] = package;
+                start.Environment["UPDATE_BACKUP_SHA"] = backup;
+                using var worker = System.Diagnostics.Process.Start(start) ?? throw new Exception("Worker did not start.");
+                if (!worker.WaitForExit(30000)) throw new TimeoutException("Windows update worker timed out.");
+                var actual = DesktopUpdateInstaller.Read(result);
+                if (worker.ExitCode != 0 || actual != new UpdateInstallation(release.Version, state, code) ||
+                    File.ReadAllText(result + ".calls") != calls)
+                    throw new Exception($"Windows update (inherited={inherited}) expected {state}/{calls}, got {actual}.");
+            }
+        }
     }
 
     private static void VerifyLinuxRecovery(string directory, ECDsa key, UpdateRelease template)

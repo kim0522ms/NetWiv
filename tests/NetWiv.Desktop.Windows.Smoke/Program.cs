@@ -156,7 +156,7 @@ internal static partial class Program
             (_, _, _) => ValueTask.FromResult(Volatile.Read(ref bufferedItems).ToString(System.Globalization.CultureInfo.InvariantCulture)));
         builder.Endpoints.AddBinary("outbound-bytes", SmokeJson.Default.String, (mode, _, _) =>
         {
-            byte[] bytes = mode == "empty" ? [] : new byte[1024 * 1024 + 137];
+            byte[] bytes = mode == "empty" ? [] : new byte[mode == "legacy" ? 3 : 1024 * 1024 + 137];
             for (int index = 0; index < bytes.Length; index++) bytes[index] = (byte)(index % 251);
             return ValueTask.FromResult<Stream>(new SmokeReadStream(bytes, () => { if (mode == "cancel") binaryCancelled.TrySetResult(); }));
         });
@@ -319,14 +319,38 @@ internal static partial class Program
             const produced=Number(await client.invoke(defineEndpoint('stream-count'),''));
             if(produced<1||produced>2)throw 'unbounded stream producer';
             await bounded.return();
+            // A pre-existing frontend omits the binaryBytes capability.
+            await new Promise((resolve,reject)=>{
+              const id='legacy"\\한글';
+              let received=false;
+              const unsubscribe=b.subscribe(m=>{
+                if(m.id!==id)return;
+                if(m.type==='stream-item')received=m.encoding==='base64'&&m.data==='AAEC';
+                else if(m.type==='stream-end'){
+                  unsubscribe();
+                  if(m.ok&&received)resolve();else reject('legacy base64 stream');
+                }
+              });
+              b.postMessage(JSON.stringify({type:'stream',version:1,id,endpoint:'outbound-bytes',args:'legacy',credits:2}));
+            });
             const binary=defineBinaryEndpoint('outbound-bytes');
-            let total=0,chunks=0;
+            const roundTrips=Promise.all(Array.from({length:8},async (_,i)=>{
+              const text='🍓한글\\\u0000'.repeat(i===0?15200:2048)+i;
+              if(await client.invoke(defineEndpoint('large.echo'),text)!==text)throw 'concurrent shared JSON replies';
+            }));
+            let total=0,chunks=0,firstChunk,transport;
+            const unsubscribe=b.subscribe(m=>{if(m.type==='stream-item'&&m.encoding)transport=m.encoding;});
             for await(const chunk of client.binary(binary,'full',{bufferSize:2})){
               if(!(chunk instanceof Uint8Array)||chunk.length>49152)throw 'binary chunk bound';
               for(let index=0;index<chunk.length;index++)if(chunk[index]!==((total+index)%251))throw 'binary bytes';
+              firstChunk??=chunk;
               total+=chunk.length;chunks++;
             }
+            unsubscribe();
+            await roundTrips;
             if(total!==1048713||chunks<2)throw 'binary total';
+            if(typeof globalThis.__NETWIV_TAKE_REPLY__==='function'&&transport!=='bytes')throw 'shared transport not used';
+            if(firstChunk.some((value,i)=>value!==i%251))throw 'retained chunk was overwritten';
             for await(const chunk of client.binary(binary,'empty'))throw 'empty binary';
             const cancelledBinary=client.binary(binary,'cancel',{bufferSize:2});
             await cancelledBinary.next();await cancelledBinary.return();
@@ -359,6 +383,8 @@ internal static partial class Program
           const client = await connectDesktopClient();
           let stale=false;
           b.subscribe(m=>{if(m.id==='old') stale=true;});
+          const secret='fresh-document'.repeat(4096);
+          if(await client.invoke(defineEndpoint('large.echo'),secret)!==secret)throw 'new buffer after navigation';
           await client.invoke(defineEndpoint('report'),'second');
           await new Promise(r=>setTimeout(r,500));
           await client.invoke(defineEndpoint('report'),stale?'stale document result':'done');

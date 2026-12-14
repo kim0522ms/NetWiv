@@ -13,7 +13,13 @@ internal sealed class StreamCredit(int capacity, SemaphoreSlim documentBudget) :
     internal async ValueTask TakeAsync(CancellationToken cancellation)
     {
         await available.WaitAsync(cancellation).ConfigureAwait(false);
-        await documentBudget.WaitAsync(cancellation).ConfigureAwait(false);
+        try { await documentBudget.WaitAsync(cancellation).ConfigureAwait(false); }
+        catch
+        {
+            // Cancelling the second wait must not consume the stream's own permit.
+            available.Release();
+            throw;
+        }
         lock (gate)
         {
             if (revoked) { documentBudget.Release(); throw new OperationCanceledException(); }

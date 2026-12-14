@@ -35,17 +35,32 @@ internal sealed partial class DocumentSession
             {
                 var body = await binary(args, request.Upload, context, request.Token).ConfigureAwait(false);
                 await using var owned = ReferenceEquals(body, request.Upload) ? null : body;
-                var buffer = new byte[BinaryChunkBytes];
-                using var delivery = new BinaryDeliveryBuffer(request.BinaryPrefix, request.DocumentNonce, request.DocumentLifetime,
-                    request.Epoch, request.Id, request.Token);
-                while (true)
+                using var delivery = new BinaryDeliveryBuffer(request.DeliveryPrefix + request.StreamPrefix, request.DocumentNonce, request.DocumentLifetime,
+                    request.Epoch, request.Id, request.Token, request.BinaryBytes);
+                byte[]? buffer = null;
+                try
                 {
-                    await credit.TakeAsync(request.Token).ConfigureAwait(false);
-                    var count = await body.ReadAsync(buffer, request.Token).ConfigureAwait(false);
-                    request.Token.ThrowIfCancellationRequested();
-                    if (count == 0) break;
-                    var sequence = credit.Produced();
-                    await SendBinaryAsync(request, delivery, sequence, buffer.AsMemory(0, count)).ConfigureAwait(false);
+                    while (true)
+                    {
+                        await credit.TakeAsync(request.Token).ConfigureAwait(false);
+                        if (buffer is null)
+                        {
+                            buffer = ArrayPool<byte>.Shared.Rent(BinaryChunkBytes);
+                            // The application stream must never see data from a previous renter.
+                            buffer.AsSpan().Clear();
+                        }
+                        var chunk = buffer.AsMemory(0, BinaryChunkBytes);
+                        var count = await body.ReadAsync(chunk, request.Token).ConfigureAwait(false);
+                        request.Token.ThrowIfCancellationRequested();
+                        if (count == 0) break;
+                        var sequence = credit.Produced();
+                        await SendBinaryAsync(request, delivery, sequence, chunk[..count]).ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    // Both producer reads and native borrows must finish before the rental can be reused.
+                    if (buffer is not null) ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
                 }
             }
             else
@@ -55,14 +70,9 @@ internal sealed partial class DocumentSession
                 {
                     await credit.TakeAsync(request.Token).ConfigureAwait(false);
                     if (!await iterator.MoveNextAsync().ConfigureAwait(false)) break;
-                    string script;
-                    using (var value = iterator.Current)
-                    {
-                        var sequence = credit.Produced();
-                        script = PayloadScript(request.DeliveryPrefix + "{\"type\":\"stream-item\",\"version\":1,"
-                            + request.JsonIdentity + ",\"sequence\":\"" + sequence.ToString(CultureInfo.InvariantCulture) + "\",\"value\":", value);
-                    }
-                    await SendScriptAsync(request.Epoch, request.DocumentNonce, script).ConfigureAwait(false);
+                    var sequence = credit.Produced();
+                    var prefix = string.Create(CultureInfo.InvariantCulture, $"{request.StreamPrefix}{sequence}\",\"value\":");
+                    await SendJsonAsync(request, prefix, iterator.Current).ConfigureAwait(false);
                 }
             }
         }
@@ -77,14 +87,14 @@ internal sealed partial class DocumentSession
         {
             error = request.Failure ?? error;
             total = credit.Count;
-            deliver = epoch == request.Epoch && pending.TryGetValue(request.Id, out var current) && ReferenceEquals(current, request);
-            if (deliver) pending.Remove(request.Id);
+            deliver = epoch == request.Epoch && RemovePending(request);
         }
         request.Dispose();
         if (deliver) await SendAsync(request.Epoch, StreamEnd(request.Id, request.Epoch, total, error)).ConfigureAwait(false);
     }
 
-    private async Task SendBinaryAsync(Request request, BinaryDeliveryBuffer delivery, long sequence, ReadOnlyMemory<byte> bytes)
+    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
+    private async ValueTask SendBinaryAsync(Request request, BinaryDeliveryBuffer delivery, long sequence, ReadOnlyMemory<byte> bytes)
     {
         lock (gate) { if (epoch != request.Epoch || documentNonce != request.DocumentNonce) return; }
         try { await window.DeliverBinaryAsync(request.Epoch, request.DocumentNonce, delivery, sequence, bytes).ConfigureAwait(false); }

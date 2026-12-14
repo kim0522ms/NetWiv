@@ -42,7 +42,7 @@ internal partial interface IExecuteScriptCompletedHandler
 internal partial interface IWebMessageReceivedHandler
 {
     [PreserveSig]
-    int Invoke(nint sender, [MarshalUsing(typeof(UniqueComInterfaceMarshaller<ICoreWebView2WebMessageReceivedEventArgs>))] ICoreWebView2WebMessageReceivedEventArgs args);
+    int Invoke(nint sender, nint args);
 }
 
 [GeneratedComInterface, Guid("AB00B74C-15F1-4646-80E8-E76341D25D71")]

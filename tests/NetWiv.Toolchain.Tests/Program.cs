@@ -712,6 +712,16 @@ try
             PrepareDesktopPackageFixture(app, host, assetsDirectory);
             if (whiteLabel)
             {
+                // Keep the engine version attribute reachable even when NativeAOT trims unused metadata.
+                var entry = Path.Combine(host, "Program.cs");
+                var source = File.ReadAllText(entry);
+                const string builder = "var builder = DesktopApplication.CreateBuilder(backend);";
+                Assert(source.Contains(builder, StringComparison.Ordinal));
+                File.WriteAllText(entry, source.Replace(builder, $$"""
+                    var version = System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(DesktopApplication).Assembly);
+                            if (version?.InformationalVersion != {{JsonSerializer.Serialize(packageVersion)}}) throw new InvalidOperationException("Unexpected engine version.");
+                            {{builder}}
+                    """, StringComparison.Ordinal));
                 var configuration = Path.Combine(app, "netwiv.conf.json");
                 var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(configuration))!;
                 json["deployment"]!["whiteLabel"] = true;

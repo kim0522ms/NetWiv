@@ -84,22 +84,35 @@ export class DesktopStream {
         try {
             if (this.binary) {
                 const data = message.data;
-                if (message.encoding !== 'base64' || typeof data !== 'string' || !data.length || data.length > 65536 ||
-                    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(data))
-                    throw new Error();
-                const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-                if ((data.endsWith('==') && (alphabet.indexOf(data[data.length - 3]) & 15) !== 0) ||
-                    (data.endsWith('=') && !data.endsWith('==') && (alphabet.indexOf(data[data.length - 2]) & 3) !== 0))
-                    throw new Error();
-                const fromBase64 = Uint8Array.fromBase64;
-                if (fromBase64)
-                    value = fromBase64(data, { lastChunkHandling: 'strict' });
+                if (message.encoding === 'bytes') {
+                    if (!(data instanceof Uint8Array) || !data.length || data.length > 49152)
+                        throw new Error();
+                    value = data;
+                }
                 else {
-                    const decoded = atob(data);
-                    const bytes = new Uint8Array(decoded.length);
-                    for (let index = 0; index < bytes.length; index++)
-                        bytes[index] = decoded.charCodeAt(index);
-                    value = bytes;
+                    if (message.encoding !== 'base64' || typeof data !== 'string' || !data.length || data.length > 65536 ||
+                        data.length % 4 !== 0)
+                        throw new Error();
+                    // Full chunks need only one scan. Padding is legal only at the end with zero unused bits.
+                    const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
+                    const symbols = data.length - padding;
+                    if (data.search(/[^A-Za-z0-9+/]/) !== (padding ? symbols : -1))
+                        throw new Error();
+                    if (padding) {
+                        const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+                        if (alphabet.indexOf(data[symbols - 1]) & (padding === 2 ? 15 : 3))
+                            throw new Error();
+                    }
+                    const fromBase64 = Uint8Array.fromBase64;
+                    if (fromBase64)
+                        value = fromBase64(data, { lastChunkHandling: 'strict' });
+                    else {
+                        const decoded = atob(data);
+                        const bytes = new Uint8Array(decoded.length);
+                        for (let index = 0; index < bytes.length; index++)
+                            bytes[index] = decoded.charCodeAt(index);
+                        value = bytes;
+                    }
                 }
             }
             else {

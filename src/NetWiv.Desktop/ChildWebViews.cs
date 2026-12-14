@@ -3,24 +3,37 @@ namespace NetWiv.Desktop;
 public sealed partial class DesktopWindow
 {
     private readonly object childrenGate = new();
-    private readonly HashSet<DesktopWebView> children = [];
+    private HashSet<DesktopWebView>? children;
     public IReadOnlyList<DesktopWebView> WebViews
     {
-        get { lock (childrenGate) return new[] { WebView }.Concat(children.Where(child => ReferenceEquals(child.Parent, this))).ToArray(); }
+        get
+        {
+            lock (childrenGate)
+            {
+                if (children is not { Count: > 0 }) return new[] { WebView };
+                // A child can be reserved here before reparenting commits.
+                var result = new DesktopWebView[children.Count + 1];
+                result[0] = WebView;
+                var count = 1;
+                foreach (var child in children)
+                    if (ReferenceEquals(child.Parent, this)) result[count++] = child;
+                return count == result.Length ? result : result[..count];
+            }
+        }
     }
     internal void ReserveChild(DesktopWebView view)
     {
         lock (childrenGate)
         {
             if (IsClosed) throw new ObjectDisposedException(nameof(DesktopWindow));
-            children.Add(view);
+            (children ??= []).Add(view);
         }
     }
-    internal void RemoveChild(DesktopWebView view) { lock (childrenGate) children.Remove(view); }
+    internal void RemoveChild(DesktopWebView view) { lock (childrenGate) children?.Remove(view); }
     private async Task CloseChildrenAsync()
     {
         DesktopWebView[] snapshot;
-        lock (childrenGate) snapshot = children.ToArray();
+        lock (childrenGate) snapshot = children?.ToArray() ?? [];
         List<Exception>? errors = null;
         foreach (var child in snapshot)
         {
@@ -32,7 +45,7 @@ public sealed partial class DesktopWindow
     private void InvalidateChildren()
     {
         DesktopWebView[] snapshot;
-        lock (childrenGate) snapshot = children.ToArray();
+        lock (childrenGate) snapshot = children?.ToArray() ?? [];
         foreach (var child in snapshot) child.NativeParentClosed();
     }
 
@@ -104,8 +117,9 @@ public sealed partial class DesktopSession
         lock (gate)
         {
             if (childViews.TryGetValue(id, out var child)) return child;
-            var primary = windows.Values.FirstOrDefault(window => window.WebViewId == id);
-            return primary?.WebView ?? throw new KeyNotFoundException("The WebView does not exist.");
+            foreach (var window in windows.Values)
+                if (window.WebViewId == id) return window.WebView;
+            throw new KeyNotFoundException("The WebView does not exist.");
         }
     }
     public IWebViewHost GetWebViewHost(string id) => GetWebView(id).Host;

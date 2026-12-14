@@ -31,6 +31,7 @@ public sealed class GuardedBinaryDocumentChunk
         this.bytes = bytes;
         RequestCancellation = requestCancellation;
     }
+    internal bool BinaryBytes { get; init; }
     public string DocumentNonce { get; }
     public string DocumentEpoch { get; }
     public string RequestId { get; }

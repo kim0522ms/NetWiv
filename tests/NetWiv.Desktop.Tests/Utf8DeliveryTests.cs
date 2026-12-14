@@ -11,6 +11,8 @@ internal static class Utf8DeliveryTests
     internal static readonly (string Name, Action Run)[] Cases =
     [
         ("UTF8 binary frames exactly match guarded string fallback", EncodingEquivalence),
+        ("UTF8 scratch grows on demand and clears short tails", ScratchGrowth),
+        ("UTF8 JSON item delivery preserves escaping, credit and borrow lifetime", JsonItems),
         ("UTF8 native completion owns stable storage through success error and cancellation", BorrowLifetime),
         ("UTF8 primary and child delivery reject stale epochs and bind exact hosts", DocumentTargets),
         ("UTF8 revocation releases idle scratch and waits for active native borrows", Revocation),
@@ -39,6 +41,53 @@ internal static class Utf8DeliveryTests
         using var oversizedPrefix = new BinaryDeliveryBuffer(Prefix(new string('n', 20000), "id", "epoch"), new string('n', 20000));
         oversizedPrefix.DeliverAsync(large, 0, new byte[] { 1 }).GetAwaiter().GetResult();
         Check(large.Borrows.Count == 0 && large.Frames.Count == 1, "An oversized prefix must use the existing string fallback.");
+    }
+
+    private static void ScratchGrowth()
+    {
+        var host = new Utf8Host { Immediate = true };
+        using var delivery = new BinaryDeliveryBuffer(Prefix("nonce", "id", "epoch"), "nonce");
+        foreach (var count in new[] { 1, 3000, 49152, 1 })
+        {
+            var bytes = new byte[count]; new Random(841).NextBytes(bytes);
+            delivery.DeliverAsync(host, count, bytes).GetAwaiter().GetResult();
+            Check(host.Frames.Last() == delivery.CreateString(count, bytes), "Growing a frame must preserve exact contents.");
+            Check(host.Borrows.Last().Storage.All(value => value == 0), "Released scratch must contain no bytes from earlier frames.");
+        }
+        Check(host.Borrows.First().Storage.Length < 4096 && host.Borrows[2].Storage.Length < 80 * 1024
+            && ReferenceEquals(host.Borrows[2].Storage, host.Borrows[3].Storage), "Tiny replies must not preallocate a maximum frame or shrink a reusable one.");
+    }
+
+    private static void JsonItems()
+    {
+        using var fixture = new DeliveryFixture(false);
+        const string id = "item\0\"\\\u00e9";
+        fixture.Endpoints.AddStream("bytes", TestJsonContext.Default.String, TestJsonContext.Default.String,
+            (string _, EndpointContext _, CancellationToken _) => Items());
+        fixture.Permissions.AllowLocal("bytes");
+        fixture.Send(id);
+        fixture.Until(() => fixture.Host.Borrows.Count == 1);
+        var first = fixture.Host.Borrows.Single();
+        var frame = Parse(Encoding.UTF8.GetString(first.Script.Script.Span));
+        Check(frame.GetProperty("id").GetString() == id && frame.GetProperty("value").GetString() == id
+            && frame.GetProperty("sequence").GetString() == "0", "UTF8 item payload and escaped identity must survive transport.");
+        fixture.Send(id, "credit", "0"); fixture.Ui.Drain();
+        Check(fixture.Host.Borrows.Count == 1, "A guest credit must not advance an active UTF8 borrow.");
+        first.Completion.SetResult();
+        fixture.Until(() => fixture.Host.Borrows.Count == 2);
+        Throws<ObjectDisposedException>(() => _ = first.Script.Script);
+        var second = fixture.Host.Borrows.Last();
+        Check(Parse(Encoding.UTF8.GetString(second.Script.Script.Span)).GetProperty("sequence").GetString() == "1", "Expected sequential delivery.");
+        second.Completion.SetResult();
+        fixture.Until(() => fixture.Host.Frames.Any(script => script.Contains("\"type\":\"stream-end\"", StringComparison.Ordinal)));
+        Throws<ObjectDisposedException>(() => _ = second.Script.Script);
+
+        static async IAsyncEnumerable<string> Items()
+        {
+            yield return id;
+            await Task.Yield();
+            yield return "next";
+        }
     }
 
     private static void BorrowLifetime()

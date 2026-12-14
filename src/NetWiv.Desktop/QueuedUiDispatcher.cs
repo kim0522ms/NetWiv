@@ -35,6 +35,14 @@ public sealed class QueuedUiDispatcher : IUiDispatcher, INativeMessageFilterSour
     public bool IsAdmissionOpen { get { lock (gate) return admissionClosed is null && stopped is null; } }
     public bool CheckAccess() => Environment.CurrentManagedThreadId == ownerThread;
 
+    // A native continuation can stay in this dispatcher turn only when it cannot
+    // overtake queued work (notably a child reparent) or bypass lease validation.
+    internal bool CanContinueOnUiThread()
+    {
+        if (!CheckAccess() || !draining || UiExecutionContext.Current is not null) return false;
+        lock (gate) return queue.Count == 0 && admissionClosed is null && stopped is null;
+    }
+
     public void Post(Action work)
     {
         ArgumentNullException.ThrowIfNull(work);
@@ -93,9 +101,8 @@ public sealed class QueuedUiDispatcher : IUiDispatcher, INativeMessageFilterSour
         {
             for (var count = 0; count < drainBudget; count++)
             {
-                Work? work;
-                lock (gate) work = queue.Count == 0 ? null : queue.Dequeue();
-                if (work is null) break;
+                Work work;
+                lock (gate) { if (!queue.TryDequeue(out work)) break; }
                 try
                 {
                     using var scope = UiExecutionContext.Enter(work.Lease, work.System);
@@ -163,5 +170,5 @@ public sealed class QueuedUiDispatcher : IUiDispatcher, INativeMessageFilterSour
         catch { /* Never propagate an exception across an OS wake/callback boundary. */ }
     }
 
-    private sealed record Work(Action Execute, Action<Exception> Reject, UiExecutionLease? Lease, bool System);
+    private readonly record struct Work(Action Execute, Action<Exception> Reject, UiExecutionLease? Lease, bool System);
 }

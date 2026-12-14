@@ -32,22 +32,13 @@ internal sealed partial class DocumentSession
         catch (EndpointRequestDeniedException) { error = "permission_denied"; }
         catch (PayloadTooLargeException) { error = "message_too_large"; }
         catch { error = "endpoint_failed"; }
-        bool deliver;
-        lock (gate)
-        {
-            error = request.Failure ?? error;
-            deliver = epoch == request.Epoch && pending.TryGetValue(request.Id, out var current) && ReferenceEquals(current, request);
-            if (deliver) pending.Remove(request.Id);
-        }
-        request.Dispose();
-        if (deliver) await SendResultAsync(request, value, error).ConfigureAwait(false);
-        else value?.Dispose();
+        await FinishResultAsync(request, value, error).ConfigureAwait(false);
     }
 
     private async ValueTask StartUploadAsync(Request request)
     {
         if (!request.Upload!.Activate()) throw new OperationCanceledException();
-        await SendAsync(request.Epoch, UploadControl("upload-ready", request, null)).ConfigureAwait(false);
+        await SendAsync(request.Epoch, UploadControl(request, null)).ConfigureAwait(false);
         ValidateRequest(request);
     }
 
@@ -58,10 +49,12 @@ internal sealed partial class DocumentSession
             if (epoch != request.Epoch || !pending.TryGetValue(request.Id, out var current) || !ReferenceEquals(current, request)
                 || request.Token.IsCancellationRequested) return;
         }
-        await SendAsync(request.Epoch, UploadControl("upload-credit", request, sequence)).ConfigureAwait(false);
+        await SendAsync(request.Epoch, UploadControl(request, sequence)).ConfigureAwait(false);
     }
 
-    private static string UploadControl(string type, Request request, long? sequence)
-        => "{\"type\":" + Quote(type) + ",\"version\":1,\"id\":" + Quote(request.Id) + ",\"epoch\":" + Quote(request.Epoch)
-            + (sequence is null ? ",\"credits\":1}" : ",\"sequence\":" + Quote(sequence.Value.ToString(CultureInfo.InvariantCulture)) + "}");
+    private static string UploadControl(Request request, long? sequence)
+        => sequence is null
+            ? "{\"type\":\"upload-ready\",\"version\":1," + request.JsonIdentity + ",\"credits\":1}"
+            : string.Create(CultureInfo.InvariantCulture,
+                $"{{\"type\":\"upload-credit\",\"version\":1,{request.JsonIdentity},\"sequence\":\"{sequence.Value}\"}}");
 }

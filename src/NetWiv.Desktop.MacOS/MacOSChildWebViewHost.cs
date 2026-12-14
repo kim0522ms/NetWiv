@@ -95,7 +95,7 @@ internal sealed partial class MacOSWindowHost
             if (refreshCompletion is not null) throw new InvalidOperationException("A WK document refresh is already pending.");
             var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             refreshCompletion = completion;
-            OnMessage(HandshakePrefix + reparentNonce, _committed.AbsoluteUri, true);
+            OnMessage(HandshakePrefix + reparentNonce, _committed, true);
             return (Owner: (TaskCompletionSource?)completion, Generation: _documentGeneration);
         }).ConfigureAwait(false);
         if (refresh.Owner is null) return;
@@ -143,7 +143,7 @@ internal sealed partial class MacOSWindowHost
 }
 
 internal sealed class MacOSChildWebViewHost(MacOSWindowHost parent, MacOSWindowHost view) : IChildWebViewHost, IWebViewFeaturesHost,
-    IWebViewBrowsingDataHost, IWebViewAppearanceHost, IWebViewPrintHost, IWebViewInputHost, IGuardedBinaryDocumentHost
+    IWebViewBrowsingDataHost, IWebViewAppearanceHost, IWebViewPrintHost, IWebViewInputHost, IGuardedBinaryDocumentHost, IJsonDocumentHost
 {
     internal MacOSWindowHost CurrentParent { get; set; } = parent;
     public IWindowHost Parent => CurrentParent;
@@ -153,6 +153,9 @@ internal sealed class MacOSChildWebViewHost(MacOSWindowHost parent, MacOSWindowH
     public ValueTask EvaluateAsync(string script) => view.EvaluateAsync(script);
     public ValueTask EvaluateDocumentAsync(string expectedDocumentNonce, string script) => view.EvaluateDocumentAsync(expectedDocumentNonce, script);
     public ValueTask EvaluateDocumentAsync(GuardedDocumentScript script) => view.EvaluateGuardedDocumentAsync(script, this);
+    public bool AcceptsJson(int utf8ByteCount) => view.AcceptsJson(utf8ByteCount);
+    public ValueTask DeliverJsonAsync(string epoch, string nonce, string prefix, SerializedJson value) =>
+        view.DeliverJsonAsync(epoch, nonce, prefix, value, this);
     public ValueTask DeliverBinaryAsync(GuardedBinaryDocumentChunk chunk) => view.DeliverBinaryAsync(chunk, this);
     public ValueTask SetBoundsAsync(LogicalRect bounds) => view.SetChildBoundsAsync(bounds);
     public ValueTask SetVisibleAsync(bool visible) => view.SetChildVisibleAsync(visible);

@@ -813,7 +813,8 @@ Run(true, false, async (backend, services) =>
     }
     Check(backend.EventItems > before, "Tray menu activation never reached its bounded item-ID stream.");
     await backend.Activate("main");
-    await Until(() => owner.Disposed && owner.Tray.PointerHandlers == 0);
+    await owner.DisposalFinished.WaitAsync(TimeSpan.FromSeconds(5));
+    Check(owner.Disposed && owner.Tray.PointerHandlers == 0, "Navigation retained a tray pointer handler.");
 }, serviceFeatures: true);
 Run(true, false, async (backend, services) =>
 {
@@ -1068,7 +1069,7 @@ Run(true, false, async (backend, services) =>
         && owner.Driver.Attachments.Single().Placement == MenuPlacement.Application, "A configured application menu did not reach native placement.");
     Check(!(await backend.Invoke("other", "desktop.menu.attachApplication", Resource(token))).GetProperty("ok").GetBoolean(), "An application menu source grant or opaque owner crossed documents.");
     await backend.Activate("main");
-    await Until(() => owner.Disposed && owner.Driver.Attachments.Count == 0);
+    await owner.DisposalFinished.WaitAsync(TimeSpan.FromSeconds(5));
     Check(owner.Disposed && owner.Driver.Attachments.Count == 0, "Navigation retained a document-owned application menu.");
 }, applicationMenu: true);
 Console.WriteLine("PASS application menu placement requires explicit source authority and detaches on navigation");
@@ -1096,7 +1097,7 @@ Run(true, false, async (backend, services) =>
         Check((await backend.Invoke("main", "desktop.menu.setItems", prefix + "\"items\":[{\"id\":\"reused\",\"text\":\"Current\"}]}")).GetProperty("ok").GetBoolean()
             && owner.Menus.RetainedNodeCount == 1, "Repeated menu replacement accumulated retired nodes or a lifetime mutation cap.");
     await backend.Activate("main");
-    await Until(() => owner.Disposed && owner.Menus.RetainedNodeCount == 0);
+    await owner.DisposalFinished.WaitAsync(TimeSpan.FromSeconds(5));
     Check(owner.Disposed && owner.Menus.RetainedNodeCount == 0, "Navigation retained structural menu owners.");
 });
 Console.WriteLine("PASS menu insert/remove/reorder/replacement enforce ownership, native rollback and bounded live graphs");
@@ -1133,7 +1134,7 @@ Run(true, false, async (backend, services) =>
     Check((await backend.Invoke("main", "desktop.menu.setItems", replace)).GetProperty("ok").GetBoolean() && owner.Menus.RetainedNodeCount == 1, "Closed popup references could not be reclaimed on retry.");
     await backend.Invoke("main", "desktop.menu.popup", Resource(token));
     await backend.Activate("main");
-    await Until(() => driver.PopupClosed && owner.Menus.RetainedNodeCount == 0 && owner.Menus.NativeReferenceCount == 0);
+    await owner.DisposalFinished.WaitAsync(TimeSpan.FromSeconds(5));
     Check(driver.PopupClosed && owner.Menus.RetainedNodeCount == 0 && owner.Menus.NativeReferenceCount == 0, "Navigation failed to close native popup pins and both graphs.");
 });
 Console.WriteLine("PASS popup-pinned retirement stays bounded and stale native identities cannot activate replacement IDs");
@@ -1158,7 +1159,7 @@ Run(true, false, async (backend, services) =>
         && owner.Tray.Menu is null && owner.Menus.RetainedNodeCount == 0 && owner.Menus.NativeReferenceCount == 0, "Removing a tray menu retained a native graph pin.");
     Check((await backend.Invoke("main", "desktop.tray.setMenu", replacement)).GetProperty("ok").GetBoolean(), "An empty tray could not receive a new graph.");
     await backend.Activate("main");
-    await Until(() => owner.Disposed && owner.Menus.RetainedNodeCount == 0 && owner.Menus.NativeReferenceCount == 0);
+    await owner.DisposalFinished.WaitAsync(TimeSpan.FromSeconds(5));
     Check(owner.Disposed && owner.Menus.RetainedNodeCount == 0 && owner.Menus.NativeReferenceCount == 0, "Navigation retained a replaced tray graph.");
 }, serviceFeatures: true);
 Console.WriteLine("PASS tray graphs replace, detach and recover transactionally without lifetime node accumulation");
@@ -1196,7 +1197,8 @@ Run(true, false, async (backend, services) =>
     await backend.Invoke("main", "desktop.resource.close", Resource(first));
     Check((await backend.Invoke("main", "desktop.menu.attachApplication", Resource(second))).GetProperty("ok").GetBoolean(), "Closing a menu retained its global attachment claim.");
     await backend.Activate("main");
-    await Until(() => services.All(service => service.Disposed));
+    await Task.WhenAll(services.Select(service => service.DisposalFinished)).WaitAsync(TimeSpan.FromSeconds(5));
+    Check(services.All(service => service.Disposed), "Navigation retained a menu service.");
     var third = (await backend.Invoke("main", "desktop.menu.create", "{\"items\":[{\"id\":\"third\"}]}" )).GetProperty("value").GetProperty("token").GetString()!;
     Check((await backend.Invoke("main", "desktop.menu.attachApplication", Resource(third))).GetProperty("ok").GetBoolean(), "Navigation retained a stale application attachment claim.");
 }, applicationMenu: true);
@@ -1475,7 +1477,7 @@ Run(true, false, async (backend, services) =>
     }
     finally { nativeCleanup.TrySetResult(); }
     await closing.Completion.WaitAsync(TimeSpan.FromSeconds(5));
-    await Until(() => owner.AsyncDisposalFinished);
+    await owner.DisposalFinished.WaitAsync(TimeSpan.FromSeconds(5));
     Check(owner.Disposed && owner.Driver.PresentedAbout is null && owner.Menus.NativeReferenceCount == 0, "Cleanup completion preceded actual native About payload release.");
     await AllocateImage(backend, 4);
     Check(!(await backend.Invoke("main", "desktop.resource.close", Resource(token))).GetProperty("ok").GetBoolean()
@@ -2104,7 +2106,10 @@ sealed class FakeServices : IDesktopServices
     public TaskCompletionSource? DisposalGate { get; init; }
     public Exception? DisposalFailure { get; init; }
     public bool AsyncDisposalStarted { get; private set; }
-    public bool AsyncDisposalFinished { get; private set; }
+    // Disposed is set before the UI thread clears the menu dictionaries. Readers must wait for teardown.
+    private readonly TaskCompletionSource disposalFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public Task DisposalFinished => disposalFinished.Task;
+    public bool AsyncDisposalFinished => DisposalFinished.IsCompleted;
     private Task? disposalCompletion;
     public void Dispose()
     {
@@ -2123,7 +2128,7 @@ sealed class FakeServices : IDesktopServices
             else await dispatcher.InvokeSystemAsync(() => { Dispose(); return true; }).ConfigureAwait(false);
             if (DisposalFailure is { } failure) throw failure;
         }
-        finally { AsyncDisposalFinished = true; }
+        finally { disposalFinished.TrySetResult(); }
     }
 }
 

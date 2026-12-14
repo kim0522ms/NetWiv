@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -9,7 +10,7 @@ using NetWiv.Desktop.Windows.WebView2;
 
 namespace NetWiv.Desktop.Windows;
 
-internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INativeWindowHandle
+internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INativeWindowHandle, IGuardedBinaryDocumentHost, IJsonDocumentHost
 {
     private const uint Style = 0x00CF0000;
     private static readonly ConcurrentDictionary<nint, WindowsWindow> Windows = new();
@@ -97,10 +98,14 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
                 if (affinity != 0x11) throw new NotSupportedException("Capture exclusion was not applied.");
             }
             if (_parent is null) InitializeWindowNative(); else LayoutChild(_childBounds);
-            var environmentReady = new TaskCompletionSource<ICoreWebView2Environment>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _environmentHandler = new EnvironmentCompletedHandler((error, environment) => Complete(environmentReady, error, environment));
-            NativeMethods.Check(WebView2Loader.CreateCoreWebView2EnvironmentWithOptions(null, profile, _environmentOptions, _environmentHandler));
-            _environment = await environmentReady.Task;
+            _environment = AcquireProfileEnvironment();
+            if (_environment is null)
+            {
+                var environmentReady = new TaskCompletionSource<ICoreWebView2Environment>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _environmentHandler = new EnvironmentCompletedHandler((error, environment) => Complete(environmentReady, error, environment));
+                NativeMethods.Check(WebView2Loader.CreateCoreWebView2EnvironmentWithOptions(null, profile, _environmentOptions, _environmentHandler));
+                _environment = await environmentReady.Task;
+            }
             execution.Validate();
             _environmentHandler = null;
             if (_closed) { Release(_environment); _environment = null; }
@@ -164,7 +169,7 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
             NativeMethods.Check(_webView.AddNewWindowRequested(_newWindowHandler, out _newWindowToken));
             var scriptReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _scriptHandler = new AddScriptCompletedHandler((error, _) => { if (error < 0) scriptReady.TrySetException(Marshal.GetExceptionForHR(error)!); else scriptReady.TrySetResult(); return 0; });
-            NativeMethods.Check(_webView.AddScriptToExecuteOnDocumentCreated(DocumentStartScript, _scriptHandler));
+            NativeMethods.Check(_webView.AddScriptToExecuteOnDocumentCreated(SupportsSharedReplies ? DocumentStartWithReplies : DocumentStartScript, _scriptHandler));
             await scriptReady.Task;
             execution.Validate();
             _scriptHandler = null;
@@ -197,6 +202,8 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
         return 0;
     }
 
+    private static readonly string DocumentStartWithReplies = DocumentStartScript + SharedReplyScript;
+
     private const string DocumentStartScript = """
         (() => {
           const host = this;
@@ -206,8 +213,8 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
           Object.defineProperty(host, '__NETWIV_DOCUMENT_NONCE__', {value: nonce});
           Object.defineProperty(host, '__NETWIV_DOCUMENT_ORIGIN__', {value: host.origin});
           const webview = host.chrome.webview;
-          const post = (json, file) => file === undefined ? webview.postMessage(JSON.parse(json))
-            : webview.postMessageWithAdditionalObjects(JSON.parse(json), [file]);
+          const post = (json, file, message = JSON.parse(json)) => file === undefined ? webview.postMessage(message)
+            : webview.postMessageWithAdditionalObjects(message, [file]);
           post.supportsFileObjects = typeof webview.postMessageWithAdditionalObjects === 'function';
           Object.defineProperty(host, '__NETWIV_NATIVE_POST__', {value: Object.freeze(post)});
           host.chrome.webview.postMessage({__netwivDocumentReady: true});
@@ -259,37 +266,92 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
         });
     }, args);
 
-    private int OnMessage(nint sender, ICoreWebView2WebMessageReceivedEventArgs args) => Guard(() =>
+    private int OnMessage(nint sender, nint args)
     {
-        if (_closed || _backend.IsStopping) return;
-        NativeMethods.Check(args.GetSource(out nint sourcePointer));
+        try { ReceiveMessage(args); }
+        catch (JsonException) { } // Ignore malformed or excessively nested control messages as at admission.
+        catch (Exception error) { _backend.Fail(error); }
+        return 0;
+    }
+
+    // The callback borrows ICoreWebView2WebMessageReceivedEventArgs for this stack frame.
+    // Slots 3 and 4 return CoTaskMem strings. A full COM projection is needed only for files.
+    private unsafe void ReceiveMessage(nint args)
+    {
+        if (_closed || _backend.IsStopping || !_contentLoaded || _source is null) return;
+        var slots = *(nint**)args;
+        nint sourcePointer = 0, jsonPointer = 0;
+        NativeMethods.Check(((delegate* unmanaged[Stdcall]<nint, nint*, int>)slots[3])(args, &sourcePointer));
         Uri? source;
-        try { Uri.TryCreate(Marshal.PtrToStringUni(sourcePointer), UriKind.Absolute, out source); }
-        finally { Marshal.FreeCoTaskMem(sourcePointer); }
-        NativeMethods.Check(args.GetWebMessageAsJson(out nint jsonPointer));
-        string json;
-        try { json = Marshal.PtrToStringUni(jsonPointer) ?? "null"; }
-        finally { Marshal.FreeCoTaskMem(jsonPointer); }
-        if (_closed || !_contentLoaded || source is null || _source is null || !SameOrigin(source, _source)) return;
-        using JsonDocument document = JsonDocument.Parse(json);
-        if (document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("__netwivDocumentReady", out _))
+        try
         {
-            long sequence = _sequence;
-            // Read the nonce from the actual current main document; a queued guest envelope cannot choose it.
-            _backend.Dispatcher.PostSystem(() => ReadDocumentNonce(sequence, source));
-            return;
+            var url = MemoryMarshal.CreateReadOnlySpanFromNullTerminated((char*)sourcePointer);
+            if (url.SequenceEqual(_source.AbsoluteUri)) source = _source;
+            else if (!Uri.TryCreate(url.ToString(), UriKind.Absolute, out source) || !SameOrigin(source, _source)) return;
         }
+        finally { Marshal.FreeCoTaskMem(sourcePointer); }
+        NativeMethods.Check(((delegate* unmanaged[Stdcall]<nint, nint*, int>)slots[4])(args, &jsonPointer));
+        if (jsonPointer == 0) return;
+        using var message = new WebMessageText(jsonPointer);
+        ReadOnlyMemory<char> json = message.Memory;
         long capturedSequence = _sequence;
-        var filePath = document.RootElement.ValueKind == JsonValueKind.Object &&
-            document.RootElement.TryGetProperty("endpoint", out var endpoint) && endpoint.ValueKind == JsonValueKind.String &&
-            endpoint.ValueEquals("desktop.webview.getFilePath"u8) ? ReadBrowserFilePath(args) : null;
-        _backend.Dispatcher.PostSystem(() =>
+        string? filePath = null;
+        // Normal messages are parsed once at admission. Only document control messages
+        // and attached file requests need inspection while these event args are live.
+        if (json.Span.Contains("__netwiv", StringComparison.Ordinal) || json.Span.Contains("desktop.webview.getFilePath", StringComparison.Ordinal))
         {
-            using var execution = UiExecutionContext.Suppress();
-            if (!_closed && !_backend.IsStopping && capturedSequence == _sequence && _activatedNonce is not null)
-                _callbacks.MessageReceived(new NativeWebMessage(json, source, NativeFrameKind.MainFrame) { BrowserFilePath = filePath });
-        });
-    }, args);
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return;
+            // White-label publishing rewrites managed string literals together with
+            // the bootstrap script. UTF-8 data blobs do not participate in that pass.
+            if (root.TryGetProperty("__netwivBufferReady", out var ticket))
+            {
+                _replies?.Confirm(root, ticket);
+                return;
+            }
+            if (root.TryGetProperty("__netwivDocumentReady", out _))
+            {
+                // A queued guest envelope cannot choose the actual main document nonce.
+                _backend.Dispatcher.PostSystem(() => ReadDocumentNonce(capturedSequence, source));
+                return;
+            }
+            if (root.TryGetProperty("endpoint"u8, out var endpoint) && endpoint.ValueKind == JsonValueKind.String &&
+                endpoint.ValueEquals("desktop.webview.getFilePath"u8))
+            {
+                var attached = UniqueComInterfaceMarshaller<ICoreWebView2WebMessageReceivedEventArgs>.ConvertToManaged((void*)args);
+                try { if (attached is not null) filePath = ReadBrowserFilePath(attached); }
+                finally { Release(attached); }
+            }
+        }
+        // Receive only validates/queues work. Endpoint execution remains on the guarded
+        // dispatcher, outside the WebView2 callback.
+        if (!_closed && !_backend.IsStopping && capturedSequence == _sequence && _activatedNonce is not null)
+        {
+            if (_callbacks.BorrowedMessageReceived is { } receive) receive(json, source, NativeFrameKind.MainFrame, filePath);
+            else _callbacks.MessageReceived(new NativeWebMessage(json.ToString(), source, NativeFrameKind.MainFrame) { BrowserFilePath = filePath });
+        }
+    }
+
+    // WebView2 gives the caller ownership of this UTF-16 allocation. Wrapping it
+    // for JsonDocument.Parse avoids a second, large managed UTF-16 copy.
+    private sealed unsafe class WebMessageText(nint pointer) : MemoryManager<char>
+    {
+        private readonly int length = MemoryMarshal.CreateReadOnlySpanFromNullTerminated((char*)pointer).Length;
+        private nint address = pointer;
+        public override Span<char> GetSpan()
+        {
+            ObjectDisposedException.ThrowIf(address == 0, this);
+            return new Span<char>((void*)address, length);
+        }
+        public override MemoryHandle Pin(int elementIndex = 0)
+        {
+            if ((uint)elementIndex > (uint)GetSpan().Length) throw new ArgumentOutOfRangeException(nameof(elementIndex));
+            return new MemoryHandle((char*)address + elementIndex);
+        }
+        public override void Unpin() { }
+        protected override void Dispose(bool disposing) => Marshal.FreeCoTaskMem(Interlocked.Exchange(ref address, 0));
+    }
 
     private void ReadDocumentNonce(long sequence, Uri source)
     {
@@ -331,6 +393,7 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
         _committedSource = source;
         if (activation.IsDeferred) { _activatedNonce = null; return; }
         _activatedNonce = nonce;
+        _activatedEpoch = activation.Epoch;
         NativeMethods.Check(_webView!.ExecuteScript($"if(this.__NETWIV_DOCUMENT_NONCE__ === '{nonce}'){{{activation.BootstrapScript}\n}}", null));
     }
 
@@ -356,6 +419,10 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
         var previous = _resourceLifetime;
         if (!_closed) _resourceLifetime = new();
         _ = CancelResourceHandlersAsync(previous);
+        _activatedEpoch = null;
+        var replies = _replies;
+        _replies = null;
+        replies?.Dispose();
         _sequence++; _contentLoaded = false; _activatedNonce = null; _callbacks.InvalidateDocument(); RevokeCompositionInput();
     }
 
@@ -518,7 +585,10 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
     private ValueTask EvaluateGuardedDocumentAsync(GuardedDocumentScript script, IWebViewHost target)
     {
         script.ValidateTarget(target);
-        return OnUi(() => NativeMethods.Check(_webView!.ExecuteScript(script.Script, null)));
+        if (!_backend.Dispatcher.CheckAccess()) return OnUi(() => NativeMethods.Check(_webView!.ExecuteScript(script.Script, null)));
+        ThrowIfClosed();
+        NativeMethods.Check(_webView!.ExecuteScript(script.Script, null));
+        return ValueTask.CompletedTask;
     }
     public async ValueTask EvaluateAsync(string script)
     {
@@ -671,6 +741,23 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
         }
     }
 
+    // ReserveProfile has already checked policy compatibility. Only borrow from a live
+    // controller on this STA, never across backends or for an ephemeral profile. The COM
+    // getter returns an independent reference, so either window can close first.
+    private ICoreWebView2Environment? AcquireProfileEnvironment()
+    {
+        if (_reservedProfile is null || _environmentOptions is not null) return null;
+        var windows = _backend.WindowsOnUiThread;
+        for (int i = 0; i < windows.Count; i++)
+        {
+            var owner = windows[i];
+            if (!owner._creationCompleted || owner._closed || owner._reservedProfile != _reservedProfile ||
+                owner._webView is not IWebView13 view) continue;
+            if (view.GetEnvironment(out var environment) >= 0 && environment is not null) return environment;
+        }
+        return null;
+    }
+
     private string ResolveProfile()
     {
         BrowserContextOptions? context = _webOptions.Context;
@@ -714,6 +801,7 @@ internal sealed partial class WindowsWindow : IWindowHost, IWebViewHost, INative
 
     private static string BrowserArguments(BrowserContextOptions? context)
     {
+        if (context?.Proxy is null && context?.AdditionalBrowserArguments is not { Count: > 0 }) return "";
         var arguments = new List<string>(context?.AdditionalBrowserArguments ?? Array.Empty<string>());
         if (context?.Proxy is { } proxy)
         {

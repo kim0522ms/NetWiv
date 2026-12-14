@@ -15,7 +15,7 @@ internal partial interface IWebView13 : ICoreWebView2
     [PreserveSig] int AddDOMContentLoaded(nint handler, out EventRegistrationToken token);
     [PreserveSig] int RemoveDOMContentLoaded(EventRegistrationToken token);
     [PreserveSig] int GetCookieManager(out nint manager);
-    [PreserveSig] int GetEnvironment(out nint environment);
+    [PreserveSig] int GetEnvironment([MarshalUsing(typeof(UniqueComInterfaceMarshaller<ICoreWebView2Environment>))] out ICoreWebView2Environment? environment);
     [PreserveSig] int TrySuspend(nint handler);
     [PreserveSig] int Resume();
     [PreserveSig] int GetIsSuspended(out int value);

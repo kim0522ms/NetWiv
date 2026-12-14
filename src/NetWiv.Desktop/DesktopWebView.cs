@@ -4,11 +4,16 @@ public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
 {
     private DesktopWindow parent;
     private readonly DocumentSession document;
-    private readonly TaskCompletionSource<IChildWebViewHost> hostReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly SemaphoreSlim ownership = new(1, 1);
-    private readonly CancellationTokenSource lifetime = new();
-    private readonly object closeGate = new();
-    private Task? closing;
+    // Primary views use the host and lifetime of the window and cannot be reparented.
+    private sealed class ChildState
+    {
+        internal readonly TaskCompletionSource<IChildWebViewHost> Host = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly SemaphoreSlim Ownership = new(1, 1);
+        internal readonly CancellationTokenSource Lifetime = new();
+        internal Task? Closing;
+    }
+    private readonly ChildState? childState;
+    private ChildState Child => childState ?? throw new InvalidOperationException("A child WebView is required.");
     private int closed;
     private long ownershipGeneration;
     private int ownershipParentPublished;
@@ -25,12 +30,14 @@ public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
     {
         this.parent = parent;
         Id = id;
-        Lifetime = lifetime.Token;
+        childState = new();
+        Lifetime = childState.Lifetime.Token;
         document = new DocumentSession(this, endpoints, permissions);
         Callbacks = new WebViewCallbacks
         {
             CommitDocument = CommitChildDocument,
             MessageReceived = message => { using var scope = UiExecutionContext.Suppress(); document.Receive(message); },
+            BorrowedMessageReceived = document.ReceiveBorrowed,
             InvalidateDocument = () =>
             {
                 using var scope = UiExecutionContext.Suppress();
@@ -75,12 +82,12 @@ public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
         }
         return document.Commit(uri, nonce, features);
     }
-    public IWebViewHost Host => IsPrimary ? Parent.Host.WebView : hostReady.Task.IsCompletedSuccessfully ? hostReady.Task.Result
+    public IWebViewHost Host => IsPrimary ? Parent.Host.WebView : Child.Host.Task.IsCompletedSuccessfully ? Child.Host.Task.Result
         : throw new InvalidOperationException("The native WebView is not ready.");
     public IUiDispatcher Dispatcher => Parent.Dispatcher;
     internal WebViewCallbacks Callbacks { get; } = null!;
-    internal void Attach(IChildWebViewHost host) => hostReady.TrySetResult(host);
-    internal void CreationFailed(Exception error) { document.Invalidate(); hostReady.TrySetException(error); }
+    internal void Attach(IChildWebViewHost host) => Child.Host.TrySetResult(host);
+    internal void CreationFailed(Exception error) { document.Invalidate(); Child.Host.TrySetException(error); }
     public bool IsDocumentCurrent(string epoch) => !IsClosed && document.IsCurrent(epoch);
     string IDocumentOwner.WindowId => Parent.Id;
     string IDocumentOwner.WebViewId => Id;
@@ -93,7 +100,7 @@ public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
     }
 
     private async ValueTask<IWebViewHost> ReadyAsync() => IsPrimary
-        ? (await Parent.HostReady.ConfigureAwait(false)).WebView : await hostReady.Task.ConfigureAwait(false);
+        ? (await Parent.HostReady.ConfigureAwait(false)).WebView : await Child.Host.Task.ConfigureAwait(false);
     internal ValueTask<IWebViewHost> WaitForHostAsync() => ReadyAsync();
 
     public ValueTask NavigateAsync(Uri destination, CancellationToken beforeAdmission = default)
@@ -191,7 +198,7 @@ public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
         FeatureValidation.Rect(bounds);
         if (IsPrimary) throw new NotSupportedException("The primary WebView cannot be reparented.");
         if (!ReferenceEquals(Parent.Session, destination.Session)) throw new ArgumentException("Reparenting requires the same desktop session.", nameof(destination));
-        await ownership.WaitAsync(beforeAdmission).ConfigureAwait(false);
+        await Child.Ownership.WaitAsync(beforeAdmission).ConfigureAwait(false);
         var source = Parent;
         var reserved = false;
         var invalidated = false;
@@ -207,7 +214,7 @@ public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
             }
             destination.ReserveChild(this);
             reserved = true;
-            var host = nativeHost = await hostReady.Task.ConfigureAwait(false);
+            var host = nativeHost = await Child.Host.Task.ConfigureAwait(false);
             var target = await destination.HostReady.ConfigureAwait(false);
             var operation = await Dispatcher.InvokeAsync(() =>
             {
@@ -280,7 +287,7 @@ public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
         finally
         {
             if (invalidated) EndInputTransition();
-            ownership.Release();
+            Child.Ownership.Release();
         }
     }
 
@@ -289,9 +296,9 @@ public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
     public ValueTask CloseAsync(CancellationToken beforeAdmission)
     {
         if (IsPrimary) throw new NotSupportedException("Close the owning window to dispose its primary WebView.");
-        lock (closeGate)
+        lock (Child)
         {
-            if (closing is not null) return new ValueTask(closing);
+            if (Child.Closing is not null) return new ValueTask(Child.Closing);
         }
         beforeAdmission.ThrowIfCancellationRequested();
         return new ValueTask(CloseCoreAsync(beforeAdmission));
@@ -302,14 +309,14 @@ public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
         var teardown = await Dispatcher.InvokeAsync(() =>
         {
             beforeAdmission.ThrowIfCancellationRequested();
-            lock (closeGate)
+            lock (Child)
             {
-                if (closing is not null) return closing;
+                if (Child.Closing is not null) return Child.Closing;
                 if (Interlocked.Exchange(ref closed, 1) != 0) return Task.CompletedTask;
                 ClearInputEvents();
                 document.Invalidate();
                 _ = CancelLifetimeAsync();
-                return closing = CloseCommittedAsync();
+                return Child.Closing = CloseCommittedAsync();
             }
         }, beforeAdmission).ConfigureAwait(false);
         await teardown.ConfigureAwait(false);
@@ -318,12 +325,12 @@ public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
     {
         using var scope = UiExecutionContext.System();
         await Task.Yield();
-        await ownership.WaitAsync().ConfigureAwait(false);
+        await Child.Ownership.WaitAsync().ConfigureAwait(false);
         try
         {
             IChildWebViewHost? host = null;
-            try { host = await hostReady.Task.ConfigureAwait(false); }
-            catch when (hostReady.Task.IsFaulted || hostReady.Task.IsCanceled) { /* Failed creation owns its native rollback. */ }
+            try { host = await Child.Host.Task.ConfigureAwait(false); }
+            catch when (Child.Host.Task.IsFaulted || Child.Host.Task.IsCanceled) { /* Failed creation owns its native rollback. */ }
             if (host is not null && Volatile.Read(ref nativeClosed) == 0)
             {
                 var pending = await Dispatcher.InvokeSystemAsync(host.CloseAsync).ConfigureAwait(false);
@@ -332,7 +339,7 @@ public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
         }
         finally
         {
-            ownership.Release();
+            Child.Ownership.Release();
             Parent.RemoveChild(this);
             Parent.Session.RemoveWebView(this);
         }
@@ -352,7 +359,7 @@ public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
     private int nativeClosed;
     private async Task CancelLifetimeAsync()
     {
-        try { await lifetime.CancelAsync().ConfigureAwait(false); }
+        try { await Child.Lifetime.CancelAsync().ConfigureAwait(false); }
         catch (Exception error) { Parent.FailIfRunning(error); }
     }
     async ValueTask IDocumentOwner.DeliverAsync(string epoch, string nonce, string script)
@@ -363,6 +370,16 @@ public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
             ? host.EvaluateDocumentAsync(new GuardedDocumentScript(host, nonce, script)) : ValueTask.CompletedTask).ConfigureAwait(false);
         await pending.ConfigureAwait(false);
     }
+    async ValueTask IDocumentOwner.DeliverJsonAsync(string epoch, string nonce, JsonDelivery delivery)
+    {
+        using var scope = UiExecutionContext.Suppress();
+        var host = await ReadyAsync().ConfigureAwait(false);
+        var pending = await Dispatcher.InvokeSystemAsync(() => !IsClosed && IsDocumentCurrent(epoch)
+            ? delivery.DeliverAsync(host, epoch, nonce) : ValueTask.CompletedTask).ConfigureAwait(false);
+        await pending.ConfigureAwait(false);
+    }
+
+    [System.Runtime.CompilerServices.AsyncMethodBuilder(typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder))]
     async ValueTask IDocumentOwner.DeliverBinaryAsync(string epoch, string nonce, BinaryDeliveryBuffer delivery, long sequence, ReadOnlyMemory<byte> bytes)
     {
         using var scope = UiExecutionContext.Suppress();

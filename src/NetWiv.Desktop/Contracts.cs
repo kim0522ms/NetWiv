@@ -152,6 +152,8 @@ public sealed class WebViewCallbacks
 {
     public required DocumentCommitHandler CommitDocument { get; init; }
     public required Action<NativeWebMessage> MessageReceived { get; init; }
+    // Preserve native frame identity. Text is valid strictly for the duration of the callback.
+    internal Action<ReadOnlyMemory<char>, Uri, NativeFrameKind, string?>? BorrowedMessageReceived { get; init; }
     public required Action InvalidateDocument { get; init; }
     public required Action Closed { get; init; }
     /// <summary>Intercept a user close request. If present, do not destroy the native window;

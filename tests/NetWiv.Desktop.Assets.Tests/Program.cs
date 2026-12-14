@@ -39,7 +39,7 @@ foreach (string uri in new[] { "https://example.invalid/index.html", "https://ne
     Equal(403, (await Request(uri)).Status);
 foreach (string uri in new[] { "netwiv://app/nested%2fsecret", "netwiv://app/nested%5csecret", "netwiv://app/%252e%252e/secret", "netwiv://app/%00" })
     Equal(400, (await Request(uri)).Status);
-foreach (string path in new[] { "../index.html", "a/../b", "/index.html", "a//b", "C:/secret", "a\\b", "a%2fb" })
+foreach (string path in new[] { "../index.html", "a/../b", "/index.html", "a//b", "a/", "a/.", "a/..", "  ", "a\nb", "C:/secret", "a\\b", "a%2fb" })
     Throws<ArgumentException>(() => AssetBundle.FromFiles([new(path, "x"u8.ToArray())]));
 Throws<InvalidDataException>(() => AssetBundle.FromFiles([new("a", new byte[3])], new() { MaximumFileBytes = 2 }));
 Throws<InvalidDataException>(() => AssetBundle.FromFiles([new("a", new byte[2]), new("b", new byte[2])], new() { MaximumTotalBytes = 3 }));
@@ -67,6 +67,12 @@ try
     var sdkResponse = await AssetBundle.FromDirectory(web).HandleAsync(sdkRequest);
     Equal(200, sdkResponse.Status);
     Equal("original module", Encoding.UTF8.GetString(sdkResponse.Body.Span));
+    Throws<InvalidDataException>(() => AssetBundle.FromDirectory(web, new() { MaximumFileBytes = 4 }));
+    File.WriteAllText(Path.Combine(web, "second"), "another");
+    Throws<InvalidDataException>(() => AssetBundle.FromDirectory(web, new() { MaximumFileCount = 1 }));
+    Throws<InvalidDataException>(() => AssetBundle.FromDirectory(web, new() { MaximumTotalBytes = 16 }));
+    File.WriteAllText(Path.Combine(web, "netwiv-desktop.js"), "ambiguous");
+    Throws<InvalidDataException>(() => AssetBundle.FromDirectory(web));
     using var document = new CancellationTokenSource();
     using var files = new FileAssetRegistry(new("netwiv://app/"), maximumOpenFiles: 1, maximumRangeBytes: 3, maximumWholeFileBytes: 4);
     using var otherView = new FileAssetRegistry(new("netwiv://app/"));

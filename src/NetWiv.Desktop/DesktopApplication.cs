@@ -112,7 +112,7 @@ public sealed class DesktopApplication : IDisposable
 public sealed class DesktopBackendContext
 {
     private readonly DesktopSession session;
-    private readonly Func<DesktopSession, ValueTask> startup;
+    private Func<DesktopSession, ValueTask>? startup;
     private readonly Channel<IReadOnlyList<Uri>> activations = Channel.CreateBounded<IReadOnlyList<Uri>>(new BoundedChannelOptions(32)
     {
         SingleReader = true,
@@ -144,7 +144,10 @@ public sealed class DesktopBackendContext
         try
         {
             await session.StartLifecyclesAsync().ConfigureAwait(false);
-            if (session.State == DesktopSessionState.Running) await startup(session).ConfigureAwait(false);
+            // Backends keep this context for the full native loop. Transfer the
+            // single-use callback before awaiting it so its captures can be collected.
+            if (session.State == DesktopSessionState.Running)
+                await (Interlocked.Exchange(ref startup, null)?.Invoke(session) ?? ValueTask.CompletedTask).ConfigureAwait(false);
             if (session.State == DesktopSessionState.Running) session.Updater?.ConfirmStartup();
             session.CompleteStartup();
         }
@@ -162,6 +165,7 @@ public sealed class DesktopBackendContext
     public void Stopped()
     {
         session.End();
+        Interlocked.Exchange(ref startup, null);
         activations.Writer.TryComplete();
         if (activationConsumer is null) while (activations.Reader.TryRead(out _)) { }
     }
@@ -367,8 +371,23 @@ public sealed partial class DesktopSession
         BeginStopping();
         try { endpointDispatcher.Dispose(); }
         catch (AggregateException error) { RecordFailure(error); }
-        dispatcher?.Stop();
-        lock (gate) { state = DesktopSessionState.Stopped; windows.Clear(); }
+        if (dispatcher is not null)
+        {
+            dispatcher.Faulted -= Fail;
+            dispatcher.Stop();
+        }
+        Reopened = null;
+        OpenedUrls = null;
+        // A failed native pump may omit its last close notifications. End the
+        // managed lifetimes (including development observers) outside the gate.
+        DesktopWindow[] remaining;
+        lock (gate)
+        {
+            state = DesktopSessionState.Stopped;
+            remaining = windows.Values.ToArray();
+            windows.Clear();
+        }
+        foreach (var window in remaining) window.Callbacks.Closed();
     }
 
     internal void WindowClosed(DesktopWindow window)

@@ -24,11 +24,15 @@ internal static class DeploymentPayloadTests
         var neutral = Path.Combine(directory, "white label");
         Directory.CreateDirectory(neutral);
         var executable = Path.Combine(neutral, "App.exe");
+        const string revision = "0123456789abcdef0123456789abcdef01234567";
         foreach (var encoding in new[] { System.Text.Encoding.UTF8, System.Text.Encoding.Unicode, System.Text.Encoding.BigEndianUnicode,
                                         System.Text.Encoding.UTF32, new System.Text.UTF32Encoding(true, false) })
         {
             File.WriteAllBytes(executable, [.. new byte[65533], .. encoding.GetBytes("NeTwIV")]);
             Reject<InvalidDataException>(() => WhiteLabel.VerifyExecutable(executable));
+            File.WriteAllBytes(executable, [.. new byte[65509], .. encoding.GetBytes("1.2.3+" + revision.ToUpperInvariant())]);
+            Reject<InvalidDataException>(() => WhiteLabel.VerifyExecutable(executable, [revision]));
+            WhiteLabel.VerifyExecutable(executable, [new string('a', 40)]);
         }
         File.WriteAllText(executable, "Desktop application");
         WhiteLabel.VerifyExecutable(executable);
@@ -49,7 +53,7 @@ internal static class DeploymentPayloadTests
         Assert((string?)location.Attribute("Key") == @"Software\AppWeb\" + upgradeCode);
         alternate.Remove();
         Assert(!document.ToString().Contains(@"Software\NetWiv\", StringComparison.OrdinalIgnoreCase));
-        Console.WriteLine("PASS: white-label executable rejects mixed-case UTF-8/16/32 across buffer boundaries");
+        Console.WriteLine("PASS: white-label executable rejects engine names and revisions in UTF-8/16/32 across buffer boundaries");
         DeploymentPayload.Write(neutral, "win-x64", "windows", whiteLabel: true);
         Assert(DeploymentPayload.Validate(neutral, "win-x64", true).Backend == "windows");
         Reject<InvalidDataException>(() => DeploymentPayload.Validate(neutral, "linux-x64", true));

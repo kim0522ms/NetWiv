@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Microsoft.Build.Framework;
 using NetWiv.Toolchain;
 
@@ -27,15 +28,31 @@ public sealed class WriteDesktopDeploymentManifest : Microsoft.Build.Utilities.T
             {
                 DeploymentPayload.CheckNames(PublishDirectory);
                 if (Executable.Length == 0) throw new InvalidDataException("Missing white-label executable name.");
-                Toolchain.WhiteLabel.VerifyExecutable(Path.Combine(PublishDirectory, Executable));
+                Toolchain.WhiteLabel.VerifyExecutable(Path.Combine(PublishDirectory, Executable), EngineRevisions());
             }
             DeploymentPayload.Write(PublishDirectory, rid, backend, WhiteLabel);
             return true;
         }
-        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException)
+        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException or System.Xml.XmlException)
         {
             Log.LogError("NetWiv deployment metadata failed: {0}", exception.Message);
             return false;
+        }
+    }
+
+    private IEnumerable<string> EngineRevisions()
+    {
+        foreach (var reference in RuntimeReferences)
+        {
+            var id = reference.GetMetadata("NuGetPackageId");
+            if (!Toolchain.WhiteLabel.IsEngine(Path.GetFileNameWithoutExtension(reference.ItemSpec)) || id.Length == 0) continue;
+            var relative = reference.GetMetadata("PathInPackage").Replace('/', Path.DirectorySeparatorChar);
+            var path = reference.GetMetadata("FullPath");
+            if (relative.Length == 0 || !path.EndsWith(relative, StringComparison.OrdinalIgnoreCase)) continue;
+            var manifest = Path.Combine(path[..^relative.Length], id.ToLowerInvariant() + ".nuspec");
+            if (!File.Exists(manifest)) continue;
+            var repository = XElement.Load(manifest).Descendants().FirstOrDefault(element => element.Name.LocalName == "repository");
+            if ((string?)repository?.Attribute("commit") is { } revision) yield return revision;
         }
     }
 }

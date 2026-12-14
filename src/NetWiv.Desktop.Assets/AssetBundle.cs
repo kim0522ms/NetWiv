@@ -78,10 +78,11 @@ public sealed partial class AssetBundle : IDevelopmentAssets
             RejectLink(ancestor.FullName);
     }
 
-    private static AssetBundle ReadDirectory(string root, AssetBundleOptions options, string? generatedStyle = null)
+    private static AssetBundle ReadDirectory(string root, AssetBundleOptions options, string? generatedStyle = null,
+        FrozenDictionary<string, AssetFile>? previous = null)
     {
         CheckDirectory(root);
-        var files = new List<AssetFile>();
+        var files = new Dictionary<string, AssetFile>(StringComparer.Ordinal);
         // Keep the original module URLs and bytes, including dynamic imports and integrity hashes.
         var whiteLabel = Path.GetFileName(Path.TrimEndingDirectorySeparator(root)) == "wwwroot" &&
             File.Exists(Path.Combine(root, "..", "app.deployment.json")) &&
@@ -108,23 +109,54 @@ public sealed partial class AssetBundle : IDevelopmentAssets
                 }
                 if (files.Count >= options.MaximumFileCount)
                     throw new InvalidDataException("The asset bundle contains too many files.");
-                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1);
                 long length = stream.Length;
                 if (length > options.MaximumFileBytes || length > options.MaximumTotalBytes - total)
                     throw new InvalidDataException("The asset bundle exceeds its configured limits.");
-                byte[] bytes = new byte[checked((int)length)];
-                stream.ReadExactly(bytes);
-                if (stream.ReadByte() != -1)
-                    throw new IOException("An asset changed while being loaded.");
-                total += length;
                 var key = path == generatedStyle ? Path.GetFileName(path) :
                     Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/');
                 if (whiteLabel && (key == "_desktop-bridge.js" || key.StartsWith("_desktop-bridge/", StringComparison.Ordinal)))
                     key = "netwiv-desktop" + key["_desktop-bridge".Length..];
-                files.Add(new(key, bytes));
+                ValidatePath(key);
+                AssetFile asset;
+                if (previous is not null && previous.TryGetValue(key, out var prior) &&
+                    prior.Content.Length == length && Matches(stream, prior.Content.Span))
+                {
+                    asset = prior;
+                }
+                else
+                {
+                    // Unlike FromFiles, directory reads already own their immutable snapshot.
+                    var bytes = GC.AllocateUninitializedArray<byte>(checked((int)length));
+                    stream.ReadExactly(bytes);
+                    asset = new(key, bytes, Mime(key));
+                }
+                if (stream.ReadByte() != -1)
+                    throw new IOException("An asset changed while being loaded.");
+                if (!files.TryAdd(key, asset)) throw new InvalidDataException("Duplicate asset path.");
+                total += length;
             }
         }
-        return FromFiles(files, options);
+        return new(files, options);
+    }
+
+    // Editor saves can preserve both size and timestamp. Check the bytes before
+    // reusing an immutable development asset, including on coalesced signals.
+    private static bool Matches(FileStream stream, ReadOnlySpan<byte> content)
+    {
+        Span<byte> buffer = stackalloc byte[16 * 1024];
+        while (!content.IsEmpty)
+        {
+            var chunk = buffer[..Math.Min(content.Length, buffer.Length)];
+            stream.ReadExactly(chunk);
+            if (!chunk.SequenceEqual(content[..chunk.Length]))
+            {
+                stream.Position = 0;
+                return false;
+            }
+            content = content[chunk.Length..];
+        }
+        return true;
     }
 
     public ValueTask<ResourceResponse> HandleAsync(ResourceRequest request, CancellationToken cancellationToken = default)
@@ -137,11 +169,13 @@ public sealed partial class AssetBundle : IDevelopmentAssets
         if (!_files.TryGetValue(path, out AssetFile? file)) return ValueTask.FromResult(Error(404));
         // RFC 9110 section 14: only GET supports Range. Without a stored validator,
         // If-Range cannot match, so send the whole representation instead.
-        if (request.Method == "GET" && !request.Headers.Any(static header => header.Key.Equals("If-Range", StringComparison.OrdinalIgnoreCase)))
+        if (request.Method == "GET" && request.Headers.Count > 0)
         {
             string? range = null;
-            foreach (var header in request.Headers)
+            for (var i = 0; i < request.Headers.Count; i++)
             {
+                var header = request.Headers[i];
+                if (header.Key.Equals("If-Range", StringComparison.OrdinalIgnoreCase)) { range = null; break; }
                 if (!header.Key.Equals("Range", StringComparison.OrdinalIgnoreCase)) continue;
                 if (range is not null) { range = null; break; } // Ignore multi-range requests.
                 range = header.Value;
@@ -202,6 +236,12 @@ public sealed partial class AssetBundle : IDevelopmentAssets
     {
         path = "";
         string escaped = uri.GetComponents(UriComponents.Path, UriFormat.UriEscaped);
+        if (escaped.Length == 0) { path = "index.html"; return true; }
+        if (!escaped.Contains('%'))
+        {
+            path = escaped;
+            return ValidPath(path);
+        }
         // Reject separator escapes before unescaping so a key never changes its segment structure.
         if (escaped.Contains("%2f", StringComparison.OrdinalIgnoreCase) ||
             escaped.Contains("%5c", StringComparison.OrdinalIgnoreCase) || escaped.Contains("%00", StringComparison.OrdinalIgnoreCase)) return false;
@@ -209,18 +249,32 @@ public sealed partial class AssetBundle : IDevelopmentAssets
         {
             path = Uri.UnescapeDataString(escaped);
             if (path.Length == 0) path = "index.html";
-            ValidatePath(path);
-            return true;
+            return ValidPath(path);
         }
         catch (ArgumentException) { return false; }
     }
 
     private static void ValidatePath(string path)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        if (path.Length > 2048 || path.Contains('\\') || path.Contains('%') || path.Contains('?') || path.Contains('#') ||
-            path.Any(char.IsControl) || path.Split('/').Any(static part => part is "" or "." or ".." || part.Contains(':')))
+        ArgumentNullException.ThrowIfNull(path);
+        if (!ValidPath(path))
             throw new ArgumentException("Asset paths must be unescaped relative URL paths without empty or traversal segments.", nameof(path));
+    }
+
+    private static bool ValidPath(string path)
+    {
+        if (path.Length is 0 or > 2048) return false;
+        int start = 0;
+        for (int i = 0; i <= path.Length; i++)
+        {
+            if (i == path.Length || path[i] == '/')
+            {
+                if (path.AsSpan(start, i - start) is "" or "." or "..") return false;
+                start = i + 1;
+            }
+            else if (path[i] is '\\' or '%' or '?' or '#' or ':' || char.IsControl(path[i])) return false;
+        }
+        return !string.IsNullOrWhiteSpace(path);
     }
 
     private static FileAttributes RejectLink(string path)

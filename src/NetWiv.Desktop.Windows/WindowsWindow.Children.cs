@@ -187,7 +187,7 @@ internal sealed partial class WindowsWindow : IChildWebViewFactory
         }
     }
 
-    private sealed class WindowsChildWebView(WindowsWindow host) : IChildWebViewHost, IWebViewFeaturesHost, IWebViewBrowsingDataHost, IWebViewAppearanceHost, IWebViewPrintHost, IWebViewInputHost, INativeWindowHandle
+    private sealed class WindowsChildWebView(WindowsWindow host) : IChildWebViewHost, IGuardedBinaryDocumentHost, IJsonDocumentHost, IWebViewFeaturesHost, IWebViewBrowsingDataHost, IWebViewAppearanceHost, IWebViewPrintHost, IWebViewInputHost, INativeWindowHandle
     {
         public nint Handle => host.Handle;
         public string Platform => "windows";
@@ -204,6 +204,10 @@ internal sealed partial class WindowsWindow : IChildWebViewFactory
         public ValueTask EvaluateAsync(string script) => host.EvaluateAsync(script);
         public ValueTask EvaluateDocumentAsync(string expectedDocumentNonce, string script) => host.EvaluateDocumentAsync(expectedDocumentNonce, script);
         public ValueTask EvaluateDocumentAsync(GuardedDocumentScript script) => host.EvaluateGuardedDocumentAsync(script, this);
+        public ValueTask DeliverBinaryAsync(GuardedBinaryDocumentChunk chunk) => host.DeliverBinaryAsync(chunk, this);
+        public bool AcceptsJson(int utf8ByteCount) => host.AcceptsJson(utf8ByteCount);
+        public ValueTask DeliverJsonAsync(string epoch, string nonce, string prefix, SerializedJson value)
+            => host.DeliverJsonAsync(epoch, nonce, prefix, value);
         public ValueTask SetBoundsAsync(LogicalRect bounds) => host.OnUi(() => host.LayoutChild(bounds));
         public ValueTask SetVisibleAsync(bool visible) => host.SetVisibleAsync(visible);
         public ValueTask ReparentAsync(IWindowHost parent, LogicalRect bounds) => host.OnUi(() => host.ReparentNative(parent, bounds));

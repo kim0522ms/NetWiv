@@ -103,7 +103,7 @@ internal sealed partial class DocumentSession
             if (message.TryGetProperty("started", out var started) && started.ValueKind == JsonValueKind.True)
                 Started.TrySetResult();
             else if ((message.TryGetProperty("json", out var json) && json.ValueKind == JsonValueKind.String)
-                || (ReadString(message, "name", out _) && ReadString(message, "message", out _)))
+                || (ReadString(message, "name"u8, out _) && ReadString(message, "message"u8, out _)))
             {
                 Started.TrySetResult();
                 Reply.TrySetResult(message.Clone());

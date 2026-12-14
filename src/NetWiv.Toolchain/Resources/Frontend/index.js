@@ -137,7 +137,7 @@ export class DesktopClient {
     }
     checkEnvelope(endpoint, envelope) {
         const limit = this.bridge?.envelopeLimit?.(endpoint) ?? 1048576;
-        if (new TextEncoder().encode(envelope).byteLength > limit)
+        if (envelope.length * 3 > limit && new TextEncoder().encode(envelope).byteLength > limit)
             throw new DesktopError('message_too_large', 'The desktop request exceeds its configured limit.');
     }
     invokeRequest(endpoint, args, options, file) {
@@ -289,7 +289,7 @@ export class DesktopClient {
         try {
             jsonValue(args, new Set(), 2);
             envelope = JSON.stringify({ type: source === undefined ? 'stream' : 'duplex', version: 1, id, endpoint: endpoint.id, args,
-                epoch: this.epoch, credits: capacity });
+                epoch: this.epoch, credits: capacity, ...(binary ? { binaryBytes: true } : {}) });
         }
         catch (error) {
             throw error instanceof DesktopError ? error : new DesktopError('invalid_args', 'Arguments could not be serialized.');

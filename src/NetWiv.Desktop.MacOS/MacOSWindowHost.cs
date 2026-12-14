@@ -1,10 +1,12 @@
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace NetWiv.Desktop.MacOS;
 
 internal sealed partial class MacOSWindowHost : IWindowHost, IWebViewHost, INativeWindowHandle,
-    IWindowFeaturesHost, IWebViewFeaturesHost, IChildWebViewFactory, IGuardedBinaryDocumentHost
+    IWindowFeaturesHost, IWebViewFeaturesHost, IChildWebViewFactory, IGuardedBinaryDocumentHost, IJsonDocumentHost
 {
     private void ApplyBrowserPolicies(WebViewOptions options)
     {
@@ -192,10 +194,9 @@ internal sealed partial class MacOSWindowHost : IWindowHost, IWebViewHost, INati
         // be this navigation's own main resource; callback timing is not identity.
     }
 
-    private void OnMessage(string json, string sourceValue, bool mainFrame)
+    private void OnMessage(string json, Uri? source, bool mainFrame)
     {
         if (_native == 0 || _backend.IsStopping) return;
-        Uri.TryCreate(sourceValue, UriKind.Absolute, out var source);
         if (json.StartsWith(HandshakePrefix, StringComparison.Ordinal))
         {
             var nonce = json[HandshakePrefix.Length..];
@@ -393,6 +394,52 @@ internal sealed partial class MacOSWindowHost : IWindowHost, IWebViewHost, INati
     }
 
     private static string Copy(nint value) => Marshal.PtrToStringUTF8(value) ?? "";
+
+    private unsafe Uri? MessageSource(nint value)
+    {
+        if (value == 0) return null;
+        var bytes = MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)value);
+        if (_committed is { } committed && Ascii.Equals(bytes, committed.OriginalString.AsSpan())) return committed;
+        return Uri.TryCreate(Encoding.UTF8.GetString(bytes), UriKind.Absolute, out var uri) ? uri : null;
+    }
+
+    private unsafe bool TryQueueBorrowed(nint value, Uri? source, bool mainFrame)
+    {
+        if (value == 0 || source is null || _callbacks.BorrowedMessageReceived is null) return false;
+        var bytes = MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)value);
+        if (bytes.Length is < 32 * 1024 or > EndpointRegistry.DefaultRequestBytes) return false;
+        var buffer = ArrayPool<char>.Shared.Rent(bytes.Length);
+        int count;
+        try { count = Encoding.UTF8.GetChars(bytes, buffer); }
+        catch { ArrayPool<char>.Shared.Return(buffer, clearArray: true); throw; }
+        _ = QueueBorrowedAsync(buffer, count, source, mainFrame, _documentGeneration);
+        return true;
+    }
+
+    private async Task QueueBorrowedAsync(char[] buffer, int count, Uri source, bool mainFrame, ulong generation)
+    {
+        var started = false;
+        try
+        {
+            // Return to the renting UI thread. InvokeAsync also reports work rejected before execution.
+            await _backend.Dispatcher.InvokeAsync(() =>
+            {
+                started = true;
+                try
+                {
+                    if (_native != 0 && !_backend.IsStopping && generation == _documentGeneration)
+                        _callbacks.BorrowedMessageReceived!(buffer.AsMemory(0, count), source,
+                            mainFrame ? NativeFrameKind.MainFrame : NativeFrameKind.Subframe, null);
+                    return true;
+                }
+                finally { ArrayPool<char>.Shared.Return(buffer, clearArray: true); }
+            }).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException) when (!started && _backend.IsStopping) { }
+        catch (Exception error) { _backend.CallbackFailed(error); }
+        finally { if (!started) ArrayPool<char>.Shared.Return(buffer, clearArray: true); }
+    }
+
     private static IReadOnlyList<KeyValuePair<string, string>> ParseHeaders(string value) =>
         value.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line =>
         {
@@ -429,8 +476,10 @@ internal sealed partial class MacOSWindowHost : IWindowHost, IWebViewHost, INati
         var host = (MacOSWindowHost)GCHandle.FromIntPtr(context).Target!;
         try
         {
+            var messageSource = kind == 2 ? host.MessageSource(source) : null;
+            if (kind == 2 && (host._native == 0 || host._backend.IsStopping ||
+                host.TryQueueBorrowed(value, messageSource, mainFrame != 0))) return;
             var text = Copy(value);
-            var sourceText = Copy(source);
             // WebKit may synchronously stop a task from didReceiveResponse/Data.
             // Invalidate before returning, so the next progress call is suppressed.
             if (kind == 5)
@@ -478,7 +527,7 @@ internal sealed partial class MacOSWindowHost : IWindowHost, IWebViewHost, INati
                 {
                     case 2:
                         if (generation == host._documentGeneration)
-                            host.OnMessage(text, sourceText, mainFrame != 0);
+                            host.OnMessage(text, messageSource, mainFrame != 0);
                         break;
                     case 3: host.CloseOnUi(); break;
                     case 7: host.OnBooleanResult((ulong)task, mainFrame != 0); break;

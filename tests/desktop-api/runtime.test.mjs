@@ -3,7 +3,7 @@ import test from 'node:test';
 import { connectDesktopClient, createDesktopClient, defineEndpoint, DesktopError } from '../../packages/desktop-api/lib/index.js';
 
 const endpoint = defineEndpoint('app.echo');
-function host(options = {}) {
+function host({ maxInFlight, ...options } = {}) {
   const listeners = new Set();
   const sent = [];
   const bridge = {
@@ -12,7 +12,7 @@ function host(options = {}) {
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     ...options,
   };
-  const client = createDesktopClient(bridge);
+  const client = createDesktopClient(bridge, { maxInFlight });
   const receive = message => { for (const listener of [...listeners]) listener(message); };
   const result = (value, request = sent.at(-1)) => receive({ type: 'result', version: 1,
     epoch: bridge.epoch, id: request.id, ok: true, value });
@@ -44,7 +44,7 @@ test('connect waits asynchronous activation; forged readiness does not resolve i
   const b = browser(t);
   const connection = connectDesktopClient({ timeoutMs: 1000 });
   b.target.dispatchEvent(new Event('netwiv:desktop-ready'));
-  assert.equal(await Promise.race([connection.then(() => 'settled'), Promise.resolve('pending')]), 'pending');
+  assert.equal(b.registrations.size, 2, 'Both activation and pagehide handlers must remain installed.');
   const h = host();
   globalThis.__NETWIV_DESKTOP__ = h.bridge;
   b.target.dispatchEvent(new Event('netwiv:desktop-ready'));
@@ -75,7 +75,7 @@ test('connect waits for replacement of an inactive BFCache bridge', async t => {
   globalThis.__NETWIV_DESKTOP__ = stale.bridge;
   const connection = connectDesktopClient({ timeoutMs: 1000 });
   b.target.dispatchEvent(new Event('netwiv:desktop-ready'));
-  assert.equal(await Promise.race([connection.then(() => 'settled'), Promise.resolve('pending')]), 'pending');
+  assert.equal(b.registrations.size, 2, 'Both activation and pagehide handlers must remain installed.');
   const fresh = host();
   globalThis.__NETWIV_DESKTOP__ = fresh.bridge;
   b.target.dispatchEvent(new Event('netwiv:desktop-ready'));
@@ -86,7 +86,16 @@ test('connect waits for replacement of an inactive BFCache bridge', async t => {
 
 test('connection timeout and cancellation clean event registrations', async t => {
   const b = browser(t);
-  await assert.rejects(connectDesktopClient({ timeoutMs: 0 }), { code: 'unavailable' });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const expired = connectDesktopClient({ timeoutMs: 1000 });
+  t.mock.timers.tick(999);
+  assert.equal(b.registrations.size, 2);
+  t.mock.timers.tick(1);
+  await assert.rejects(expired, { code: 'unavailable' });
+  assert.equal(b.registrations.size, 0);
+  const immediate = connectDesktopClient({ timeoutMs: 0 });
+  t.mock.timers.tick(0);
+  await assert.rejects(immediate, { code: 'unavailable' });
   assert.equal(b.registrations.size, 0);
   const controller = new AbortController();
   const pending = connectDesktopClient({ signal: controller.signal });
@@ -166,12 +175,13 @@ test('custom schemes without secure-context randomUUID use getRandomValues for c
 });
 
 test('stale, forged-ID and malformed unrelated completions cannot settle a call', async () => {
-  const h = host();
+  const h = host({ maxInFlight: 1 });
   const promise = h.client.invoke(endpoint, null);
   const valid = { type: 'result', version: 1, epoch: h.bridge.epoch, id: h.sent[0].id, ok: true, value: 'valid' };
   for (const frame of [null, 'bad', [], { ...valid, epoch: 'stale' }, { ...valid, version: 2 },
     { ...valid, id: 'forged' }, { ...valid, type: 'unknown' }]) h.receive(frame);
-  assert.equal(await Promise.race([promise.then(() => 'settled'), Promise.resolve('pending')]), 'pending');
+  await assert.rejects(h.client.invoke(endpoint, null), { code: 'busy' });
+  assert.equal(h.sent.filter(frame => frame.type === 'invoke').length, 1);
   h.receive(valid);
   assert.equal(await promise, 'valid');
   h.receive({ ...valid, value: 'duplicate' });
@@ -201,7 +211,7 @@ test('native errors preserve structured code and message', async () => {
 });
 
 test('pre-admission abort sends nothing; admitted abort waits host terminal', async () => {
-  const h = host();
+  const h = host({ maxInFlight: 1 });
   const pre = new AbortController(); pre.abort();
   await assert.rejects(h.client.invoke(endpoint, null, { signal: pre.signal }), { code: 'cancelled' });
   assert.equal(h.sent.length, 0);
@@ -209,7 +219,8 @@ test('pre-admission abort sends nothing; admitted abort waits host terminal', as
   const promise = h.client.invoke(endpoint, null, { signal: active.signal });
   active.abort();
   assert.deepEqual(h.sent[1], { type: 'cancel', version: 1, id: h.sent[0].id, epoch: h.bridge.epoch });
-  assert.equal(await Promise.race([promise.then(() => 'settled'), Promise.resolve('pending')]), 'pending');
+  await assert.rejects(h.client.invoke(endpoint, null), { code: 'busy' });
+  assert.equal(h.sent.filter(frame => frame.type === 'invoke').length, 1);
   h.result('mutation completed', h.sent[0]);
   assert.equal(await promise, 'mutation completed');
   h.client.dispose();

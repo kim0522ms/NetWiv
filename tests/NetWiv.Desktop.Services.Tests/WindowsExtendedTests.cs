@@ -143,8 +143,8 @@ internal static partial class WindowsExtendedTests
             {
                 Console.WriteLine("Dialog cancellation: owned validation prompt");
                 var title = "NetWiv owned invalid folder " + Guid.NewGuid().ToString("N");
-                using var cancellation = new CancellationTokenSource();
-                using var fallback = new Timer(_ => cancellation.Cancel(), null, TimeSpan.FromSeconds(5), Timeout.InfiniteTimeSpan);
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
                 using var automation = new DialogAutomation(title, 1, false, onOwnedPrompt: cancellation.Cancel);
                 var operation = services.ShowFileDialogAsync(new FileDialogOptions
                 {
@@ -153,7 +153,7 @@ internal static partial class WindowsExtendedTests
                 }, cancellationToken: cancellation.Token).AsTask();
                 dispatcher.Until(operation);
                 automation.ThrowIfFailed();
-                Check.That(operation.IsCanceled, "Cancellation must close the exact dialog's active shell validation prompt and the native file dialog.");
+                Check.That(operation.IsCanceled && !deadline.IsCancellationRequested, "Cancellation must close the exact dialog's active shell validation prompt and the native file dialog.");
                 ForceCollection();
             }
             AcceptedDialogs(services, dispatcher, directory.FullName);

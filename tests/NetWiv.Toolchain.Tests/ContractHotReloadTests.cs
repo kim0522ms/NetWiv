@@ -78,6 +78,10 @@ internal static class ContractHotReloadTests
                 throw new InvalidOperationException("A frontend build restarted the application.");
             if (File.Exists(Path.Combine(state, "received-incomplete")))
                 throw new InvalidOperationException("A failed frontend build published its partial output.");
+            // Even a rewrite within the same filesystem timestamp tick must be observable.
+            var sentinel = new DateTime(2001, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(types, sentinel);
+            File.SetLastWriteTimeUtc(schema, sentinel);
             var timestamps = (File.GetLastWriteTimeUtc(types), File.GetLastWriteTimeUtc(schema));
             // The app can start before dotnet watch has loaded the initial workspace.
             var edited = await WaitAsync("alpha-second24", second);

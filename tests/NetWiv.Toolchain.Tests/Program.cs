@@ -160,6 +160,7 @@ try
     {
         count += DeploymentResourceTests.Run(directory);
         count += DeploymentPayloadTests.Run(directory);
+        await TestAsync("DMG cleanup follows the attached image through unmount and ejection", DmgMountTests.CheckAsync);
         await TestAsync("IPC audit distinguishes virtual defaults from build paths", async () =>
         {
             var input = Directory.CreateDirectory(Path.Combine(directory, "virtual-paths")).FullName;
@@ -1427,27 +1428,15 @@ static async Task VerifyMacPackages(string application, string[] artifacts, stri
         Assert(System.Security.Cryptography.SHA256.HashData(locked).SequenceEqual(System.Security.Cryptography.SHA256.HashData(verified)));
     }
     var mount = Path.Combine(application, "isolated-dmg-mount"); Directory.CreateDirectory(mount);
-    var attached = false;
+    await Run("hdiutil", ["attach", "-readonly", "-nobrowse", "-mountpoint", mount, image]);
     try
     {
-        await Run("hdiutil", ["attach", "-readonly", "-nobrowse", "-mountpoint", mount, image]); attached = true;
         await VerifyApp(Directory.EnumerateDirectories(mount, "*.app").Single());
     }
     finally
     {
-        // The volume may still be busy briefly after open -W returns.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        for (var attempt = 0; attached; attempt++)
-        {
-            using var detach = ProcessRunner.Start(new() { FileName = "hdiutil", Arguments = ["detach", mount] }, application);
-            using var registration = timeout.Token.Register(() => ProcessRunner.Stop(detach));
-            await detach.WaitForExitAsync();
-            timeout.Token.ThrowIfCancellationRequested();
-            if (detach.ExitCode == 0) break;
-            if (detach.ExitCode != 16 || attempt == 4) // EBUSY
-                throw new InvalidOperationException($"hdiutil detach failed with code {detach.ExitCode}.");
-            await Task.Delay(250 << attempt, timeout.Token);
-        }
+        await DmgMountTests.DetachAsync(image, timeout.Token);
     }
     Console.WriteLine("PASS: signed app contents, read-only DMG mount and packaged executable");
 

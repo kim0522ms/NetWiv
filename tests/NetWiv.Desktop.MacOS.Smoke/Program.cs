@@ -139,7 +139,7 @@ async Task VerifyBusyRenderer(DesktopSession session, CancellationToken token)
     await child.EvaluateAsync("this.__NETWIV_DESKTOP__.postMessage(JSON.stringify({type:'invoke',version:1,id:'busy',endpoint:'report',args:'renderer-busy'}));while(true){}");
     await rendererBusy.Task.WaitAsync(token);
     var moving = child.ReparentAsync(destination, new LogicalRect(0, 0, 100, 100)).AsTask();
-    for (var attempt = 0; !ReferenceEquals(child.Parent, destination) && attempt < 100; attempt++) await Task.Delay(10, token);
+    while (!ReferenceEquals(child.Parent, destination) && !moving.IsCompleted) await Task.Delay(10, token);
     if (!ReferenceEquals(child.Parent, destination)) throw new InvalidOperationException("The busy-renderer fixture did not reach refresh.");
     await destination.CloseAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(8), token);
     try { await moving; throw new InvalidOperationException("A busy renderer unexpectedly completed refresh."); }

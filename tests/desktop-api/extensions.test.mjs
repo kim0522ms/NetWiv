@@ -197,7 +197,7 @@ test('socket connect authority is released when receive is denied or aborted bef
         error: { code: 'permission_denied', message: 'Receive was not admitted' } });
       else abort.abort();
       if (next) await assert.rejects(next, { code: mode === 'denied' ? 'permission_denied' : 'cancelled' });
-      else await Promise.resolve(); // Abort must release authority without requiring the consumer to call next().
+      else assert.equal(current.sent.at(-1).endpoint, 'sockets.close', 'An unread abort must initiate close without next().');
     }
     await socket.close(); await socket.dispose();
     assert.equal(connected, false, `${mode} kept connected authority after receive failure`);

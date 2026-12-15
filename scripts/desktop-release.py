@@ -1,6 +1,7 @@
 """Validate and bundle the independent development-preview feed. Never publish."""
 import argparse
 import hashlib
+import json
 import re
 import xml.etree.ElementTree as ET
 import zipfile
@@ -26,6 +27,23 @@ def version_from_tag(tag):
     version = tag[1:]
     if '-' in version and any(part.isdigit() and len(part) > 1 and part.startswith('0') for part in version.split('-', 1)[1].split('.')):
         raise ValueError('Numeric prerelease identifiers cannot have leading zeros.')
+    return version
+
+
+def release_version(repository, tag):
+    version = version_from_tag(tag)
+    api = repository / 'packages/desktop-api'
+    package = json.loads((api / 'package.json').read_text(encoding='utf-8-sig'))
+    lock = json.loads((api / 'package-lock.json').read_text(encoding='utf-8-sig'))
+    declared = {
+        'Directory.Build.props': ET.parse(repository / 'Directory.Build.props').findtext('PropertyGroup/Version'),
+        'packages/desktop-api/package.json': package.get('version'),
+        'packages/desktop-api/package-lock.json': lock.get('version'),
+        'packages/desktop-api/package-lock.json packages[""]': lock.get('packages', {}).get('', {}).get('version'),
+    }
+    for source, value in declared.items():
+        if value != version:
+            raise ValueError(f'{source} declares {value!r}, expected {version} for {tag}.')
     return version
 
 
@@ -105,7 +123,8 @@ if __name__ == '__main__':
         pack.add_argument('--' + argument, type=Path, required=True)
     pack.add_argument('--version', required=True); pack.add_argument('--revision', required=True)
     args = parser.parse_args()
+    repository = Path(__file__).resolve().parent.parent
     if args.command == 'version':
-        print(version_from_tag(args.tag))
+        print(release_version(repository, args.tag))
     else:
-        bundle(Path(__file__).resolve().parent.parent, args.feed, args.output, args.version, args.revision, args.native)
+        bundle(repository, args.feed, args.output, args.version, args.revision, args.native)

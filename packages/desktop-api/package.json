@@ -1,6 +1,6 @@
 {
   "name": "@netwiv/desktop",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Independent typed NetWiv desktop bridge",
   "license": "Apache-2.0",
   "type": "module",

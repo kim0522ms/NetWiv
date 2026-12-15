@@ -34,6 +34,8 @@ public sealed partial class DesktopEndpointGenerator
         public string WireId { get; set; } = "";
         public IMethodSymbol Method { get; } = method;
         public IParameterSymbol[] Args { get; } = args;
+        public SortedDictionary<string, string> WireArguments { get; } = new(System.StringComparer.Ordinal);
+        public string WireArgument(IParameterSymbol p) => WireArguments.TryGetValue(p.Name, out var wire) ? wire : p.Name;
         public bool Buffered { get; } = method.Parameters.Any(IsBody);
         public bool Named { get; } = named;
         public bool Scoped { get; } = scoped;
@@ -42,8 +44,8 @@ public sealed partial class DesktopEndpointGenerator
             "{ " + string.Join("; ", Args.Select(p => Json(p.Name) + ": " + Codec.Ts(p.Type))) + " }";
         public string RequestSchema => !Named ? Codec.Schema(Args[0].Type) :
             "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[" +
-            string.Join(",", Args.Select(p => Json(p.Name))) + "],\"properties\":{" +
-            string.Join(",", Args.Select(p => Json(p.Name) + ":" + Codec.Schema(p.Type))) + "}}";
+            string.Join(",", Args.Select(p => Json(WireArgument(p)))) + "],\"properties\":{" +
+            string.Join(",", Args.Select(p => Json(WireArgument(p)) + ":" + Codec.Schema(p.Type))) + "}}";
         public ITypeSymbol Result { get; } = result;
         public bool Async { get; } = async;
         public string Kind { get; } = kind;
@@ -102,7 +104,7 @@ public sealed partial class DesktopEndpointGenerator
                 .AppendLine("            int count = 0;\n            foreach (var property in args.EnumerateObject()) count++;")
                 .Append("            if (count != ").Append(endpoint.Args.Length);
             foreach (var p in endpoint.Args)
-                source.Append(" || !args.TryGetProperty(").Append(Literal(p.Name)).Append(", out var arg").Append(p.Ordinal).Append(")");
+                source.Append(" || !args.TryGetProperty(").Append(Literal(endpoint.WireArgument(p))).Append(", out var arg").Append(p.Ordinal).Append(")");
             source.AppendLine(") throw new global::System.Text.Json.JsonException(\"Missing, duplicate or unknown argument.\");");
             foreach (var p in endpoint.Args)
                 source.Append("            var value").Append(p.Ordinal).Append(" = global::System.Text.Json.JsonSerializer.Deserialize(arg")

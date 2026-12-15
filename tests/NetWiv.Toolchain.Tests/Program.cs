@@ -194,6 +194,31 @@ try
                 Assert(await Audit() == 1);
             }
         });
+        await TestAsync("IPC audit distinguishes a stored key from an exposed wire mapping", async () =>
+        {
+            var input = Directory.CreateDirectory(Path.Combine(directory, "key-audit")).FullName;
+            var contract = Path.Combine(directory, "keys.json");
+            File.WriteAllText(contract, """
+                {"version":2,"opaque":true,"fingerprint":"0000000000000000000000000000000000000000000000000000000000000000",
+                 "commands":{"searchAll":"search-wire"},"events":{},"fields":{"displayTitle":"abcdefghijklmnopqrstuv"},
+                 "arguments":{"searchAll":{"limit":"ABCDEFGHIJKLMNOPQRSTUV"}},
+                 "logicalKeys":{"abcdefghijklmnopqrstuv":"displayTitle","ABCDEFGHIJKLMNOPQRSTUV":"limit"}}
+                """);
+            var item = Path.Combine(input, "app.js");
+            string[] arguments = ["audit", "--published", input, "--contract", contract, "--strict"];
+            File.WriteAllText(item, """localStorage.getItem("displayTitle"); use(data.abcdefghijklmnopqrstuv)""");
+            Assert(await ToolchainCli.RunAsync(arguments) == 0);
+            File.WriteAllText(item, """const bad = { displayTitle: "abcdefghijklmnopqrstuv" }""");
+            Assert(await ToolchainCli.RunAsync(arguments) == 1);
+            File.WriteAllText(item, """{"abcdefghijklmnopqrstuv":"displayTitle"}""", System.Text.Encoding.Unicode);
+            Assert(await ToolchainCli.RunAsync(arguments) == 1);
+            File.WriteAllText(item, """const separate = { otherdisplayTitle: "abcdefghijklmnopqrstuv" }""");
+            var requests = Path.Combine(input, "requests.json");
+            File.WriteAllText(requests, """[{"endpoint":"another","args":{"limit":5}}]""");
+            Assert(await ToolchainCli.RunAsync(arguments) == 0);
+            File.WriteAllText(requests, """[{"endpoint":"search-wire","args":{"limit":5}}]""");
+            Assert(await ToolchainCli.RunAsync(arguments) == 1);
+        });
         await TestAsync("IPC audit inspects frozen strings, archives and stale builds", async () =>
         {
             var input = Directory.CreateDirectory(Path.Combine(directory, "audit")).FullName;

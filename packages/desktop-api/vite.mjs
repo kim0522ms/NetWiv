@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import ts from 'typescript'
+import { keyTransform } from './vite-keys.mjs'
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const pathOf = id => id.split('?')[0].replaceAll('\\', '/')
@@ -23,6 +24,32 @@ function runtime(contract, schema) {
   return lines.join('\n')
 }
 
+// For build-time validator generation only. The catalog contains private names.
+export function readIpcContract(input) {
+  const file = resolve(input)
+  const contract = JSON.parse(readFileSync(file, 'utf8'))
+  const source = readFileSync(resolve(dirname(file), 'endpoints.schema.json'), 'utf8')
+  const schema = JSON.parse(source)
+  if (contract.version === 2) {
+    if (!contract.opaque || !contract.logicalKeys ||
+        sha('ipc-v1\n' + JSON.stringify(contract.logicalKeys)) !== schema['x-netwiv-key-map'])
+      throw new Error('Inconsistent IPC key map')
+    const requests = new Map(schema.endpoints.map(e => [e.id, e.request]))
+    for (const [command, args] of Object.entries(contract.arguments)) {
+      const request = requests.get(contract.commands[command])
+      if (!request?.properties || Object.keys(args).length !== Object.keys(request.properties).length ||
+          Object.entries(args).some(([name, id]) => !Object.hasOwn(request.properties, id) || contract.logicalKeys[id] !== name))
+        throw new Error('Inconsistent IPC argument map')
+    }
+  } else if (contract.version !== 1 || Object.hasOwn(schema, 'x-netwiv-key-map')) {
+    throw new Error('Unsupported IPC contract version')
+  }
+  if (sha('ipc-v1\n' + source) !== contract.fingerprint ||
+      sha('ipc-v1\n' + readFileSync(resolve(dirname(file), 'endpoints.ts'), 'utf8')) !== contract.moduleHash)
+    throw new Error('Inconsistent IPC contract inputs')
+  return { contract, schema }
+}
+
 export function netwivIpc({ contract: input, sharedClient }) {
   const shared = sharedClient && pathOf(resolve(sharedClient.module))
   const helpers = new Set(sharedClient?.events ?? [])
@@ -37,12 +64,10 @@ export function netwivIpc({ contract: input, sharedClient }) {
       seen = sharedSeen = false
       this.addWatchFile(file)
       this.addWatchFile(schemaPath)
-      contract = JSON.parse(readFileSync(file, 'utf8'))
-      const source = readFileSync(schemaPath, 'utf8')
-      schema = JSON.parse(source)
-      if (contract.version !== 1 || sha('ipc-v1\n' + source) !== contract.fingerprint ||
-          sha('ipc-v1\n' + readFileSync(module, 'utf8')) !== contract.moduleHash)
-        this.error('Inconsistent IPC contract inputs')
+      this.addWatchFile(module)
+      const inputs = readIpcContract(file)
+      contract = inputs.contract
+      schema = inputs.schema
     },
     shouldTransformCachedModule() { return true },
     async transform(code, id) {
@@ -88,9 +113,13 @@ export function netwivIpc({ contract: input, sharedClient }) {
       host.getSourceFile = name => name === source.fileName ? source : undefined
       const checker = ts.createProgram([source.fileName], opts, host).getTypeChecker()
       const symbol = node => ts.isShorthandPropertyAssignment(node.parent)
-        ? checker.getShorthandAssignmentValueSymbol(node.parent) : checker.getSymbolAtLocation(node)
+        ? checker.getShorthandAssignmentValueSymbol(node.parent)
+        : ts.isExportSpecifier(node.parent) ? checker.getExportSpecifierLocalTargetSymbol(node.parent)
+        : checker.getSymbolAtLocation(node)
       const bindings = new Map(), changes = [], needed = new Map()
       const change = (node, text) => changes.push([node.getStart(source), node.end, text])
+      const payload = contract.version !== 2 ? null : keyTransform({ contract, schema, symbol, change,
+        error: (message, node) => this.error(message, node.getStart(source)) })
       for (const node of imports) {
         const keep = []
         for (const spec of node.importClause.namedBindings.elements) {
@@ -147,7 +176,11 @@ export function netwivIpc({ contract: input, sharedClient }) {
         const table = contract[tables[key]]
         if (!name || !Object.hasOwn(table, name)) fail(access)
         const wire = table[name]
+        if (key === 'fieldIds') payload?.field(access, wire)
+        if (key === 'eventIds' && ts.isCallExpression(access.parent) && access.parent.arguments[0] === access)
+          payload?.event(access.parent, wire)
         if (key.endsWith('Ids')) return change(access, JSON.stringify(wire))
+        payload?.command(access, wire, !client)
         const token = (client ? 'c' : 'd') + wire.replaceAll('-', '$')
         needed.set(token, prefix + token)
         change(access, prefix + token + (client ? '(' + client + ')' : ''))
@@ -202,9 +235,11 @@ export function netwivIpc({ contract: input, sharedClient }) {
           const value = declaration && ts.isVariableDeclaration(declaration) && declaration.parent.flags & ts.NodeFlags.Const
             ? declaration.initializer : name
           if (!value || !ts.isStringLiteralLike(value) || !Object.hasOwn(contract.events, value.text)) fail(name)
+          payload?.event(call, contract.events[value.text])
           change(name, JSON.stringify(contract.events[value.text]))
         } else if (binding && (binding.key !== 'createCommands' || binding.client)) member(node, binding.key, binding.client)
       })
+      payload?.finish(visit)
       let last = code.length
       for (const [start, end, value] of changes.sort((a, b) => b[0] - a[0])) {
         if (end > last) this.error('Nested IPC references require separate declarations', start)

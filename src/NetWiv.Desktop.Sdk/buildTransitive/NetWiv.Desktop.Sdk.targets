@@ -66,6 +66,8 @@
     </ItemGroup>
     <PropertyGroup Condition="'$(_NetWivOpaqueIpc)' == 'true'">
       <DefineConstants>$(DefineConstants);NETWIV_OPAQUE_IPC</DefineConstants>
+      <DefineConstants Condition="'$(_NetWivOpaqueArguments)' == 'true'">$(DefineConstants);NETWIV_OPAQUE_ARGUMENTS</DefineConstants>
+      <DefineConstants Condition="'$(_NetWivAllIpcFields)' == 'true'">$(DefineConstants);NETWIV_ALL_IPC_FIELDS</DefineConstants>
     </PropertyGroup>
     <PropertyGroup Condition="'$(_NetWivOpaqueIpc)' == 'true' or '$(_NetWivProtectAssets)' == 'true'">
       <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
@@ -101,6 +103,8 @@
       <Output TaskParameter="AssetsDirectory" PropertyName="NetWivAssetsDirectory" />
       <Output TaskParameter="ProtectAssets" PropertyName="_NetWivProtectAssets" />
       <Output TaskParameter="OpaqueIpc" PropertyName="_NetWivOpaqueIpc" />
+      <Output TaskParameter="OpaqueArguments" PropertyName="_NetWivOpaqueArguments" />
+      <Output TaskParameter="AllIpcFields" PropertyName="_NetWivAllIpcFields" />
       <Output TaskParameter="WhiteLabel" PropertyName="_NetWivWhiteLabel" />
       <Output TaskParameter="Manifest" PropertyName="ApplicationManifest" Condition="'$(RuntimeIdentifier)' == 'win-x64'" />
       <Output TaskParameter="Icon" PropertyName="ApplicationIcon" Condition="'$(RuntimeIdentifier)' == 'win-x64'" />

@@ -461,13 +461,81 @@ named import하며 별칭, 정적 인덱스와 `Object.hasOwn(backend, 'loadLibr
 `[IpcField]`는 IPC에서만 JSON 속성 이름을 바꾼다. 공유 JsonContext를 쓰는 경우에도
 저장·내보내기·외부 API는 원래 키를 쓴다. 프리셋은 기존과 같이 Metadata 모드와
 루트별 JsonSerializable 선언이 필요하다. 확장 데이터가 있는 DTO는 지원하지 않는다.
-사전 키, 다형성 판별자와 명명 인수는 변환하지 않는다.
+사전 키와 다형성 판별자는 유지한다. 기본 설정에서는 명명 인수도 유지한다.
 
 저장 키를 실행 파일에 유지해야 한다면 `[IpcField("libraryLookup"), JsonPropertyName("library_key")]`처럼
 별도 IPC 식별자를 선언한다. `fieldIds.libraryLookup`은 named 빌드에서 `library_key`,
 opaque 빌드에서 생성된 ID다. 같은 식별자는 앱 전체에서 같은 저장 키를 가리켜야 한다.
-프런트엔드는 입력과 응답 모두 `fieldIds`로 접근한다. 별칭을 생략하면 저장 키 자체가
+기본 설정에서는 입력과 응답 모두 `fieldIds`로 접근한다. 별칭을 생략하면 저장 키 자체가
 감사 대상이므로 실행 파일이나 웹 자산에 남아 있으면 엄격 감사가 실패한다.
+
+### 명명 인수와 DTO 자동 변환
+
+`deployment.ipc`에서 두 옵션을 독립적으로 선택한다. `argumentMode`의 기본값은
+`named`, `fieldMode`의 기본값은 `explicit`이다. 자동 변환은 opaque 빌드에서만
+적용한다. 일반 Debug 빌드는 원래 이름을 사용한다. 호스트, 생성기, SDK, Vite
+플러그인을 함께 갱신하고 계약과 웹 자산을 다시 생성한다.
+
+```json
+{
+  "deployment": {
+    "ipc": {
+      "identifierMode": "opaque",
+      "argumentMode": "opaque",
+      "fieldMode": "all",
+      "unresolvedReferences": "error"
+    }
+  }
+}
+```
+
+* `argumentMode: "opaque"`는 `NamedArguments = true`의 각 최상위 인수에 명령별
+  전송 키를 할당한다. 서비스, 컨텍스트, 취소 토큰과 바이너리 본문은 제외한다.
+  원문 키, 누락, 중복, 알 수 없는 인수는 거부한다. DTO의 null과 미등록 멤버
+  처리, 64비트 정수 인코딩 등은 선택한 직렬화 계약을 따른다.
+* `fieldMode: "all"`은 정적 DTO의 JSON 이름별로 키를 생성한다. 같은 이름은
+  여러 DTO에서 같은 키를 쓴다. `[IpcField("alias")]`는 별도 식별자를 지정하며
+  `[IpcFieldIgnore]`는 해당 멤버 이름을 유지한다. 둘을 함께 지정하면 NWD005다.
+  사전은 값만 변환한다. `object`, `JsonElement` 내부와 확장 데이터 DTO의 직접
+  멤버는 변환하지 않으며 NWD006으로 알린다. 기존 프리셋의 확장 데이터 제한은 유지한다.
+
+```ts
+// sharedClient로 등록한 backend를 직접 import한 모듈
+const hit = await backend.SEARCH({ filter: { keyword: 'abc' }, limit: 5 })
+if (hit) show(hit.displayTitle)
+onBackendEvent('changed', payload => show(payload.displayTitle))
+```
+
+두 옵션을 켜면 위의 `filter`, `keyword`, `limit`, `displayTitle` 모두 전송 시
+바뀐다. 생성된 TypeScript는 원래 이름을 노출하며 Vite가 해당 호출과 연결된
+속성 접근을 빌드 중 변환한다. 일반 객체와 저장용 JSON은 별도로 취급한다.
+이벤트는 서버에서 `DesktopEndpoints.EventMetadata<T>(DesktopEndpoints.Events.changed)`로
+직렬화한다. 프런트엔드는 두 번째 인자에 인라인 핸들러를 넘긴다.
+
+요청은 리터럴, 단일 사용 지역 상수, 배열, 판별자가 정적인 다형성 객체를 지원한다.
+결과는 같은 모듈에서 `await`, `.then`, 구조 분해, 정적 속성 접근, 배열 순회와
+`for await`로 읽는다. DTO 전체를 다른 함수에 넘기거나 반환하는 코드, 동적 DTO 키,
+스프레드, 간접 콜백 등 변환을 확정할 수 없는 사용은 빌드 오류다. 저장하거나
+공유할 때는 필요한 속성을 읽어 별도 객체로 만든다. 원시 전송 API의 인수나
+임의의 JSON 문자열에는 변환이 적용되지 않는다.
+
+사용자 정의 검증기는 빌드 시 아래처럼 생성한다. 공용 클라이언트에서 요청을 전송하기
+직전과 응답·이벤트·스트림 항목을 앱으로 전달하기 직전에 **전송 키 기준**으로
+검증한다. 참조는 같은 스키마의 `definitions`에서 해석한다. 원격 HTTP와 WebSocket도
+같은 규칙을 사용한다. 브라우저에 포함하는 검증 코드에는 전송 ID와 전송 키만 쓴다.
+
+```js
+// Node 빌드 스크립트
+import { readIpcContract } from '@netwiv/desktop/vite'
+const { contract, schema } = readIpcContract('./obj/contract/ipc.contract.json')
+const search = schema.endpoints.find(e => e.id === contract.commands.SEARCH)
+// search.request, search.result, schema.events[contract.events.changed]
+```
+
+자동 변환의 내부 계약은 v2다. `arguments`는 명령별 인수표이고 `logicalKeys`는
+전송 키에서 원래 이름으로 가는 표다. 두 표와 시드는 빌드 전용이다. 전송 스키마와
+키 대응의 해시가 지문에 반영된다. 플러그인과 `readIpcContract`는 생성 모듈,
+스키마와 키 대응이 일치하는지 확인한다.
 
 브라우저와 서버를 별도로 배포하면 앱이 첫 요청 전에
 `DesktopEndpoints.ContractFingerprint`와 프런트엔드 `contractFingerprint`를 교환하고
@@ -487,6 +555,12 @@ netwiv audit --published ./published --contract obj/contract/ipc.contract.json -
 경로, 위치를 출력하므로 비공개 로컬 터미널에서만 사용한다. 진단에 필요한
 ID 역조회는 내부 계약의 commands, events, fields에서 한다. 시드, 계약표,
 개발 스키마와 소스맵은 배포물에 포함하지 않는다. 설치 파일은 해제 후에도 검사한다.
+
+자동 변환 대상의 원래 이름은 저장·외부 API에도 쓰일 수 있어 `logical-key`로
+별도 집계한다. 해당 이름만으로는 엄격 감사가 실패하지 않는다. 전송 키와 원문을
+직접 연결하는 리터럴 표(`key-map`), 알려진 명령의 JSON 요청에 남은 원문 인수
+(`named-argument`)는 실패한다. 동적으로 조립한 대응표까지 식별하거나 실행 파일
+전체의 원문 부재를 보장하지 않는다.
 
 검사는 ZIP, gzip, Brotli와 내장 보호 번들을 열어 본다. 전체 512 MiB, 32,768개
 항목, 중첩 5단계 한도를 넘거나 읽을 수 없는 영역, 인식한 미지원 압축 파일은

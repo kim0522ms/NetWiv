@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { netwivIpc } from '../../packages/desktop-api/vite.mjs'
+import { netwivIpc, readIpcContract } from '../../packages/desktop-api/vite.mjs'
 
 test('opaque references follow lexical bindings and reject table escapes', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'ipc-'))
@@ -94,4 +94,78 @@ test('shared client and subscriptions resolve by module and lexical symbol in ei
   plugin.buildStart.call(context)
   assert.equal(await run(helper, module), undefined)
   assert.equal(await run(caller), undefined)
+})
+
+test('v2 transforms only contract-bound payloads, including subscriptions, stream items and dictionary values', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'ipc-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const generated = join(dir, 'endpoints.ts'), module = join(dir, 'backend.ts'), app = join(dir, 'app.ts')
+  const file = join(dir, 'ipc.contract.json')
+  const hash = text => createHash('sha256').update('ipc-v1\n' + text).digest('hex')
+  const logicalKeys = { 'w-filter': 'filter', 'w-limit': 'limit', 'w-key': 'keyword', 'w-title': 'displayTitle', 'w-index': 'index' }
+  const item = { $ref: '#/definitions/Hit' }
+  const filter = { properties: { 'w-key': { type: 'string' } } }
+  const request = { properties: { 'w-filter': filter, 'w-limit': {},
+    dict: { additionalProperties: filter }, variant: { oneOf: [
+      { properties: { kind: { const: -1 }, ...filter.properties } }, { properties: { kind: { const: 'none' } } }
+    ] } } }
+  const schema = JSON.stringify({ 'x-netwiv-key-map': hash(JSON.stringify(logicalKeys)),
+    endpoints: [{ id: 's', kind: 'invoke', request, result: item }, { id: 'l', kind: 'stream', request: {}, result: item }],
+    events: { e: item }, definitions: { Hit: { properties: {
+      'w-title': { type: 'string' }, 'w-index': { additionalProperties: { items: item } }, raw: {} } } } })
+  const catalog = { version: 2, opaque: true, logicalKeys, arguments: {}, moduleHash: hash('generated'), fingerprint: hash(schema),
+    commands: { SEARCH: 's', LIST: 'l' }, events: { update: 'e' }, fields: { query: 'w-key', label: 'w-title' } }
+  writeFileSync(generated, 'generated')
+  writeFileSync(join(dir, 'endpoints.schema.json'), schema)
+  writeFileSync(file, JSON.stringify(catalog))
+  const context = { addWatchFile() {}, resolve: async path => ({ id: path === 'backend' ? module : generated }),
+    error(message, pos) { throw new Error(message + ' at ' + pos) } }
+  const plugin = netwivIpc({ contract: file, sharedClient: { module, name: 'api', events: ['on'] } })
+  plugin.buildStart.call(context)
+  const run = code => plugin.transform.call(context, "import {api,on} from 'backend';" + code, app)
+  const call = "api.SEARCH({filter:{keyword:'x'},limit:2})"
+  const inputs = readIpcContract(file)
+  const result = inputs.schema.endpoints.find(e => e.id === inputs.contract.commands.SEARCH).result
+  assert.equal(inputs.schema.definitions[result.$ref.split('/').pop()].properties['w-title'].type, 'string')
+  const explicit = await run("import {fieldIds} from './endpoints'; const x=await api.SEARCH({filter:{[fieldIds.query]:'x'},limit:2}); sink(x[fieldIds.label])")
+  assert.match(explicit.code, /\["w-key"\]:'x'/)
+  assert.match(explicit.code, /x\["w-title"\]/)
+  const { code } = await run(`
+    const limit = 2, lookup = 'keyword'
+    const local = {keyword:'public', displayTitle:'saved'}
+    const result = await api.SEARCH({filter:{keyword:local.keyword},limit})
+    sink(result && result.displayTitle,result?.index[lookup][0]['displayTitle'],local.displayTitle,result.raw.displayTitle)
+    on('update', ({displayTitle: text}) => sink(text))
+    for await (const row of api.LIST({})) sink(row.displayTitle)
+    const {displayTitle} = await ${call}
+    sink(displayTitle)
+    const obj = {dict:{[lookup]:{keyword:'in'}},variant:{kind:-1,keyword:'tag'}}
+    const answer = await api.SEARCH(obj)
+    for (const child of answer.index.keyword) sink(child.displayTitle)
+  `)
+  const runtime = await plugin.transform.call(context, 'generated', generated)
+  const lines = code.replace("import {api,on} from 'backend';", '').split('\n')
+  assert.doesNotMatch(runtime, /keyword|displayTitle|SEARCH|logicalKeys/)
+  assert.doesNotMatch(code, /\.SEARCH|\.LIST|\.index\[/)
+  const received = [], calls = []
+  const hit = { 'w-title': 'ok', 'w-index': { keyword: [{ 'w-title': 'nested' }] }, raw: { displayTitle: 'raw' } }
+  const api = { async invoke(d, args) { calls.push(args); return hit }, async *stream() { yield hit } }
+  const imports = lines.shift().match(/\{([^}]+)\}/)[1].replaceAll(' as ', ': ')
+  const exports = await import('data:text/javascript,' + encodeURIComponent(runtime))
+  const execute = new Function('exports', 'api', 'on', 'sink', 'const {' + imports + '}=exports;return (async()=>{' + lines.join('\n') + '})()')
+  await execute(exports, api, (event, handler) => { assert.equal(event, 'e'); handler(hit) }, (...args) => received.push(...args))
+  assert.deepEqual(calls[0], { 'w-filter': { 'w-key': 'public' }, 'w-limit': 2 })
+  assert.deepEqual(calls[2], { dict: { keyword: { 'w-key': 'in' } }, variant: { kind: -1, 'w-key': 'tag' } })
+  assert.deepEqual(received, ['ok', 'nested', 'saved', 'raw', 'ok', 'ok', 'ok', 'nested'])
+  for (const bad of ['api.SEARCH({...args})', 'api.SEARCH({bad:0})', 'api.SEARCH(input)',
+    'const x=await ' + call + ';export {x}', 'const x=await ' + call + ';export {x as y}',
+    'const arg={limit:2}; api.SEARCH(arg);export {arg}',
+    'const x=await ' + call + ';save(x)', 'const x=await ' + call + ';x[k]', 'on("update",external)'])
+    await assert.rejects(run(bad), /Unresolved IPC payload/)
+  writeFileSync(file, JSON.stringify({ ...catalog, logicalKeys: {} }))
+  assert.throws(() => plugin.buildStart.call(context), /key map/)
+  writeFileSync(file, JSON.stringify({ ...catalog, arguments: { SEARCH: { filter: 'w-limit' } } }))
+  assert.throws(() => readIpcContract(file), /argument map/)
+  writeFileSync(file, JSON.stringify({ ...catalog, version: 1 }))
+  assert.throws(() => readIpcContract(file), /version/)
 })

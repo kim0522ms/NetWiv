@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import tempfile
 import unittest
 import zipfile
@@ -7,6 +8,39 @@ from pathlib import Path
 spec = importlib.util.spec_from_file_location('desktop_release', Path(__file__).with_name('desktop-release.py'))
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
+
+
+class ReleaseVersionTests(unittest.TestCase):
+    def test_repository_versions_match(self):
+        repository = Path(__file__).resolve().parent.parent
+        package = repository / 'packages/desktop-api/package.json'
+        version = json.loads(package.read_text(encoding='utf-8-sig'))['version']
+        self.assertEqual(release.release_version(repository, 'v' + version), version)
+
+    def test_tag_requires_all_source_versions(self):
+        version = '1.2.3-preview.1'
+        tag = 'v' + version
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            api = root / 'packages/desktop-api'
+            api.mkdir(parents=True)
+            for stale in (None, 'props', 'package', 'lock', 'root'):
+                with self.subTest(stale=stale):
+                    def value(field):
+                        return '1.2.2' if field == stale else version
+
+                    props = f'<Project><PropertyGroup><Version>{value("props")}</Version></PropertyGroup></Project>'
+                    (root / 'Directory.Build.props').write_text(props, encoding='utf-8')
+                    (api / 'package.json').write_text(json.dumps({'version': value('package')}), encoding='utf-8')
+                    lock = {'version': value('lock'), 'packages': {'': {'version': value('root')}}}
+                    (api / 'package-lock.json').write_text(json.dumps(lock), encoding='utf-8')
+                    if stale is None:
+                        self.assertEqual(release.release_version(root, tag), version)
+                        with self.assertRaises(ValueError):
+                            release.release_version(root, 'v1.2.3')
+                    else:
+                        with self.assertRaisesRegex(ValueError, '1.2.2'):
+                            release.release_version(root, tag)
 
 
 class DesktopReleaseTests(unittest.TestCase):

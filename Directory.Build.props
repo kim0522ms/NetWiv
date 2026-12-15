@@ -8,7 +8,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <Deterministic>true</Deterministic>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <Version>0.4.2</Version>
+    <Version>0.4.3</Version>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <Authors>NetWiv contributors</Authors>
     <Description>Independent .NET desktop runtime and tooling with optional NativeAOT publishing.</Description>

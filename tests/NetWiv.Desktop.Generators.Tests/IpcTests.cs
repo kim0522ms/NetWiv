@@ -24,6 +24,47 @@ public sealed partial class GeneratorTests
         }
         """;
 
+    [Theory]
+    [InlineData("PropertyNamingPolicy=JsonKnownNamingPolicy.CamelCase")]
+    [InlineData("JsonSerializerDefaults.Web, GenerationMode=JsonSourceGenerationMode.Metadata")]
+    public void SharedContextUsesPrivateIpcKeysOnlyInOpaqueBuilds(string options)
+    {
+        var source = ContextBase + $$"""
+            [JsonSourceGenerationOptions({{options}})]
+            [JsonSerializable(typeof(Report))]
+            sealed class Shared : StaticContext { public static Shared Default { get; } = new(); }
+            public record Item([property:IpcField("ipcKey"), JsonPropertyName("stored_key")] string Key, string Label);
+            public record Report(Item[] Items);
+            static class C {
+                [DesktopEndpoint("read", JsonContext=typeof(Shared))] internal static Report Echo(Report value) => value;
+            }
+            """;
+        var result = RunWithSeed(OpaqueOptions, source, Convert.ToBase64String(new byte[32]));
+        Assert.Empty(result.Diagnostics);
+        Assert.DoesNotContain(result.Compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        using var contract = Contract(result);
+        using var map = JsonDocument.Parse(contract.RootElement.GetProperty("identities").GetString()!);
+        var wire = map.RootElement.GetProperty("fields").GetProperty("ipcKey").GetString()!;
+        var schema = contract.RootElement.GetProperty("schema").GetString()!;
+        Assert.Contains(wire, schema);
+        Assert.Contains("label", schema);
+        Assert.DoesNotContain("stored_key", schema);
+        using var named = Contract(Run(source));
+        Assert.Contains("stored_key", named.RootElement.GetProperty("schema").GetString()!);
+        using var namedMap = JsonDocument.Parse(named.RootElement.GetProperty("identities").GetString()!);
+        Assert.Equal("stored_key", namedMap.RootElement.GetProperty("fields").GetProperty("ipcKey").GetString());
+        Assert.DoesNotContain("stored_key", map.RootElement.GetProperty("fields").GetRawText());
+    }
+
+    [Fact]
+    public void RejectsAmbiguousFieldAliasesInBothModes()
+    {
+        var conflict = Feature.Replace("string PublicLabel", "[property: IpcField(\"inspectReport\")] string PublicLabel", StringComparison.Ordinal);
+        Assert.Contains(Run(conflict).Diagnostics, d => d.Id == "NWD005");
+        Assert.Contains(RunWithSeed(OpaqueOptions, conflict, Convert.ToBase64String(new byte[32])).Diagnostics,
+            d => d.Id == "NWD005");
+    }
+
     [Fact]
     public void OpaqueUsesDistinctDomainsAndOneVersionedContract()
     {

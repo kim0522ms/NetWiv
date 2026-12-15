@@ -354,6 +354,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         public bool CanSet => Symbol is IPropertySymbol property ? property.SetMethod?.DeclaredAccessibility == Accessibility.Public : !((IFieldSymbol)Symbol).IsReadOnly;
         public bool Required => Symbol is IPropertySymbol property ? property.IsRequired : ((IFieldSymbol)Symbol).IsRequired;
         public string JsonName { get; set; } = jsonName;
+        public string? ContextName { get; set; }
         public bool CanGet => Symbol is IFieldSymbol || Symbol is IPropertySymbol property && property.GetMethod?.DeclaredAccessibility == Accessibility.Public;
         public int Ignore { get; set; }
         public bool ExplicitIgnore { get; set; }
@@ -407,7 +408,7 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         public IEnumerable<Property> ContractMembers(WireType model, bool reading) => model.Properties.Where(property => !property.Extension &&
             (reading ? property.Ignore != 1 || Policy.Preset is not null && !model.Properties.Any(other => other.Ignore != 1 &&
                 string.Equals(other.JsonName, property.JsonName, Policy.CaseInsensitive ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) : property.Output))
-            .GroupBy(property => property.JsonName, Policy.CaseInsensitive ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).Select(group => group.First());
+            .GroupBy(property => property.JsonName, NameComparer).Select(group => group.First());
         private bool AllowsNull(ITypeSymbol type, bool member = false) => type.IsReferenceType &&
             (type.NullableAnnotation == NullableAnnotation.Annotated || Policy.Preset is not null &&
                 (!member || !Policy.RespectNullable || type.NullableAnnotation == NullableAnnotation.None));
@@ -620,11 +621,19 @@ public sealed partial class DesktopEndpointGenerator : IIncrementalGenerator
         {
             if (Policy.Preset is not null)
             {
+                var isolated = Types.Any(model => model.Properties.Any(p => p.ContextName is not null));
+                if (isolated) EmitIpcOptions(source);
                 foreach (var index in roots.OrderBy(index => index))
                 {
                     var type = Type(Types[index].Symbol);
                     source.Append("    internal static readonly global::System.Text.Json.Serialization.Metadata.JsonTypeInfo<").Append(type).Append("> Info_").Append(index)
-                        .Append(" = (global::System.Text.Json.Serialization.Metadata.JsonTypeInfo<").Append(type).Append(">)((global::System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver)")
+                        .Append(" = (global::System.Text.Json.Serialization.Metadata.JsonTypeInfo<").Append(type).Append(">)");
+                    if (isolated)
+                    {
+                        source.Append("Options.GetTypeInfo(typeof(").Append(Type(Types[index].Symbol.WithNullableAnnotation(NullableAnnotation.NotAnnotated))).AppendLine("))!;");
+                        continue;
+                    }
+                    source.Append("((global::System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver)")
                         .Append(Type(Context!)).Append(".Default).GetTypeInfo(typeof(").Append(Type(Types[index].Symbol.WithNullableAnnotation(NullableAnnotation.NotAnnotated))).Append("), ")
                         .Append(Type(Context!)).AppendLine(".Default.Options)!;");
                 }

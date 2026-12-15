@@ -416,11 +416,57 @@ subscribe(eventIds.libraryChanged)
 라우터, 수동 등록, 정책 목록, 응답 검증기, 원격 API는 앱이 관리한다.
 앱이 별도 공개 API를 제공할 때는 생성 명령과 구분해 등록한다.
 
-`[assembly: EventPayload(...)]`를 선언한 이벤트에 `DesktopEndpoints.Events`와
-`eventIds`를 사용한다. 일반 JSON 안의 name은 바뀌지 않는다. 생성기가 독립적으로
-직렬화하는 DTO에서만 `[IpcField]`를 사용한다. 같은 JSON 키는 같은 앱 내에서
-같은 필드 ID를 쓴다. 공유 JsonContext와 확장 데이터가 있는 타입은 제외한다.
-사전 키, 다형성 판별자, 저장용 직렬화, 명명 인수는 변환하지 않는다.
+공용 모듈에서 명령 객체를 내보낼 때는 Vite에 모듈 경로와 내보낸 이름을 지정한다.
+경로는 빌드 작업 디렉터리 기준이거나 절대 경로다. named 빌드는 원본을 사용한다.
+
+```js
+netwivIpc({
+  contract: './obj/contract/ipc.contract.json',
+  sharedClient: {
+    module: './src/backend.ts',
+    name: 'backend',
+    events: ['onBackendEvent']
+  }
+})
+```
+
+```ts
+// src/backend.ts
+import { createCommands } from '../obj/contract/endpoints'
+import { transport } from './transport'
+export const backend = createCommands(transport)
+export function onBackendEvent(name: string, handler: (payload: unknown) => void) {
+  return transport.listen(name, handler)
+}
+
+// src/view.ts
+import { backend, onBackendEvent } from './backend'
+await backend.loadLibrary({ key })
+onBackendEvent('libraryChanged', refresh)
+```
+
+공용 객체는 `export const`와 생성된 `createCommands`로 선언한다. 호출부는 직접
+named import하며 별칭, 정적 인덱스와 `Object.hasOwn(backend, 'loadLibrary')`도
+지원한다. 전송 계층은 전달받은 endpoint.id와 이벤트 ID를 그대로 사용한다.
+원격 HTTP·WebSocket 양쪽에도 같은 계약이 필요하다. 권한은 별도로 검사한다.
+
+`events`에는 첫 인자가 이벤트명인 함수만 등록한다. `[assembly: EventPayload(...)]`로
+선언한 이벤트를 문자열 리터럴, 같은 모듈의 문자열 리터럴 const 또는 생성된
+`eventIds.libraryChanged`로 전달한다. 등록한 함수끼리 첫 인자를 그대로 전달할 수 있다.
+등록되지 않은 이벤트명, 동적 키, 함수 자체를 다른 곳에 넘기는 코드는 빌드 오류다.
+앱이 직접 이벤트 프레임을 만들 때는 `DesktopEndpoints.Events`를 사용한다.
+일반 JSON 안의 name은 바뀌지 않는다.
+
+`[IpcField]`는 IPC에서만 JSON 속성 이름을 바꾼다. 공유 JsonContext를 쓰는 경우에도
+저장·내보내기·외부 API는 원래 키를 쓴다. 프리셋은 기존과 같이 Metadata 모드와
+루트별 JsonSerializable 선언이 필요하다. 확장 데이터가 있는 DTO는 지원하지 않는다.
+사전 키, 다형성 판별자와 명명 인수는 변환하지 않는다.
+
+저장 키를 실행 파일에 유지해야 한다면 `[IpcField("libraryLookup"), JsonPropertyName("library_key")]`처럼
+별도 IPC 식별자를 선언한다. `fieldIds.libraryLookup`은 named 빌드에서 `library_key`,
+opaque 빌드에서 생성된 ID다. 같은 식별자는 앱 전체에서 같은 저장 키를 가리켜야 한다.
+프런트엔드는 입력과 응답 모두 `fieldIds`로 접근한다. 별칭을 생략하면 저장 키 자체가
+감사 대상이므로 실행 파일이나 웹 자산에 남아 있으면 엄격 감사가 실패한다.
 
 브라우저와 서버를 별도로 배포하면 앱이 첫 요청 전에
 `DesktopEndpoints.ContractFingerprint`와 프런트엔드 `contractFingerprint`를 교환하고
@@ -446,6 +492,9 @@ ID 역조회는 내부 계약의 commands, events, fields에서 한다. 시드, 
 미검사로 처리한다. 엄격 모드는 누락, 미검사, 금지된 원문과 디버그 파일에서
 실패한다. 짧은 부분 일치는 경고로 구분한다. 바이트 검색은 임의의 외부 포맷,
 인코딩과 실행 중 생성되는 문자열을 모두 판별할 수 없다.
+빌드 경로 검사에서 Emscripten의 UTF-8 `HOME:"/home/web_user"` 항목과
+Windows Sandbox의 독립된 UTF-16LE `C:\Users\WDAGUtilityAccount\Desktop` 문자열은
+제외한다. 두 경로의 하위 파일과 소스맵은 계속 검사한다.
 
 보호 번들은 웹 파일별로 Brotli 압축과 AES-256-GCM 인증 암호화를 적용하고
 요청 시 복호화한다. 앱이 로컬에서 읽을 수 있도록 번들 키도 함께 배포한다.

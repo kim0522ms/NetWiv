@@ -9,6 +9,7 @@ internal sealed partial class DocumentSession
 {
     private const int BinaryChunkBytes = 48 * 1024;
 
+    internal Action? CreditBlocked { get; set; }
     internal int WaitingForStreamCredit
     {
         get { lock (gate) return pending.Values.Count(request => request.Credit?.IsWaiting == true); }

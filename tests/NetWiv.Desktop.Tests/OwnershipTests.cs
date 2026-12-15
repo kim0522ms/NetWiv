@@ -17,7 +17,7 @@ internal static class OwnershipTests
         var sourceHost = fixture.Backend.Windows.First();
         var attachment = sourceHost.DeferChild = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var creation = source.CreateWebViewAsync("initial", new(), new(0, 0, 100, 100)).AsTask();
-        fixture.Until(() => sourceHost.Children.Count == 1);
+        fixture.Pump.Until(() => sourceHost.Children.Count == 1);
         var child = fixture.Session.GetWebView("initial");
         var host = sourceHost.Children.Single();
         var ownership = child.CaptureOwnership();
@@ -26,18 +26,18 @@ internal static class OwnershipTests
         var initialBounds = new LogicalRect(1, 2, 120, 130);
         var bounds = WithOwnershipAsync(ownership, () => child.SetBoundsAsync(initialBounds));
         attachment.SetResult(host);
-        fixture.Until(() => creation.IsCompleted && bounds.IsCompleted);
+        fixture.Pump.Until(Task.WhenAll(creation, bounds));
         creation.GetAwaiter().GetResult(); bounds.GetAwaiter().GetResult();
         ExpandedTests.Check(host.Bounds == initialBounds && ownership.IsCurrent && child.DocumentLifetime.IsCancellationRequested,
             "Initial layout must not require a privileged page session.");
         var move = WithOwnershipAsync(ownership, () => child.ReparentAsync(destination, new(3, 4, 150, 160)));
-        fixture.Until(() => move.IsCompleted);
+        fixture.Pump.Until(move);
         move.GetAwaiter().GetResult();
         ExpandedTests.Check(!ownership.IsCurrent && ReferenceEquals(child.Parent, destination) && host.Refreshes == 0
             && child.DocumentLifetime.IsCancellationRequested, "A pure initial move must not wait for a nonexistent first-document handshake.");
         var current = child.CaptureOwnership();
         var close = WithOwnershipAsync(current, () => child.CloseAsync(current.Lifetime));
-        fixture.Until(() => close.IsCompleted);
+        fixture.Pump.Until(close);
         close.GetAwaiter().GetResult();
         ExpandedTests.Check(!current.IsCurrent && host.CloseCount == 1 && fixture.Session.Failure is null,
             "Initial close must commit once without a ready document or a usable document cancellation token.");
@@ -49,21 +49,21 @@ internal static class OwnershipTests
         var source = fixture.Create("source");
         var destination = fixture.Create("destination");
         var creation = source.CreateWebViewAsync("aba", new(), new(0, 0, 100, 100)).AsTask();
-        fixture.Until(() => creation.IsCompleted);
+        fixture.Pump.Until(creation);
         var child = creation.GetAwaiter().GetResult();
         var host = fixture.Backend.Windows.First().Children.Single();
         host.Activate();
         var original = child.CaptureOwnership();
         var gate = host.NextReparent = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var first = child.ReparentAsync(destination, new(5, 6, 170, 180)).AsTask();
-        fixture.Until(() => host.Reparents == 1);
+        fixture.Pump.Until(() => host.Reparents == 1);
         ExpandedTests.Check(!original.IsCurrent && !original.Lifetime.IsCancellationRequested,
             "Ownership must revoke at move admission rather than waiting for parent publication or object closure.");
         ExpandedTests.Expect<OperationCanceledException>(() => child.CaptureOwnership());
         gate.SetResult();
-        fixture.Until(() => first.IsCompleted); first.GetAwaiter().GetResult();
+        fixture.Pump.Until(first); first.GetAwaiter().GetResult();
         var second = child.ReparentAsync(source, new(7, 8, 190, 200)).AsTask();
-        fixture.Until(() => second.IsCompleted); second.GetAwaiter().GetResult();
+        fixture.Pump.Until(second); second.GetAwaiter().GetResult();
         ExpandedTests.Check(ReferenceEquals(child.Parent, original.Parent) && !original.IsCurrent,
             "Returning to the same parent cannot revive an earlier ownership generation.");
         var current = child.CaptureOwnership();
@@ -80,7 +80,7 @@ internal static class OwnershipTests
             var source = fixture.Create("source");
             var destination = fixture.Create("destination");
             var creation = source.CreateWebViewAsync("inflight", new(), new(0, 0, 100, 100)).AsTask();
-            fixture.Until(() => creation.IsCompleted);
+            fixture.Pump.Until(creation);
             var child = creation.GetAwaiter().GetResult();
             var host = fixture.Backend.Windows.First().Children.Single();
             var calls = 0;
@@ -102,7 +102,7 @@ internal static class OwnershipTests
                 if (navigateAgain) host.Invalidate();
             };
             var move = child.ReparentAsync(destination, new(10, 20, 210, 220)).AsTask();
-            fixture.Until(() => move.IsCompleted); move.GetAwaiter().GetResult();
+            fixture.Pump.Until(move); move.GetAwaiter().GetResult();
             ExpandedTests.Check(inflight is { IsDeferred: true } && calls == 0 && ReferenceEquals(child.Parent, destination),
                 "No endpoint work may enter under an old-owner activation while the native view moves.");
             if (navigateAgain)
@@ -115,7 +115,7 @@ internal static class OwnershipTests
             ExpandedTests.Check(host.Activation is { IsDeferred: false } && child.IsDocumentCurrent(host.Activation.Epoch),
                 "The surviving or replacement document must receive a live bridge once ownership is stable.");
             Send(child, host.Activation!);
-            fixture.Until(() => calls == 1);
+            fixture.Pump.Until(() => calls == 1);
             ExpandedTests.Check(invocationOwner == destination.Id && fixture.Session.Failure is null,
                 "The first admitted page invocation must identify the newly committed managed parent.");
         }

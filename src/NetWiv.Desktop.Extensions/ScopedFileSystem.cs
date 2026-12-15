@@ -23,6 +23,30 @@ public sealed class ScopedFileSystem : IDisposable
     private long nextRule;
     private bool disposed;
     internal int MaximumBytes => maximumBytes;
+    private TaskCompletionSource? watchesChanged;
+
+    internal async Task WaitForWatchCountAsync(int expected, CancellationToken cancellation)
+    {
+        while (true)
+        {
+            Task changed;
+            lock (gate)
+            {
+                if (watches.Count == expected) return;
+                ObjectDisposedException.ThrowIf(disposed, this);
+                watchesChanged ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
+                changed = watchesChanged.Task;
+            }
+            await changed.WaitAsync(cancellation).ConfigureAwait(false);
+        }
+    }
+
+    private void NotifyWatchesChanged()
+    {
+        watchesChanged?.TrySetResult();
+        watchesChanged = null;
+    }
+
     internal int ActiveWatchCount { get { lock (gate) return watches.Count; } }
 
     /// <summary>Adds a host-owned subtree grant. Disposing its lease removes the grant and revokes affected handles/watches.</summary>
@@ -303,11 +327,16 @@ public sealed class ScopedFileSystem : IDisposable
             var resolved = Resolve(path, FilePermissions.Watch);
             var watch = new FileWatch(this, resolved, recursive, capacity);
             watches.Add(watch);
+            NotifyWatchesChanged();
             return watch;
         }
     }
 
-    internal void Remove(FileWatch watch) { lock (gate) watches.Remove(watch); }
+    internal void Remove(FileWatch watch)
+    {
+        lock (gate)
+            if (watches.Remove(watch)) NotifyWatchesChanged();
+    }
     internal void Remove(ScopedFileLease handle) { lock (gate) handles.Remove(handle); }
     internal string Relative(string fullPath)
     {
@@ -366,6 +395,7 @@ public sealed class ScopedFileSystem : IDisposable
             snapshot = watches.ToArray();
             openHandles = handles.ToArray();
             watches.Clear();
+            NotifyWatchesChanged();
             handles.Clear();
         }
         foreach (var watch in snapshot) watch.Dispose();

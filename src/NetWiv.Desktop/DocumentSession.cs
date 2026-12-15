@@ -93,7 +93,9 @@ internal sealed partial class DocumentSession
     internal string? CurrentEpoch { get { lock (gate) return epoch; } }
     internal CancellationToken Lifetime { get { lock (gate) return documentLifetime?.Token ?? new CancellationToken(true); } }
 
-    internal void Invalidate()
+    internal void Invalidate() => _ = InvalidateAsync();
+
+    internal Task InvalidateAsync()
     {
         Request[] abandoned;
         string? oldEpoch, oldNonce;
@@ -115,12 +117,13 @@ internal sealed partial class DocumentSession
             evaluations.Clear();
         }
         foreach (var request in abandoned) request.Cancel();
-        if (oldLifetime is not null) _ = RevokeDocumentAsync(oldLifetime);
+        var revoked = oldLifetime is null ? Task.CompletedTask : RevokeDocumentAsync(oldLifetime);
         if (oldEpoch is not null) window.OnDocumentInvalidated(oldEpoch);
         if (oldEpoch is not null && oldNonce is not null)
             _ = window.NotifyDocumentClosedAsync(oldNonce, "if(this.__NETWIV_DOCUMENT_NONCE__===" + Quote(oldNonce)
                 + "){this.__NETWIV_DESKTOP__?.receive({type:'closed',version:1,epoch:" + Quote(oldEpoch)
                 + ",error:{code:'document_closed',message:'The document is no longer active.'}});}");
+        return revoked;
     }
 
     private static async Task RevokeDocumentAsync(CancellationTokenSource lifetime)
@@ -229,7 +232,7 @@ internal sealed partial class DocumentSession
                     else
                     {
                         request = new Request(id, epoch, streams ? root.GetProperty("credits").GetInt32() : 0,
-                            streamBudget, documentLifetime!.Token)
+                            streamBudget, documentLifetime!.Token, CreditBlocked)
                         {
                             EndpointId = endpointId,
                             BinaryBytes = streams && root.TryGetProperty("binaryBytes", out var binaryBytes)
@@ -486,12 +489,12 @@ internal sealed partial class DocumentSession
         private bool disposed;
         private bool cancellationStarted;
         private string? failure;
-        public Request(string id, string epoch, int credits = 0, SemaphoreSlim? budget = null, CancellationToken documentLifetime = default)
+        public Request(string id, string epoch, int credits = 0, SemaphoreSlim? budget = null, CancellationToken documentLifetime = default, Action? creditBlocked = null)
         {
             Id = id;
             Epoch = epoch;
             Token = cancellation.Token;
-            Credit = credits == 0 ? null : new StreamCredit(credits, budget!);
+            Credit = credits == 0 ? null : new StreamCredit(credits, budget!, creditBlocked);
             DocumentLifetime = documentLifetime;
         }
         public string Id { get; }

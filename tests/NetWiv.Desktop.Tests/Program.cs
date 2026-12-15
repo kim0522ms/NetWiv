@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using NetWiv.Desktop;
@@ -76,7 +75,7 @@ static void ScriptAdmission()
     using var caller = new CancellationTokenSource();
     var queued = view.EvaluateScriptAsync("1", caller.Token);
     caller.Cancel();
-    f.Until(() => queued.IsCompleted);
+    f.Pump.Until(queued);
     var early = view.EvaluateScriptAsync("2", caller.Token);
     f.Dispatcher.Drain();
     Check(queued.IsCanceled && early.IsCanceled && f.Host.Evaluations.Count == 0, "Canceled evaluation reached the engine.");
@@ -89,7 +88,7 @@ static void ScriptReplies()
     using var f = new Fixture();
     var view = f.Window.WebView;
     var first = view.EvaluateScriptAsync("40+2");
-    f.Until(() => f.Host.Evaluations.Count == 1);
+    f.Pump.Until(() => f.Host.Evaluations.Count == 1);
     var script = f.Host.Evaluations.Single();
     var id = script.Split("const id = \"", StringSplitOptions.None)[1].Split('"')[0];
     var activation = f.Activation;
@@ -103,12 +102,12 @@ static void ScriptReplies()
     Reply(activation.Capability, NativeFrameKind.MainFrame, new Uri("https://foreign.invalid/"));
     Check(!first.IsCompleted, "A foreign message completed a script evaluation.");
     Reply(activation.Capability, NativeFrameKind.MainFrame, Fixture.Local, 42);
-    f.Until(() => first.IsCompleted);
+    f.Pump.Until(first);
     Check(first.GetAwaiter().GetResult().GetInt32() == 42, "Lost script result.");
     var pending = Enumerable.Range(0, 64).Select(_ => view.EvaluateScriptAsync("0")).ToArray();
     Throws<InvalidOperationException>(() => view.EvaluateScriptAsync("0").GetAwaiter().GetResult());
     f.Activate(Fixture.Local);
-    f.Until(() => pending.All(task => task.IsCompleted));
+    f.Pump.Until(Task.WhenAll(pending));
     Check(pending.All(task => task.IsCanceled), "A replacement document retained a script evaluation.");
     Check(!f.Host.Evaluations.Any(code => code.Contains("const id =") && code != script), "Stale code ran in the replacement document.");
 }
@@ -166,12 +165,13 @@ static void DispatcherConcurrency()
             await dispatcher.InvokeAsync(() => Interlocked.Increment(ref total));
     })).ToArray();
     var all = Task.WhenAll(producers);
-    var timeout = Stopwatch.StartNew();
-    while (!all.IsCompleted && timeout.Elapsed < TimeSpan.FromSeconds(10))
+    WaitHandle[] events = [signal, ((IAsyncResult)all).AsyncWaitHandle];
+    while (!all.IsCompleted)
     {
-        if (signal.WaitOne(1000)) dispatcher.Drain();
+        if (WaitHandle.WaitAny(events, TimeSpan.FromSeconds(30)) == WaitHandle.WaitTimeout)
+            throw new TimeoutException("Work was stranded without a wake.");
+        if (!all.IsCompleted) dispatcher.Drain();
     }
-    Check(all.IsCompleted, "Work was stranded without a wake.");
     all.GetAwaiter().GetResult();
     Check(total == 1600, "Concurrent producer work was lost or duplicated.");
 }
@@ -221,19 +221,19 @@ static void PermissionRules()
 {
     using var denied = new Fixture();
     denied.Send("a");
-    denied.Until(() => denied.Host.Scripts.Count != 0);
+    denied.Pump.Until(() => denied.Host.Scripts.Count != 0);
     Check(denied.Calls == 0 && denied.Host.Scripts.Single().Contains("permission_denied"), "Unspecified permission must deny.");
     using var allowed = new Fixture(permission => permission.AllowLocal("echo"));
     allowed.Send("b");
-    allowed.Until(() => allowed.Host.Scripts.Count != 0);
+    allowed.Pump.Until(() => allowed.Host.Scripts.Count != 0);
     Check(allowed.Calls == 1, "Explicit local grant must allow.");
     allowed.Activate(new Uri("https://example.invalid/"));
     allowed.Send("c");
-    allowed.Until(() => allowed.Host.Scripts.Count == 2);
+    allowed.Pump.Until(() => allowed.Host.Scripts.Count == 2);
     Check(allowed.Calls == 1 && allowed.Host.Scripts.Last().Contains("permission_denied"), "Local grant must not cover remote documents.");
     using var precedence = new Fixture(permission => { permission.AllowLocal("echo"); permission.DenyLocal("echo"); });
     precedence.Send("d");
-    precedence.Until(() => precedence.Host.Scripts.Count != 0);
+    precedence.Pump.Until(() => precedence.Host.Scripts.Count != 0);
     Check(precedence.Calls == 0, "Explicit denial must win.");
     var policy = new EndpointPermissions();
     policy.AllowOrigin("x", new Uri("https://example.invalid:444/"));
@@ -250,7 +250,7 @@ static void NativeAuthority()
     fixture.Dispatcher.Drain();
     Check(fixture.Calls == 0 && fixture.Host.Scripts.Count == 0, "Native identity and capability must both authenticate.");
     fixture.Send("gtk", frame: NativeFrameKind.Unavailable, source: null);
-    fixture.Until(() => fixture.Host.Scripts.Count != 0);
+    fixture.Pump.Until(() => fixture.Host.Scripts.Count != 0);
     Check(fixture.Calls == 1, "GTK requires the document capability when native frame metadata is unavailable.");
 }
 
@@ -295,9 +295,9 @@ static void CancellationCallbackBoundary()
     fixture.Dispatcher.Drain();
     var nativeThread = Environment.CurrentManagedThreadId;
     fixture.Window.Callbacks.InvalidateDocument();
-    fixture.Until(() => callback.Task.IsCompleted);
+    fixture.Pump.Until(callback.Task);
     Check(callback.Task.Result != nativeThread, "User cancellation callbacks cannot execute inside the native callback frame.");
-    fixture.Until(() => fixture.Host.Evaluations.Any(script => script.Contains("type:'closed'", StringComparison.Ordinal)));
+    fixture.Pump.Until(() => fixture.Host.Evaluations.Any(script => script.Contains("type:'closed'", StringComparison.Ordinal)));
     response.SetResult("late");
 }
 
@@ -310,12 +310,12 @@ static void RequestOwnership()
     fixture.Dispatcher.Drain();
     Check(fixture.Calls == 1, "A duplicate pending ID cannot execute twice.");
     response.SetResult("done");
-    fixture.Until(() => fixture.Host.Scripts.Count != 0);
+    fixture.Pump.Until(() => fixture.Host.Scripts.Count != 0);
     Check(fixture.Host.Scripts.Count == 1, "A request has exactly one terminal response.");
     using var cancelled = new Fixture(permission => permission.AllowLocal("echo"));
     cancelled.Send("cancelled");
     cancelled.Send("cancelled", type: "cancel");
-    cancelled.Until(() => cancelled.Host.Scripts.Count != 0);
+    cancelled.Pump.Until(() => cancelled.Host.Scripts.Count != 0);
     Check(cancelled.Calls == 0 && cancelled.Host.Scripts.Single().Contains("cancelled"), "Cancellation before execution must skip the handler and terminate.");
 }
 
@@ -323,7 +323,7 @@ static void CompletionGuard()
 {
     using var fixture = new Fixture(permission => permission.AllowLocal("echo"));
     fixture.Send("guard");
-    fixture.Until(() => fixture.Host.Scripts.Count != 0);
+    fixture.Pump.Until(() => fixture.Host.Scripts.Count != 0);
     Check(fixture.Host.Scripts.Single().StartsWith("if(this.__NETWIV_DOCUMENT_NONCE__===\"nonce-1\")", StringComparison.Ordinal),
         "The actual evaluated script must carry the old unpredictable document nonce.");
     Check(fixture.Activation.BootstrapScript.Contains("__NETWIV_DOCUMENT_NONCE__!==\"nonce-1\"", StringComparison.Ordinal),
@@ -354,13 +354,14 @@ static void FailedCreationShutdown()
     var backend = new DeferredBackend();
     var endpoints = new EndpointRegistry();
     var session = new DesktopSession(backend, endpoints, new());
-    var dispatcher = new QueuedUiDispatcher(() => { });
+    var pump = new UiTestPump();
+    var dispatcher = pump.Dispatcher;
     session.Start(dispatcher, Fixture.Local);
     var creation = session.CreateWindowAsync(new WindowOptions()).AsTask();
     dispatcher.Drain();
     var stop = session.StopAsync().AsTask();
     backend.Creation.SetException(new InvalidOperationException("creation failed"));
-    PumpUntil(dispatcher, () => creation.IsCompleted && stop.IsCompleted);
+    pump.Until(Task.WhenAll(creation, stop));
     Check(creation.IsFaulted && stop.IsCompletedSuccessfully && backend.Stops == 1, "Failed creation must unblock accepted shutdown.");
     session.End();
 }
@@ -372,7 +373,7 @@ static void CloseVetoAndDeferral()
     veto.Window.Closing += (_, request) => { events++; request.Cancel = true; };
     veto.Window.Callbacks.CloseRequested!();
     Check(events == 0, "Native user close must not run user handlers in the callback frame.");
-    veto.Until(() => events == 1);
+    veto.Pump.Until(() => events == 1);
     veto.Dispatcher.Drain();
     Check(veto.Host.CloseCount == 0, "Veto must preserve the native window.");
 
@@ -382,22 +383,22 @@ static void CloseVetoAndDeferral()
     deferred.Window.Closing += (_, request) => { args = request; deferral = request.GetDeferral(); };
     var first = deferred.Window.RequestCloseAsync().AsTask();
     var second = deferred.Window.RequestCloseAsync().AsTask();
-    deferred.Until(() => deferral is not null);
+    deferred.Pump.Until(() => deferral is not null);
     Check(ReferenceEquals(first, second) && !first.IsCompleted && deferred.Host.CloseCount == 0, "Repeated user close must share the pending decision.");
     Throws<InvalidOperationException>(() => args!.GetDeferral());
     deferral!.Complete();
     deferral.Complete();
-    deferred.Until(() => first.IsCompleted);
+    deferred.Pump.Until(first);
     Check(first.Result && deferred.Host.CloseCount == 1, "Approved deferral closes exactly once.");
 }
 
 static void CloseDeferralShutdown()
 {
-    using var timeout = new Fixture(closeTimeout: TimeSpan.FromMilliseconds(20));
+    using var timeout = new Fixture(closeTimeout: TimeSpan.Zero);
     WindowCloseDeferral? pending = null;
     timeout.Window.Closing += (_, request) => pending = request.GetDeferral();
     var request = timeout.Window.RequestCloseAsync().AsTask();
-    timeout.Until(() => request.IsCompleted);
+    timeout.Pump.Until(request);
     Check(request.IsFaulted && request.Exception!.InnerException is TimeoutException
         && timeout.Window.LastCloseRequestFailure is TimeoutException && timeout.Host.CloseCount == 0,
         "Expired deferral must veto with an observable error.");
@@ -407,9 +408,9 @@ static void CloseDeferralShutdown()
     WindowCloseDeferral? outstanding = null;
     forced.Window.Closing += (_, args) => outstanding = args.GetDeferral();
     var waiting = forced.Window.RequestCloseAsync().AsTask();
-    forced.Until(() => outstanding is not null);
+    forced.Pump.Until(() => outstanding is not null);
     var close = forced.Window.CloseAsync().AsTask();
-    forced.Until(() => waiting.IsCompleted && close.IsCompleted);
+    forced.Pump.Until(Task.WhenAll(waiting, close));
     Check(waiting.Result && forced.Host.CloseCount == 1, "Forced close must bypass pending user deferrals.");
     outstanding!.Complete();
 }
@@ -418,17 +419,18 @@ static void WindowIdReuse()
 {
     var backend = new ReuseBackend();
     var session = new DesktopSession(backend, new(), new(), exitOnLastWindowClose: false);
-    var dispatcher = new QueuedUiDispatcher(() => { });
+    var pump = new UiTestPump();
+    var dispatcher = pump.Dispatcher;
     session.Start(dispatcher, Fixture.Local);
     var first = session.CreateWindowAsync(new WindowOptions { Id = "same" }).AsTask();
-    PumpUntil(dispatcher, () => first.IsCompleted);
+    pump.Until(first);
     var oldHost = backend.Hosts.Single();
     var close = first.Result.CloseAsync().AsTask();
-    PumpUntil(dispatcher, () => oldHost.CloseCount == 1);
+    pump.Until(() => oldHost.CloseCount == 1);
     var replacement = session.CreateWindowAsync(new WindowOptions { Id = "same" }).AsTask();
-    PumpUntil(dispatcher, () => replacement.IsCompleted);
+    pump.Until(replacement);
     oldHost.CloseCompletion.SetResult();
-    PumpUntil(dispatcher, () => close.IsCompleted);
+    pump.Until(close);
     var duplicate = session.CreateWindowAsync(new WindowOptions { Id = "same" }).AsTask();
     Check(duplicate.IsFaulted, "A late old closed notification must not remove the replacement registration.");
     session.End();
@@ -438,17 +440,18 @@ static void ResidentApplication()
 {
     var backend = new ReuseBackend();
     var session = new DesktopSession(backend, new(), new(), exitOnLastWindowClose: false);
-    var dispatcher = new QueuedUiDispatcher(() => { });
+    var pump = new UiTestPump();
+    var dispatcher = pump.Dispatcher;
     session.Start(dispatcher, Fixture.Local);
     var created = session.CreateWindowAsync(new WindowOptions()).AsTask();
-    PumpUntil(dispatcher, () => created.IsCompleted);
+    pump.Until(created);
     var close = created.Result.CloseAsync().AsTask();
-    PumpUntil(dispatcher, () => backend.Hosts[0].CloseCount == 1);
+    pump.Until(() => backend.Hosts[0].CloseCount == 1);
     backend.Hosts[0].CloseCompletion.SetResult();
-    PumpUntil(dispatcher, () => close.IsCompleted);
+    pump.Until(close);
     Check(session.State == DesktopSessionState.Running && backend.Stops == 0, "Resident app must retain its event loop.");
     var stop = session.StopAsync().AsTask();
-    PumpUntil(dispatcher, () => stop.IsCompleted);
+    pump.Until(stop);
     Check(backend.Stops == 1, "Explicit resident app stop must terminate the backend.");
     session.End();
 }
@@ -458,7 +461,7 @@ static void SaturatedCompletion()
     using var fixture = new Fixture(permission => permission.AllowLocal("echo"), capacity: 1);
     fixture.Dispatcher.Post(() => { });
     fixture.Send("overflow");
-    fixture.Until(() => fixture.Session.Failure is not null);
+    fixture.Pump.Until(() => fixture.Session.Failure is not null);
     Check(fixture.Calls == 0, "An accepted request that cannot execute must fault instead of hanging invisibly.");
 }
 
@@ -479,7 +482,8 @@ static void RunEarlyBridgeScenario(bool invalidate)
     var permissions = new EndpointPermissions();
     permissions.AllowLocal("echo");
     var session = new DesktopSession(backend, endpoints, permissions, exitOnLastWindowClose: false);
-    var dispatcher = new QueuedUiDispatcher(() => { });
+    var pump = new UiTestPump();
+    var dispatcher = pump.Dispatcher;
     session.Start(dispatcher, Fixture.Local);
     var creation = session.CreateWindowAsync(new WindowOptions()).AsTask();
     dispatcher.Drain();
@@ -487,7 +491,8 @@ static void RunEarlyBridgeScenario(bool invalidate)
         "Bridge callbacks may precede host attachment without failing or touching an unavailable host.");
     Check(calls == (invalidate ? 0 : 1), "Early invocation must obey queued document invalidation.");
     backend.Creation.SetResult(backend.Host);
-    PumpUntil(dispatcher, () => creation.IsCompleted && backend.Host.Evaluations.Count != 0);
+    pump.Until(creation);
+    pump.Until(() => backend.Host.Evaluations.Count != 0);
     Check(session.Failure is null, "Host attachment must release the waiting response without a session fault.");
     if (invalidate)
         Check(backend.Host.Evaluations.Single().Contains("type:'closed'", StringComparison.Ordinal),
@@ -498,12 +503,6 @@ static void RunEarlyBridgeScenario(bool invalidate)
     session.End();
 }
 
-static void PumpUntil(QueuedUiDispatcher dispatcher, Func<bool> done)
-{
-    var timeout = Stopwatch.StartNew();
-    while (!done() && timeout.Elapsed < TimeSpan.FromSeconds(5)) { dispatcher.Drain(); Thread.Sleep(1); }
-    Check(done(), "Timed out waiting for the runtime operation.");
-}
 static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
 static void Throws<T>(Action action) where T : Exception
 {
@@ -515,7 +514,8 @@ static void Throws<T>(Action action) where T : Exception
 sealed class Fixture : IDisposable
 {
     public static readonly Uri Local = new("https://netwiv.localhost/");
-    public QueuedUiDispatcher Dispatcher { get; }
+    internal UiTestPump Pump { get; }
+    public QueuedUiDispatcher Dispatcher => Pump.Dispatcher;
     public FakeHost Host { get; } = new();
     public DesktopWindow Window { get; }
     public DocumentActivation Activation { get; private set; } = null!;
@@ -528,7 +528,7 @@ sealed class Fixture : IDisposable
         Func<string, EndpointContext, CancellationToken, ValueTask<string>>? handler = null,
         TimeSpan? closeTimeout = null, int capacity = 1024)
     {
-        Dispatcher = new(() => { }, capacity);
+        Pump = new(capacity);
         var registry = new EndpointRegistry();
         registry.Add("echo", TestJsonContext.Default.String, TestJsonContext.Default.String, (string args, EndpointContext context, CancellationToken cancellation) =>
         {
@@ -556,12 +556,7 @@ sealed class Fixture : IDisposable
             + "\",\"capability\":\"" + (capability ?? Activation.Capability) + "\"}";
         Window.Callbacks.MessageReceived(new(json, frame == NativeFrameKind.Unavailable ? source : source ?? this.source, frame));
     }
-    public void Until(Func<bool> done)
-    {
-        var timeout = Stopwatch.StartNew();
-        while (!done() && timeout.Elapsed < TimeSpan.FromSeconds(5)) { Dispatcher.Drain(); Thread.Sleep(1); }
-        if (!done()) throw new Exception("Fixture timed out.");
-    }
+
     public void Dispose() { Window.Invalidate(); session.End(); }
 }
 
@@ -599,7 +594,7 @@ sealed class DeferredBackend : IDesktopBackend
 sealed class PumpBackend : IDesktopBackend, IDisposable
 {
     private readonly AutoResetEvent signal = new(false);
-    private bool stop;
+    private volatile bool stop;
     public FakeHost Host { get; } = new();
     public ValueTask<IWindowHost> CreateWindowAsync(WindowOptions window, WebViewOptions webView, WebViewCallbacks callbacks, CancellationToken beforeAdmission = default) => ValueTask.FromResult<IWindowHost>(Host);
     public void RequestStop() { stop = true; signal.Set(); }
@@ -607,9 +602,11 @@ sealed class PumpBackend : IDesktopBackend, IDisposable
     {
         var dispatcher = new QueuedUiDispatcher(() => signal.Set());
         context.Start(dispatcher, Fixture.Local);
-        var timeout = Stopwatch.StartNew();
-        while (!stop && timeout.Elapsed < TimeSpan.FromSeconds(5)) { signal.WaitOne(100); dispatcher.Drain(); }
-        if (!stop) throw new Exception("Pump did not stop.");
+        while (!stop)
+        {
+            if (!signal.WaitOne(TimeSpan.FromSeconds(30))) throw new TimeoutException("No UI wake or stop request.");
+            dispatcher.Drain();
+        }
         context.Stopping();
         dispatcher.Stop();
         context.Stopped();

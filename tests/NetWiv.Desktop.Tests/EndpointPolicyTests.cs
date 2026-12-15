@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json;
 using NetWiv.Desktop;
 
@@ -28,7 +27,7 @@ internal static class EndpointPolicyTests
             });
         });
         denied.Send("deny");
-        denied.Until(() => denied.Host.Scripts.Count == 1);
+        denied.Pump.Until(() => denied.Host.Scripts.Count == 1);
         Check(denied.Calls == 0 && denied.Host.Scripts.Single().Contains("permission_denied"), "A granted endpoint must still obey the managed filter.");
 
         string? observed = null;
@@ -38,7 +37,7 @@ internal static class EndpointPolicyTests
             permissions.RequireRequestPolicy((_, _) => ValueTask.FromResult<JsonElement?>(Json("\"sanitized\"")));
         }, (value, _, _) => { observed = value; return ValueTask.FromResult(value); });
         approved.Send("clean");
-        approved.Until(() => approved.Host.Scripts.Count == 1);
+        approved.Pump.Until(() => approved.Host.Scripts.Count == 1);
         Check(observed == "sanitized" && approved.Calls == 1, "Only approved replacement arguments may reach typed deserialization and application code.");
     }
 
@@ -48,7 +47,7 @@ internal static class EndpointPolicyTests
         EndpointRequestPolicy filter = (request, _) => { policies++; return ValueTask.FromResult<JsonElement?>(request.Arguments); };
         using var denied = new Fixture(permissions => permissions.RequireRequestPolicy(filter));
         denied.Send("no-grant");
-        denied.Until(() => denied.Host.Scripts.Count == 1);
+        denied.Pump.Until(() => denied.Host.Scripts.Count == 1);
         Check(policies == 0 && denied.Calls == 0, "Policy output must not create a missing endpoint grant.");
         using var allowed = new Fixture(permissions =>
         {
@@ -62,7 +61,7 @@ internal static class EndpointPolicyTests
         Check(policies == 0 && allowed.Calls == 0, "Native attestation must precede policy execution.");
         allowed.Activate(new Uri("https://untrusted.invalid/"));
         allowed.Send("remote");
-        allowed.Until(() => allowed.Host.Scripts.Count == 1);
+        allowed.Pump.Until(() => allowed.Host.Scripts.Count == 1);
         Check(policies == 0 && allowed.Calls == 0, "A local policy does not extend a local grant to remote content.");
         using var explicitlyDenied = new Fixture(permissions =>
         {
@@ -71,7 +70,7 @@ internal static class EndpointPolicyTests
             permissions.RequireRequestPolicy(filter);
         });
         explicitlyDenied.Send("denied");
-        explicitlyDenied.Until(() => explicitlyDenied.Host.Scripts.Count == 1);
+        explicitlyDenied.Pump.Until(() => explicitlyDenied.Host.Scripts.Count == 1);
         Check(policies == 0 && explicitlyDenied.Calls == 0, "An explicit deny cannot be overridden by policy.");
     }
 
@@ -87,7 +86,7 @@ internal static class EndpointPolicyTests
                 permissions.RequireRequestPolicy((_, _) => { entered = true; return new(decision.Task); });
             });
             fixture.Send("pending");
-            fixture.Until(() => entered);
+            fixture.Pump.Until(() => entered);
             if (navigate) fixture.Activate(Fixture.Local);
             else fixture.Send("pending", "cancel");
             decision.SetResult(Json("\"approved-late\""));
@@ -95,7 +94,7 @@ internal static class EndpointPolicyTests
             Check(fixture.Calls == 0 && fixture.Session.Failure is null, "A late policy decision must not revive revoked request authority.");
             if (!navigate)
             {
-                fixture.Until(() => fixture.Host.Scripts.Count == 1);
+                fixture.Pump.Until(() => fixture.Host.Scripts.Count == 1);
                 Check(fixture.Host.Scripts.Single().Contains("cancelled"), "Explicit cancellation must settle a suspended policy request.");
             }
         }
@@ -114,9 +113,9 @@ internal static class EndpointPolicyTests
         }))
         {
             active.Send("approved");
-            active.Until(() => policyEntered);
+            active.Pump.Until(() => policyEntered);
             approve.SetResult(Json("\"approved\""));
-            active.Until(() => active.Host.Scripts.Count == 1);
+            active.Pump.Until(() => active.Host.Scripts.Count == 1);
             Check(active.Calls == 1, "A current asynchronous approval must dispatch once.");
         }
     }
@@ -127,7 +126,7 @@ internal static class EndpointPolicyTests
         {
             using var fixture = new PolicyFixture(kind);
             fixture.Send();
-            fixture.Until(() => fixture.Host.Evaluations.Any(script => script.Contains("permission_denied", StringComparison.Ordinal)));
+            fixture.Pump.Until(() => fixture.Host.Evaluations.Any(script => script.Contains("permission_denied", StringComparison.Ordinal)));
             Check(fixture.Policies == 1 && fixture.Calls == 0, "Every endpoint kind must require the same managed policy.");
             Check(!fixture.Host.Evaluations.Any(script => script.Contains("upload-ready", StringComparison.Ordinal)
                 || script.Contains("stream-item", StringComparison.Ordinal)), "Denied producers and upload credit must never activate.");
@@ -187,7 +186,7 @@ internal static class EndpointPolicyTests
             permissions.RequireRequestPolicy((_, _) => throw new InvalidOperationException("private policy information"));
         });
         fixture.Send("fault");
-        fixture.Until(() => fixture.Host.Scripts.Count == 1);
+        fixture.Pump.Until(() => fixture.Host.Scripts.Count == 1);
         Check(fixture.Calls == 0 && fixture.Host.Scripts.Single().Contains("permission_denied")
             && !fixture.Host.Scripts.Single().Contains("private policy information"), "Policy exceptions must deny without exposing details.");
         var permissions = new EndpointPermissions();
@@ -216,7 +215,8 @@ internal static class EndpointPolicyTests
     private sealed class PolicyFixture : IDisposable
     {
         private readonly string kind;
-        private readonly QueuedUiDispatcher ui = new(() => { });
+        internal UiTestPump Pump { get; } = new();
+        private QueuedUiDispatcher ui => Pump.Dispatcher;
         private readonly DesktopSession session;
         private readonly DesktopWindow window;
         private readonly DocumentActivation activation;
@@ -251,12 +251,7 @@ internal static class EndpointPolicyTests
                 + activation.Epoch + "\",\"capability\":\"" + activation.Capability + "\"}";
             window.Callbacks.MessageReceived(new(json, Fixture.Local, NativeFrameKind.MainFrame));
         }
-        internal void Until(Func<bool> completed)
-        {
-            var timeout = Stopwatch.StartNew();
-            while (!completed() && timeout.Elapsed < TimeSpan.FromSeconds(5)) { ui.Drain(); Thread.Sleep(1); }
-            Check(completed(), "Policy fixture timed out.");
-        }
+
         public void Dispose() { window.Invalidate(); session.End(); }
         private static async IAsyncEnumerable<string> Empty() { await Task.CompletedTask; yield break; }
     }

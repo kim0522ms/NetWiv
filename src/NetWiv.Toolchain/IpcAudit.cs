@@ -175,6 +175,7 @@ internal sealed class IpcAudit
                 var end = index + bytes.Length;
                 var frozen = wide && index >= 4 && System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(span[(index - 4)..]) == value.Length;
                 if (!frozen && (end > span.Length || span[end - 1] != bytes[^1])) continue;
+                if (kind == "build-path" && VirtualDefault(span, index, value, wide)) continue;
                 var partial = value.Length < 6 && !frozen &&
                     (index >= stride && Word(span[index - stride]) || end < span.Length && Word(span[end]) ||
                     value.Length < 3 && !(index >= stride && end < span.Length && span[index - stride] is 34 or 39 && span[end] == span[index - stride]));
@@ -203,6 +204,26 @@ internal sealed class IpcAudit
         else ScanEmbedded(path, data, depth);
 
         static bool Word(byte b) => char.IsAsciiLetterOrDigit((char)b) || b is (byte)'_' or (byte)'$';
+    }
+
+    private static readonly byte[] SandboxDesktop = Encoding.Unicode.GetBytes(@"C:\Users\WDAGUtilityAccount\Desktop");
+
+    private static bool VirtualDefault(ReadOnlySpan<byte> data, int index, string marker, bool wide)
+    {
+        // Emscripten's literal environment entry, not an arbitrary path under /home.
+        if (!wide && marker == "/home/")
+            return (index == 6 || index >= 7 && data[index - 7] is (byte)'{' or (byte)',') &&
+                data[(index - 6)..].StartsWith("HOME:\"/home/web_user\""u8);
+        if (!wide || marker != @":\Users\" || index < 2) return false;
+        var start = index - 2;
+        var text = data[start..];
+        var frozen = start >= 4 && System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(data[(start - 4)..]) == SandboxDesktop.Length / 2;
+        // NativeAOT also stores length-prefixed strings without the final high byte.
+        if (frozen && text.StartsWith(SandboxDesktop.AsSpan()[..^1]) &&
+            (text.Length < SandboxDesktop.Length || text[SandboxDesktop.Length - 1] != 0)) return true;
+        if (!frozen && start != 0 && (start < 2 || data[start - 2] != 0 || data[start - 1] != 0)) return false;
+        return text.StartsWith(SandboxDesktop) && (text.Length == SandboxDesktop.Length ||
+            text[SandboxDesktop.Length..].StartsWith("\0\0"u8));
     }
 
     internal int Bundles { get; private set; }

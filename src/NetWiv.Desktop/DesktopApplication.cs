@@ -121,6 +121,7 @@ public sealed class DesktopBackendContext
         FullMode = BoundedChannelFullMode.Wait
     });
     private Task? activationConsumer;
+    internal Task ActivationCompletion => activationConsumer ?? Task.CompletedTask;
     private bool started;
     internal DesktopBackendContext(DesktopSession session, Func<DesktopSession, ValueTask> startup)
         => (this.session, this.startup) = (session, startup);

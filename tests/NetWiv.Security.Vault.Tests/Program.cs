@@ -234,9 +234,14 @@ internal static partial class Program
         }));
         Assert(entered.Wait(TimeSpan.FromSeconds(10)));
         var dispose = Task.Run(vault.Dispose);
-        // Dispose must wait until the outstanding span's callback finishes.
-        Assert(!dispose.Wait(TimeSpan.FromMilliseconds(100)));
-        exit.Set(); await borrow; await dispose;
+        try
+        {
+            // The borrower holds the gate. Observe the disposal request before checking exclusion.
+            Assert(SpinWait.SpinUntil(() => vault.IsClosing || dispose.IsCompleted, TimeSpan.FromSeconds(10)));
+            Assert(vault.IsClosing && !dispose.IsCompleted);
+        }
+        finally { exit.Set(); }
+        await Task.WhenAll(borrow, dispose);
         Throws<ObjectDisposedException>(() => vault.UseCredential(credential, _ => { }));
         vault.Dispose();
         using var again = await SecretVault.OpenAsync(path, Password);

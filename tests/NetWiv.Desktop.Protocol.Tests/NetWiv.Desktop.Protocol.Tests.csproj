@@ -5,6 +5,7 @@
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Support/UiTestPump.cs" Link="UiTestPump.cs" />
     <ProjectReference Include="../../src/NetWiv.Desktop/NetWiv.Desktop.csproj" />
   </ItemGroup>
 </Project>

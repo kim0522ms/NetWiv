@@ -7,6 +7,7 @@
     <CompilerGeneratedFilesOutputPath Condition="'$(RuntimeIdentifier)' != ''">$(CompilerGeneratedFilesOutputPath)/$(RuntimeIdentifier)</CompilerGeneratedFilesOutputPath>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Support/UiTestPump.cs" Link="UiTestPump.cs" />
     <ProjectReference Include="../../src/NetWiv.Desktop/NetWiv.Desktop.csproj" />
     <ProjectReference Include="../../src/NetWiv.Desktop.Generators/NetWiv.Desktop.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <Compile Remove="obj/**/generated/**/*.cs;obj/generated/**/*.cs" />

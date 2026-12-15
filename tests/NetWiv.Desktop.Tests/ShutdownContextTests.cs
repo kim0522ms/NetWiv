@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using NetWiv.Desktop;
 
 internal static class ShutdownContextTests
@@ -32,7 +31,8 @@ internal static class ShutdownContextTests
         fixture.Ui.CloseAdmission();
         var close = window.RequestCloseAsync().AsTask();
         var cleanup = fixture.Ui.InvokeSystemAsync(() => 7).AsTask();
-        fixture.Until(() => close.IsCompleted && cleanup.IsCompleted && observed == 3);
+        fixture.Pump.Until(Task.WhenAll(close, cleanup));
+        fixture.Pump.Until(() => observed == 3);
         ExpandedTests.Check(close.IsFaulted && cleanup.Result == 7 && fixture.Session.Failure is null,
             "User event work remains closed while explicit framework cleanup finishes.");
     }
@@ -49,7 +49,7 @@ internal static class ShutdownContextTests
         fixture.Session.BeginStopping(); // Native owners remain live while lifecycle teardown is pending.
         host.Callbacks.WindowChanged!(new(WindowEventKind.ScaleChanged, host.Snapshot));
         var cleanup = fixture.Ui.InvokeSystemAsync(() => 7).AsTask();
-        fixture.Until(() => cleanup.IsCompleted);
+        fixture.Pump.Until(cleanup);
         ExpandedTests.Check(cleanup.Result == 7 && fixture.Session.Failure is null && !window.IsClosed,
             "Pending ordinary events must be skipped while native cleanup remains usable.");
     }
@@ -88,7 +88,7 @@ internal sealed class NativeContextBackend : IDesktopBackend, IDisposable
     private QueuedUiDispatcher? dispatcher;
     private DesktopBackendContext? context;
     private bool requested;
-    private bool stopping;
+    private volatile bool stopping;
     private bool stopped;
     private bool lateCompletionQueued;
     internal NativeContextHost? Host { get; private set; }
@@ -103,10 +103,9 @@ internal sealed class NativeContextBackend : IDesktopBackend, IDisposable
         {
             dispatcher = new(() => signal.Set());
             context.Start(dispatcher, Fixture.Local);
-            var timeout = Stopwatch.StartNew();
-            while (!stopped && timeout.Elapsed < TimeSpan.FromSeconds(10))
+            while (!stopped)
             {
-                signal.WaitOne(10);
+                if (continuations.IsEmpty && !signal.WaitOne(TimeSpan.FromSeconds(30))) throw new TimeoutException("No native callback or UI wake.");
                 using var nativeScope = UiExecutionContext.Suppress();
                 if (requested && !stopping) _ = StopNativeAsync();
                 dispatcher.Drain();
@@ -123,7 +122,6 @@ internal sealed class NativeContextBackend : IDesktopBackend, IDisposable
                 for (var count = 0; count < 64 && continuations.TryDequeue(out var continuation); count++)
                     continuation.Callback(continuation.State);
             }
-            ExpandedTests.Check(stopped, "Native synchronization-context shutdown fixture timed out.");
         }
         finally
         {

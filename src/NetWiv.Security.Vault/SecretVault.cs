@@ -17,6 +17,7 @@ public sealed partial class SecretVault : IDisposable, IAsyncDisposable
     private readonly SecureBuffer _key;
     private readonly byte[] _header;
     private volatile bool _closing;
+    internal bool IsClosing => _closing;
     private bool _borrowing;
     private bool _released;
 

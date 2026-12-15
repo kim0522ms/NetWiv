@@ -14,6 +14,7 @@ public sealed partial class DesktopEndpointGenerator
     private sealed partial class Codecs
     {
         private JsonPolicy Policy { get; } = JsonPolicy.Read(context);
+        public StringComparer NameComparer => Policy.CaseInsensitive ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
         private string? BuildObject(WireType model)
         {

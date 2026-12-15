@@ -46,11 +46,14 @@ public sealed partial class ScopedHttpClient : IDisposable
         catch { operation.Dispose(); throw; }
     }
 
+    internal Action<CancellationTokenSource, TimeSpan> ScheduleTimeout { get; init; } =
+        static (operation, duration) => operation.CancelAfter(duration);
+
     private CancellationTokenSource CreateOperation(CancellationToken cancellation)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellation, lifetime.Token);
-        operation.CancelAfter(timeout);
+        ScheduleTimeout(operation, timeout);
         return operation;
     }
 

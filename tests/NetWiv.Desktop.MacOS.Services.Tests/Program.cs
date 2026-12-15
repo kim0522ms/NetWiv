@@ -256,12 +256,16 @@ static int RunNative(string[] args)
         });
         if (!args.Contains("--without-panels", StringComparer.Ordinal))
         {
-        using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
+        using var cancel = new CancellationTokenSource();
         Console.WriteLine("AppKit fixture: cancelling the synthetic message sheet.");
         try
         {
-            await services.ShowMessageDialogAsync(new MessageDialogOptions { Title = "Synthetic cancellation", Message = "This synthetic sheet closes automatically.", OkLabel = "Synthetic accept" },
-                (INativeWindowHandle)window.Host, cancel.Token);
+            var admitted = services.ShowMessageDialogAsync(new MessageDialogOptions { Title = "Synthetic cancellation", Message = "This synthetic sheet closes automatically.", OkLabel = "Synthetic accept" },
+                (INativeWindowHandle)window.Host, cancel.Token).AsTask();
+            await session.Dispatcher.InvokeAsync(() => true);
+            if (admitted.IsCompleted) throw new Exception("Sheet completed before cancellation.");
+            cancel.Cancel();
+            await admitted.WaitAsync(TimeSpan.FromSeconds(30));
             throw new Exception("The synthetic sheet was not cancelled.");
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }

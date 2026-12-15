@@ -25,11 +25,18 @@ public sealed partial class DesktopEndpointGenerator
         public SortedDictionary<string, string> Events { get; } = new(StringComparer.Ordinal);
         public SortedDictionary<string, string> Fields { get; } = new(StringComparer.Ordinal);
         private readonly HashSet<string> used = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> namedFields = new(StringComparer.Ordinal);
 
-        public string Map(SortedDictionary<string, string> table, string name)
+        public string Map(SortedDictionary<string, string> table, string name, string? namedValue = null)
         {
+            if (namedValue is not null)
+            {
+                if (namedFields.TryGetValue(name, out var previous) && previous != namedValue)
+                    throw new InvalidOperationException("An IpcField identifier maps to different named JSON keys.");
+                namedFields[name] = namedValue;
+            }
             if (table.TryGetValue(name, out var existing)) return existing;
-            var value = name;
+            var value = namedValue ?? name;
             if (key is not null)
             {
                 var domain = table == Commands ? "command" : table == Events ? "event" : "field";
@@ -94,6 +101,40 @@ public sealed partial class DesktopEndpointGenerator
         }
     }
 
+    private sealed partial class Codecs
+    {
+        // Presets use STJ metadata, including nested types. Resolve a fresh graph
+        // against copied options; never rename properties on Context.Default.
+        private void EmitIpcOptions(StringBuilder source)
+        {
+            source.AppendLine("    private static readonly global::System.Text.Json.JsonSerializerOptions Options = CreateIpcOptions();")
+                .AppendLine("    private static global::System.Text.Json.JsonSerializerOptions CreateIpcOptions()")
+                .AppendLine("    {")
+                .Append("        var context = ").Append(Type(Context!)).AppendLine(".Default;")
+                .AppendLine("        var options = new global::System.Text.Json.JsonSerializerOptions(context.Options);")
+                .AppendLine("        options.TypeInfoResolver = global::System.Text.Json.Serialization.Metadata.JsonTypeInfoResolver.WithAddedModifier(context, static info =>")
+                .AppendLine("        {");
+            foreach (var model in Types.Where(model => model.Properties.Any(p => p.ContextName is not null)))
+            {
+                source.Append("            if (info.Type == typeof(").Append(Type(model.Symbol.WithNullableAnnotation(NullableAnnotation.NotAnnotated))).AppendLine("))")
+                    .AppendLine("            {")
+                    .AppendLine("                foreach (var property in info.Properties)")
+                    .AppendLine("                    switch (property.Name)")
+                    .AppendLine("                    {");
+                foreach (var property in model.Properties.Where(p => p.ContextName is not null))
+                    source.Append("                        case ").Append(Literal(property.ContextName!)).Append(": property.Name = ")
+                        .Append(Literal(property.JsonName)).AppendLine("; break;");
+                source.AppendLine("                    }")
+                    .AppendLine("                return;")
+                    .AppendLine("            }");
+            }
+            source.AppendLine("        });")
+                .AppendLine("        options.MakeReadOnly();")
+                .AppendLine("        return options;")
+                .AppendLine("    }");
+        }
+    }
+
     private static Identities? BindIdentities(SourceProductionContext output, bool opaque, ImmutableArray<string> seeds,
         List<Endpoint> endpoints, List<EventModel> events, List<Codecs> codecs)
     {
@@ -111,14 +152,20 @@ public sealed partial class DesktopEndpointGenerator
             foreach (var codec in codecs)
             foreach (var type in codec.Types)
             {
-                foreach (var field in type.Properties.Where(p => p.Symbol.GetAttributes().Any(a =>
-                    a.AttributeClass?.ToDisplayString() == "NetWiv.Desktop.IpcFieldAttribute")))
+                foreach (var field in type.Properties)
                 {
-                    if (opaque && (codec.Context is not null || field.Extension || field.Ignore == 1 || type.Extension is not null || field.JsonName.Length is 0 or > 256))
-                        throw new InvalidOperationException("IpcField requires an independent generated DTO without extension data or shared JSON context.");
-                    field.JsonName = ids.Map(ids.Fields, field.JsonName);
+                    var attribute = field.Symbol.GetAttributes().FirstOrDefault(a =>
+                        a.AttributeClass?.ToDisplayString() == "NetWiv.Desktop.IpcFieldAttribute");
+                    if (attribute is null) continue;
+                    var name = attribute.ConstructorArguments.Length == 0 ? field.JsonName : attribute.ConstructorArguments[0].Value as string;
+                    if (name is null || string.IsNullOrWhiteSpace(name) || name.Length > 256 || name.Contains('\0') || !ValidUnicode(name))
+                        throw new InvalidOperationException("IpcField requires an identifier of 1 to 256 characters.");
+                    if (opaque && (field.Extension || field.Ignore == 1 || type.Extension is not null || field.JsonName.Length is 0 or > 256))
+                        throw new InvalidOperationException("IpcField requires a visible DTO member without extension data and a JSON key of 1 to 256 characters.");
+                    if (opaque && field.Preset) field.ContextName = field.JsonName;
+                    field.JsonName = ids.Map(ids.Fields, name, field.JsonName);
                 }
-                if (opaque && type.Properties.Where(p => p.Ignore != 1).GroupBy(p => p.JsonName, StringComparer.Ordinal).Any(g => g.Count() > 1))
+                if (opaque && type.Properties.Where(p => p.Ignore != 1).GroupBy(p => p.JsonName, codec.NameComparer).Any(g => g.Count() > 1))
                     throw new InvalidOperationException("An opaque field collides with another JSON property.");
             }
             if (ids.Commands.Keys.Concat(ids.Events.Keys).Concat(ids.Fields.Keys).Any(ids.Collides))

@@ -62,6 +62,7 @@ public sealed class DesktopUpdater
         }
     }
     private readonly TimeSpan? checkInterval;
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
     public bool AutoDownload { get; init; } = true;
     public bool AutoInstallOnQuit { get; init; } = true;
     public UpdateRelease? Downloaded => downloaded?.Release;
@@ -214,7 +215,7 @@ public sealed class DesktopUpdater
 
     internal async Task RunAsync(TimeSpan interval, CancellationToken token)
     {
-        using var timer = new PeriodicTimer(interval);
+        using var timer = new PeriodicTimer(interval, Clock);
         try
         {
             do

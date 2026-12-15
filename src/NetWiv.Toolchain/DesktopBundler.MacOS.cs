@@ -8,11 +8,27 @@ public static partial class DesktopBundler
 {
     internal static async Task VerifyDmgAsync(string tool, string image, string directory, CancellationToken cancellation)
     {
-        var start = new ProcessStartInfo(tool) { WorkingDirectory = directory, UseShellExecute = false,
-            RedirectStandardError = true, ArgumentList = { "verify", image } };
-        var contention = Stopwatch.StartNew();
-        while (true)
+        if (await VerifyAsync(image, allowContention: true).ConfigureAwait(false)) return;
+
+        // A process can hold an exclusive advisory lock on the image even after create exits.
+        // Verify an independent file and promote only the bytes that passed verification.
+        var copy = Path.Combine(directory, $".verify-{Guid.NewGuid():N}.dmg");
+        try
         {
+            if (OperatingSystem.IsMacOS())
+                await Run("/bin/cp", ["-c", image, copy], directory, cancellation).ConfigureAwait(false);
+            else
+                File.Copy(image, copy);
+            await VerifyAsync(copy, allowContention: false).ConfigureAwait(false);
+            cancellation.ThrowIfCancellationRequested();
+            File.Move(copy, image, overwrite: true);
+        }
+        finally { File.Delete(copy); }
+
+        async Task<bool> VerifyAsync(string path, bool allowContention)
+        {
+            var start = new ProcessStartInfo(tool) { WorkingDirectory = directory, UseShellExecute = false,
+                RedirectStandardError = true, ArgumentList = { "verify", path } };
             cancellation.ThrowIfCancellationRequested();
             using var process = Process.Start(start) ?? throw new InvalidOperationException("Cannot start hdiutil.");
             using var registration = cancellation.Register(() => ProcessRunner.Stop(process));
@@ -20,10 +36,10 @@ public static partial class DesktopBundler
             await process.WaitForExitAsync().ConfigureAwait(false);
             var message = await error.ConfigureAwait(false);
             cancellation.ThrowIfCancellationRequested();
-            if (process.ExitCode == 0) return;
-            if (contention.Elapsed >= TimeSpan.FromMinutes(2) || !message.Contains("hdiutil: verify failed - Resource temporarily unavailable", StringComparison.Ordinal))
-                throw new InvalidOperationException($"hdiutil verify failed with code {process.ExitCode}. {message.Trim()}");
-            await Task.Delay(TimeSpan.FromMilliseconds(250), cancellation).ConfigureAwait(false);
+            if (process.ExitCode == 0) return true;
+            if (allowContention && message.Contains("hdiutil: verify failed - Resource temporarily unavailable", StringComparison.Ordinal))
+                return false;
+            throw new InvalidOperationException($"hdiutil verify failed with code {process.ExitCode}. {message.Trim()}");
         }
     }
 

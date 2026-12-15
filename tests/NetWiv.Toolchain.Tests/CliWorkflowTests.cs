@@ -4,19 +4,32 @@ using NetWiv.Toolchain;
 
 internal static class CliWorkflowTests
 {
+    internal static System.IO.Pipes.NamedPipeServerStream CreateReadyPipe(string name) =>
+        new(name, System.IO.Pipes.PipeDirection.In, 1, System.IO.Pipes.PipeTransmissionMode.Byte,
+            System.IO.Pipes.PipeOptions.Asynchronous | System.IO.Pipes.PipeOptions.CurrentUserOnly);
+
+    internal static async Task<(int Parent, int Child)> ReadReadyAsync(System.IO.Pipes.NamedPipeServerStream ready)
+    {
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await ready.WaitForConnectionAsync(guard.Token);
+        var payload = new byte[sizeof(int) * 2];
+        await ready.ReadExactlyAsync(payload, guard.Token);
+        return (System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(payload),
+            System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(payload.AsSpan(sizeof(int))));
+    }
+
     public static async Task<int> RunServerAsync(string url, string processFile, string childFile)
     {
-        using var child = ProcessRunner.Start(new() { FileName = "dotnet", Arguments = [typeof(Program).Assembly.Location, "--child", "wait", childFile] }, Environment.CurrentDirectory);
-        File.WriteAllText(processFile, Environment.ProcessId.ToString());
-        using var startup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        while (!File.Exists(childFile) || new FileInfo(childFile).Length == 0)
-        {
-            if (child.HasExited) throw new InvalidOperationException("Server child exited before registration.");
-            await Task.Delay(25, startup.Token);
-        }
+        var pipe = "server-" + Guid.NewGuid().ToString("N");
+        using var ready = CreateReadyPipe(pipe);
+        using var child = ProcessRunner.Start(new() { FileName = "dotnet", Arguments = [typeof(Program).Assembly.Location, "--child", "wait", pipe, Environment.ProcessId.ToString()] }, Environment.CurrentDirectory);
         var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, new Uri(url).Port);
         try
         {
+            var pids = await ReadReadyAsync(ready);
+            if (pids != (Environment.ProcessId, child.Id)) throw new InvalidOperationException("Unexpected server child.");
+            File.WriteAllText(processFile, pids.Parent.ToString());
+            File.WriteAllText(childFile, pids.Child.ToString());
             listener.Start();
             while (true)
             {
@@ -67,9 +80,16 @@ internal static class CliWorkflowTests
                 Check(ProjectTools.ReadProject(blazor, ".", "netwiv_commands") == File.ReadAllText(schema));
                 Passed("read-only MCP project selection, contract validation and root containment");
                 var verifier = Path.Combine(AppContext.BaseDirectory, "NetWiv.Toolchain.Tests" + (OperatingSystem.IsWindows() ? ".exe" : ""));
-                await DesktopBundler.VerifyDmgAsync(verifier, "fixture-busy.dmg", temporary, default);
-                await ThrowsAsync<InvalidOperationException>(() => DesktopBundler.VerifyDmgAsync(verifier, "fixture-invalid.dmg", temporary, default));
-                Passed("disk image verification retries temporary contention and fails immediately on checksum errors");
+                foreach (var payload in new[] { "busy", "invalid", "busy-invalid" })
+                {
+                    var imagePath = Path.Combine(temporary, payload + ".dmg");
+                    File.WriteAllText(imagePath, payload);
+                    if (payload == "busy") await DesktopBundler.VerifyDmgAsync(verifier, imagePath, temporary, default);
+                    else await ThrowsAsync<InvalidOperationException>(() => DesktopBundler.VerifyDmgAsync(verifier, imagePath, temporary, default));
+                    Check(File.ReadAllText(Path.Combine(temporary, payload + ".attempt")) == (payload == "invalid" ? "I" : "IC"));
+                    Check(File.ReadAllText(imagePath) == payload && !Directory.EnumerateFiles(temporary, ".verify-*.dmg").Any());
+                }
+                Passed("contended disk images require an independently verified copy and checksum failures stop packaging");
                 Directory.CreateDirectory(Path.Combine(root, "dist"));
                 foreach (var name in new[] { "package.json", "README.md", ".gitignore", "NuGet.Config", "dist/index.html" })
                     File.WriteAllText(Path.Combine(root, name), "preserve " + name);
@@ -327,15 +347,14 @@ internal static class CliWorkflowTests
                 try
                 {
                     await WaitFor(1);
-                    await WaitUntil(() => File.Exists(serverPid) && File.Exists(serverChildPid));
+                    // The server publishes both PIDs before it starts accepting readiness probes.
                     pids.Add(int.Parse(File.ReadAllText(serverPid))); pids.Add(int.Parse(File.ReadAllText(serverChildPid)));
                     Directory.CreateDirectory(Path.Combine(app, ".netwiv/packages"));
                     File.WriteAllText(Path.Combine(app, ".netwiv/packages/ignored.txt"), "ignored cache change");
-                    Check(ReadLaunches().Length == 1);
                     var held = Path.Combine(app, "bin", "held.cs");
                     File.Move(source, held);
                     await errors.Failed.Task.WaitAsync(timeout.Token);
-                    await WaitUntil(() => !Alive(pids[0]));
+                    await WaitForExit(pids[0], timeout.Token);
                     Check(ReadLaunches().Length == 1);
                     File.WriteAllText(held, Program(2));
                     File.Move(held, source);
@@ -345,11 +364,17 @@ internal static class CliWorkflowTests
                     await errors.Failed.Task.WaitAsync(timeout.Token);
                     Check(ReadLaunches().Length == 2);
                     File.WriteAllText(source, Program(3));
-                    await WaitFor(3);
+                    var previous = await WaitFor(3);
+                    using var original = Process.GetProcessById(previous);
+                    File.WriteAllText(source, Program(4));
+                    var replacement = await WaitFor(4);
+                    await original.WaitForExitAsync(timeout.Token);
+                    Check(previous != replacement && ReadLaunches().Length == 4);
                 }
                 finally { timeout.Cancel(); try { await running; } finally { Console.SetError(originalError); } }
                 Check(await running == 130);
-                await WaitUntil(() => pids.All(pid => !Alive(pid)), CancellationToken.None);
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                await Task.WhenAll(pids.Select(pid => WaitForExit(pid, cleanup.Token)));
                 if (feed is not null)
                 {
                     using var assets = JsonDocument.Parse(File.ReadAllText(Path.Combine(app, "obj/project.assets.json")));
@@ -366,30 +391,40 @@ internal static class CliWorkflowTests
                     return text[..(text.LastIndexOf('\n') + 1)].Split('\n', StringSplitOptions.RemoveEmptyEntries);
                 }
 
-                async Task WaitFor(int generation)
+                async Task<int> WaitFor(int generation)
                 {
-                    await WaitUntil(() =>
+                    var changed = System.Threading.Channels.Channel.CreateBounded<bool>(1);
+                    using var watcher = new FileSystemWatcher(temporary, Path.GetFileName(launched));
+                    watcher.Created += (_, _) => changed.Writer.TryWrite(true);
+                    watcher.Changed += (_, _) => changed.Writer.TryWrite(true);
+                    watcher.Error += (_, error) => changed.Writer.TryComplete(error.GetException());
+                    watcher.EnableRaisingEvents = true;
+                    while (true)
                     {
                         if (running.IsCompleted) throw new InvalidOperationException("The watcher exited before the expected generation.");
-                        if (!File.Exists(launched)) return false;
-                        string[] lines;
-                        try { lines = ReadLaunches(); }
-                        catch (IOException) { return false; }
-                        var found = false;
-                        foreach (var line in lines)
+                        if (File.Exists(launched))
                         {
-                            var parts = line.Split(' ');
-                            if (parts.Length != 2 || !int.TryParse(parts[1], out var pid)) continue;
-                            if (!pids.Contains(pid)) pids.Add(pid);
-                            if (parts[0] == generation.ToString()) found = true;
+                            var lines = ReadLaunches();
+                            if (lines.Length >= generation)
+                            {
+                                var parts = lines[generation - 1].Split(' ');
+                                if (lines.Length != generation || parts.Length != 2 ||
+                                    parts[0] != generation.ToString() || !int.TryParse(parts[1], out var pid))
+                                    throw new InvalidOperationException("Unexpected development application launch.");
+                                pids.Add(pid);
+                                return pid;
+                            }
                         }
-                        return found;
-                    });
+                        await changed.Reader.ReadAsync(timeout.Token);
+                    }
                 }
-                async Task WaitUntil(Func<bool> check, CancellationToken? token = null)
+
+                static async Task WaitForExit(int pid, CancellationToken cancellation)
                 {
-                    for (var index = 0; index < (token is null ? 1800 : 50); index++) { if (check()) return; await Task.Delay(100, token ?? timeout.Token); }
-                    throw new InvalidOperationException("The watcher did not reach its expected state.");
+                    Process process;
+                    try { process = Process.GetProcessById(pid); }
+                    catch (ArgumentException) { return; }
+                    using (process) await process.WaitForExitAsync(cancellation);
                 }
             }
         }
@@ -417,7 +452,6 @@ internal static class CliWorkflowTests
     }
 
     private static string Config(string name) => "{\"schemaVersion\":1,\"project\":\"src-netwiv/App.csproj\",\"assetsDirectory\":\"dist\",\"application\":{\"name\":\"" + name + "\"}}";
-    private static bool Alive(int pid) { try { using var process = Process.GetProcessById(pid); return !process.HasExited; } catch (ArgumentException) { return false; } }
     private static void Check(bool condition) { if (!condition) throw new InvalidOperationException("CLI workflow assertion failed."); }
     private static void Throws<T>(Action action) where T : Exception { try { action(); } catch (T) { return; } throw new InvalidOperationException("Expected " + typeof(T).Name); }
     private static async Task ThrowsAsync<T>(Func<Task> action) where T : Exception { try { await action(); } catch (T) { return; } throw new InvalidOperationException("Expected " + typeof(T).Name); }

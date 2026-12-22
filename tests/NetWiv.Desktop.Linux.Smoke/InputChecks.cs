@@ -195,17 +195,22 @@ internal static partial class InputChecks
             var press = pressed = new(TaskCreationOptions.RunContinuationsAsynchronously);
             SelectedAction = 0;
             lastPressType = 0;
-            var positions = await session.Dispatcher.InvokeAsync(() => (from: Center(widget), to: Center(target), source: gdk_x11_window_get_xid(gtk_widget_get_window(widget))));
+            Task<(PhysicalPoint from, PhysicalPoint to, nuint source)> Measure() => session.Dispatcher.InvokeAsync(() =>
+                (Center(widget), Center(target), gdk_x11_window_get_xid(gtk_widget_get_window(widget)))).AsTask();
+            var positions = await Measure();
             var display = XOpenDisplay(null);
             if (display == 0) throw new InvalidOperationException("The owned X11 display is unavailable.");
             try
             {
                 XTestFakeMotionEvent(display, -1, positions.from.X - 120, positions.from.Y - 100, 0); XSync(display, 0);
-                XTestFakeMotionEvent(display, -1, positions.from.X, positions.from.Y, 0); XSync(display, 0);
                 var foundSource = false;
-                // Wait for native hit testing to expose the source after drag-end before the next press.
+                // The window manager can place the source after it is mapped. Wait for a stable
+                // position and for native hit testing to expose the source before the next press.
                 for (var attempt = 0; attempt < 100 && !foundSource; attempt++)
                 {
+                    var previous = positions;
+                    positions = await Measure();
+                    XTestFakeMotionEvent(display, -1, positions.from.X, positions.from.Y, 0); XSync(display, 0);
                     var underPointer = XDefaultRootWindow(display);
                     for (var depth = 0; underPointer != 0 && depth < 32; depth++)
                     {
@@ -213,6 +218,7 @@ internal static partial class InputChecks
                         if (XQueryPointer(display, underPointer, out _, out var child, out _, out _, out _, out _, out _) == 0) break;
                         underPointer = child;
                     }
+                    foundSource &= positions == previous;
                     if (!foundSource) await Task.Delay(25);
                 }
                 if (!foundSource) throw new InvalidOperationException("The owned GTK drag source is occluded at its native center.");

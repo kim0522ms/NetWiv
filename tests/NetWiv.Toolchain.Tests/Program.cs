@@ -188,6 +188,21 @@ try
                 Assert(await Audit() == 1);
             }
             File.WriteAllText(js, home);
+            // The official macOS runtime contains source locations of its own build.
+            const string agent = "/Users/runner/work/1/s/src/";
+            foreach (var path in new[] { "runtime/src/coreclr/vm/threads.cpp", "coreclr/jit/morph.cpp", "native/libs/System.Security.Cryptography.Native/pal_ssl.c" })
+            {
+                File.WriteAllBytes(binary, System.Text.Encoding.UTF8.GetBytes("\0" + agent + path + "\0"));
+                Assert(await Audit() == 0);
+            }
+            foreach (var path in new[] { "\0/Users/example/src/app.c\0", "\0" + agent + "app/main.c\0", "\0" + agent + "runtime/app.c\0", "\0/Users/runner/work/app/app/src/coreclr/main.c\0",
+                "x" + agent + "coreclr/jit/morph.cpp\0", "\0" + agent + "coreclr/jit/morph.cpp\0/Users/example/src/app.c\0", "\0" + agent + "coreclr/../../../../../example/app.c\0" })
+            {
+                File.WriteAllBytes(binary, System.Text.Encoding.UTF8.GetBytes(path));
+                Assert(await Audit() == 1);
+            }
+            File.WriteAllBytes(binary, System.Text.Encoding.Unicode.GetBytes(agent + "coreclr/jit/morph.cpp"));
+            Assert(await Audit() == 1);
             foreach (var path in new[] { desktop + "2", desktop + @"\file", @"D:\Users\WDAGUtilityAccount\Desktop",
                 @"C:\Users\Example\Desktop", "prefix" + desktop, desktop + "\0" + @"C:\Users\Example" })
             {
@@ -755,9 +770,12 @@ try
                 return css.Status == 200 && System.Text.Encoding.UTF8.GetString(css.Body.Span).Contains("main[b-") ? 0 : 1;
                 """);
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
-            await ConsumerProcess.RunAsync(new() { FileName = "dotnet", Arguments =
-                ["publish", "App.csproj", "-c", "Release", "-r", ToolchainCli.HostRid(), "--self-contained", "false",
-                 "--disable-build-servers", "-o", output] }, app, timeout.Token);
+            Task Publish(string selfContained, string target) => ConsumerProcess.RunAsync(new() { FileName = "dotnet", Arguments =
+                ["publish", "App.csproj", "-c", "Release", "-r", ToolchainCli.HostRid(), "--self-contained", selfContained,
+                 "--disable-build-servers", "-o", target] }, app, timeout.Token);
+            // The macOS runtime contains source paths of its own build. The publish audit has to accept them.
+            if (OperatingSystem.IsMacOS()) await Publish("true", output + " with runtime");
+            await Publish("false", output);
             Assert(!Directory.Exists(Path.Combine(output, "wwwroot")));
             Assert(!File.Exists(Path.Combine(output, "NuGet.Config")) && !File.Exists(Path.Combine(output, "dotnet-tools.json")));
             await ProcessRunner.RunAsync(new() { FileName = Path.Combine(output, OperatingSystem.IsWindows() ? "App.exe" : "App") }, output, timeout.Token);

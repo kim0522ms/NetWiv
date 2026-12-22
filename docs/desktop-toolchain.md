@@ -597,7 +597,8 @@ ID 역조회는 내부 계약의 commands, events, fields에서 한다. 시드, 
 인코딩과 실행 중 생성되는 문자열을 모두 판별할 수 없다.
 빌드 경로 검사에서 Emscripten의 UTF-8 `HOME:"/home/web_user"` 항목과
 Windows Sandbox의 독립된 UTF-16LE `C:\Users\WDAGUtilityAccount\Desktop` 문자열은
-제외한다. 두 경로의 하위 파일과 소스맵은 계속 검사한다.
+제외한다. 두 경로의 하위 파일과 소스맵은 계속 검사한다. macOS용 .NET 런타임
+바이너리에 들어 있는 `/Users/runner/work/1/s/src/` 아래 런타임 소스 위치도 제외한다.
 
 보호 번들은 웹 파일별로 Brotli 압축과 AES-256-GCM 인증 암호화를 적용하고
 요청 시 복호화한다. 앱이 로컬에서 읽을 수 있도록 번들 키도 함께 배포한다.

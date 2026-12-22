@@ -255,6 +255,14 @@ internal sealed class IpcAudit
         if (!wide && marker == "/home/")
             return (index == 6 || index >= 7 && data[index - 7] is (byte)'{' or (byte)',') &&
                 data[(index - 6)..].StartsWith("HOME:\"/home/web_user\""u8);
+        // The official macOS runtime binaries contain these source locations of their own build.
+        if (!wide && marker == "/Users/" && (index == 0 || data[index - 1] == 0))
+        {
+            var length = data[index..].IndexOf((byte)0);
+            var location = length < 0 ? data[index..] : data.Slice(index, length);
+            return location.IndexOf("/../"u8) < 0 && (location.StartsWith("/Users/runner/work/1/s/src/runtime/src/"u8) ||
+                location.StartsWith("/Users/runner/work/1/s/src/coreclr/"u8) || location.StartsWith("/Users/runner/work/1/s/src/native/"u8));
+        }
         if (!wide || marker != @":\Users\" || index < 2) return false;
         var start = index - 2;
         var text = data[start..];

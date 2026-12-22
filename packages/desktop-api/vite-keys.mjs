@@ -492,27 +492,83 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
       ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(p.operatorToken.kind)
   // The subscriber is rewritten for the payload. Other calls or escapes of the
   // same handler inside the shared helper would hand it untransformed data.
-  function handlerUses({ fn, handler, passed }) {
+  // The helper that calls the transport is the trust boundary: it may store the
+  // handler, but it may not call it with data that this project builds.
+  function handlerUses({ fn, handler, passed }, known = new Map(), seen = new Set()) {
+    if (seen.has(handler)) return
+    seen.add(handler)
     if (hasArguments(fn)) fail(fn, 'untracked arguments object')
-    for (const ref of uses.get(handler) ?? []) {
+    for (let ref of uses.get(handler) ?? []) {
+      while (unwrap(ref.parent)) ref = ref.parent
       const p = ref.parent, call = ts.isCallExpression(p) && p.expression === ref ? p : undefined
       if (tested(p, ref) || ts.isTypeOfExpression(p)) continue
       if (call && (!call.arguments.length || absent(call.arguments[0]) || delivered.has(call))) continue
+      if (passed) {
+        if (passed.has(ref)) continue
+        fail(ref, 'event handler also used outside this IPC flow')
+      }
       const indirect = ts.isPropertyAccessExpression(p) && ['call', 'apply'].includes(p.name.text) && ts.isCallExpression(p.parent)
       const value = call ? call.arguments[0] : indirect ? p.parent.arguments[1] : undefined
-      if (passed ? passed.has(ref) : !value || !local(value, fn)) continue
-      fail(ref, 'event handler also used outside this IPC flow')
+      if (value && local(value, fn, known)) fail(ref, 'event handler also used outside this IPC flow')
+      if (ts.isVariableDeclaration(p) && p.initializer === ref && ts.isIdentifier(p.name)) handlerUses({ fn, handler: symbol(p.name) }, known, seen)
+      // Another function of this project may call the handler with its own arguments.
+      const target = ts.isCallExpression(p) && p.arguments.includes(ref) ? functionOf(p.expression) : undefined
+      const params = target ? parametersOf(target) : []
+      const own = params[target ? p.arguments.indexOf(ref) : 0]
+      if (own && ts.isIdentifier(own.name)) {
+        const values = new Map(known)
+        params.forEach((param, n) => { if (ts.isIdentifier(param.name) && p.arguments[n]) values.set(symbol(param.name), { node: p.arguments[n], fn, known }) })
+        handlerUses({ fn: target, handler: symbol(own.name) }, values, seen)
+      }
     }
   }
-  // The helper that calls the transport is the trust boundary. Reject only data
-  // that it builds itself without any value the transport delivered.
-  function local(node, fn) {
+  // A destructured name belongs to its parameter or variable.
+  function binding(d) {
+    while (d && (ts.isBindingElement(d) || ts.isObjectBindingPattern(d) || ts.isArrayBindingPattern(d))) d = d.parent
+    return d
+  }
+  // Whether this project may have built the value without data that the
+  // transport delivered to a callback, a loop or an awaited call.
+  function local(node, fn, known, seen = new Set()) {
     while (unwrap(node)) node = node.expression
+    if (seen.has(node)) return false
+    seen.add(node)
+    const follow = n => local(n, fn, known, seen)
+    if (ts.isConditionalExpression(node)) return follow(node.whenTrue) || follow(node.whenFalse)
+    if (ts.isBinaryExpression(node)) return follow(node.right) || node.operatorToken.kind !== ts.SyntaxKind.CommaToken && follow(node.left)
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) return follow(node.expression)
+    if (ts.isCallExpression(node)) {
+      const target = functionOf(node.expression)
+      return Boolean(target) && returnValues(target).some(r => !absent(r) && follow(r))
+    }
+    if (ts.isIdentifier(node)) {
+      const sym = symbol(node), d = sym?.valueDeclaration
+      if (known.has(sym)) {
+        const given = known.get(sym)
+        return local(given.node, given.fn, given.known, seen)
+      }
+      if (d && ts.isBindingElement(d) && d.initializer && follow(d.initializer)) return true
+      const variable = binding(d)
+      if (!variable || !ts.isVariableDeclaration(variable)) return false
+      const loop = variable.parent.parent
+      if (ts.isForOfStatement(loop)) return follow(loop.expression)
+      return Boolean(variable.initializer && follow(variable.initializer)) || (uses.get(sym) ?? []).some(ref =>
+        ts.isBinaryExpression(ref.parent) && ref.parent.left === ref && ref.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && follow(ref.parent.right))
+    }
     if (!ts.isObjectLiteralExpression(node) && !ts.isArrayLiteralExpression(node)) return false
+    const visited = new Set()
     const received = n => {
-      const d = ts.isIdentifier(n) ? symbol(n)?.valueDeclaration : undefined
-      const owner = d && ts.findAncestor(d, ts.isParameter)?.parent
-      return owner && owner !== fn || ts.forEachChild(n, received)
+      if (ts.isAwaitExpression(n)) return true
+      if (ts.isIdentifier(n) && !visited.has(symbol(n))) {
+        const sym = symbol(n), d = sym?.valueDeclaration
+        visited.add(sym)
+        if (known.has(sym)) return !local(known.get(sym).node, known.get(sym).fn, known.get(sym).known, seen)
+        const owner = binding(d)
+        if (owner && ts.isParameter(owner) && owner.parent !== fn) return true
+        if (owner && ts.isVariableDeclaration(owner) && (owner.initializer && received(owner.initializer) ||
+            ts.isForOfStatement(owner.parent.parent) && (owner.parent.parent.awaitModifier || received(owner.parent.parent.expression)))) return true
+      }
+      return Boolean(ts.forEachChild(n, received))
     }
     return !received(node)
   }

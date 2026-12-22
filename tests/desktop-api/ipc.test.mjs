@@ -328,11 +328,28 @@ test('v2 project follows module aliases, helper functions, shared requests and n
   }
   // The base helper receives its data from the transport, never from a literal.
   const base = direct.replace("request('updated'", "on('updated'").replace('{api,request}', '{api,on}')
-  sources.backend = helper('(event,handle)=>client.listen(event,message=>handle(message.data))', listen)
-  start(base)
-  assert.match((await run('entry')).code, /on\("e", data=>sink\(data\["wire-frame"\]\["wire-name"\]\)\)/)
+  for (const on of ['(event,handle)=>client.listen(event,message=>handle(message.data))',
+    '(event,handle)=>client.listen(event,message=>{const {data}=message;const value={...data};if(handle)handle(value)})',
+    '(event,handle)=>client.listen(event,raw=>emit(handle,JSON.parse(raw)));function emit(h,value){h(value)}',
+    'async (event,handle)=>{for await(const item of client.stream(event))handle(item);const next=await client.next(event);handle(next)}',
+    '(event,handle)=>{const h=handle;handlers.add(h);return client.listen(event,h)}']) {
+    sources.backend = helper(on, listen)
+    start(base)
+    assert.match((await run('entry')).code, /on\("e", data=>sink\(data\["wire-frame"\]\["wire-name"\]\)\)/, on)
+  }
   for (const on of ["(event,handle)=>{handle({payload:{title:'local'}});return client.listen(event,handle)}",
     "(event,handle)=>{handle.call(null,{payload:{title:'local'}});return client.listen(event,handle)}",
+    "(event,handle)=>{const local={payload:{title:'local'}};handle(local);return client.listen(event,handle)}",
+    "(event,handle)=>{let local;local={payload:{title:'local'}};handle(local);return client.listen(event,handle)}",
+    "(event,handle)=>{handle(ready?initial:last);return client.listen(event,handle)};const initial={payload:{title:'local'}}",
+    "(event,handle)=>{const all={first:{payload:{title:'local'}}};handle(all.first);return client.listen(event,handle)}",
+    "(event,handle)=>{const {first}={first:{payload:{title:'local'}}};handle(first);return client.listen(event,handle)}",
+    "(event,handle)=>client.listen(event,message=>{const {data={payload:{title:'local'}}}=message;handle(data)})",
+    "(event,handle)=>{handle(empty());return client.listen(event,handle)};function empty(){return {payload:{title:'local'}}}",
+    "(event,handle)=>{const h=handle;h({payload:{title:'local'}});return client.listen(event,h)}",
+    "(event,handle)=>{emit(handle,{payload:{title:'local'}});return client.listen(event,handle)};function emit(h,value){h(value)}",
+    "(event,handle)=>{for(const item of [{payload:{title:'local'}}])handle(item);return client.listen(event,handle)}",
+    "(event,handle)=>client.listen(event,message=>handle(message.data??{payload:{title:'local'}}))",
     "function(event,handle){arguments[1]({payload:{title:'local'}});return client.listen(event,handle)}"]) {
     sources.backend = helper(on, listen)
     start(base)

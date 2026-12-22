@@ -3,6 +3,10 @@
     <Error Condition="'$(PublishAot)' == 'true'" Text="NetWiv.Desktop.Blazor uses Microsoft's managed WebView renderer, which requires runtime reflection and is not supported with NativeAOT. Publish this Blazor application with PublishAot=false." />
     <Error Condition="'$(PublishTrimmed)' == 'true'" Text="NetWiv.Desktop.Blazor does not support trimmed publishing. Publish this Blazor application with PublishTrimmed=false." />
   </Target>
+  <!-- NetWivStageScopedCss refreshes isolated CSS in local documents. -->
+  <ItemGroup Condition="'$(NETWIV_DESKTOP_WATCH)' == '1' and '$(Configuration)' == 'Debug' and '$(NETWIV_DEV_ASSET_SIGNAL)' != ''">
+    <None Update="**/*.razor.css;**/*.cshtml.css" Watch="false" />
+  </ItemGroup>
   <!-- dotnet watch 10 also handles *new* CSS files outside its Watch list.
        Exclude them only from its project graph. Keep the inputs for design-time
        Razor generation so a markup edit preserves the component's CSS scope. -->
@@ -34,7 +38,10 @@
     <ItemGroup><StaticWebAsset Remove="@(StaticWebAsset)" /></ItemGroup>
     <PropertyGroup><StaticWebAssetEndpointsPublishManifestPath /></PropertyGroup>
   </Target>
-  <Target Name="NetWivRefreshScopedCss" DependsOnTargets="NetWivResolveScopedCss">
+  <PropertyGroup>
+    <NetWivRefreshScopedCssDependsOn>$(NetWivRefreshScopedCssDependsOn);NetWivStageScopedCss</NetWivRefreshScopedCssDependsOn>
+  </PropertyGroup>
+  <Target Name="NetWivStageScopedCss" DependsOnTargets="NetWivResolveScopedCss">
     <NetWiv.Desktop.Sdk.StageDesktopAssets SourceDirectory="$(NetWivAssetsDirectory)" DestinationDirectory="$(TargetDir)wwwroot"
         ScopedCssBundle="$(NetWivScopedCssBundle)" ScopedCssName="$(NetWivScopedCssName)" />
   </Target>

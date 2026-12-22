@@ -85,6 +85,8 @@ internal sealed class HotReloadSession : IDisposable
             environment["NETWIV_DEV_ASSETS"] = assets;
             environment["NETWIV_DEV_ASSET_SIGNAL"] = Signal("assets");
         }
+        // Keep the SDK's browser refresh enabled. It owns static assets served by the app's own
+        // web server, and dotnet watch 10 fails on such an edit when refresh is suppressed.
         return ProcessRunner.Start(new()
         {
             FileName = "dotnet",
@@ -92,7 +94,7 @@ internal sealed class HotReloadSession : IDisposable
                 "-c", "Debug", "-r", ToolchainCli.HostRid(), "--property:PublishAot=false",
                 "--property:" + AssetsProperty, "--property:NetWivSkipLocalAssets=" + (config.DevServer is null ? "false" : "true"),
                 ..Metadata.Select(argument => "--property:" + argument[3..])]
-        }, config.ApplicationDirectory, config.DevServer?.ReadyUrl, true, environment);
+        }, config.ApplicationDirectory, config.DevServer?.ReadyUrl, environment);
     }
 
     internal async Task<bool> UpdateAsync(Dictionary<string, long> paths, CancellationToken token)

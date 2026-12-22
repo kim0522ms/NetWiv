@@ -86,6 +86,8 @@ export function netwivIpc({ contract: input, sharedClient }) {
     },
     shouldTransformCachedModule() { return true },
     async transform(code, id) {
+      // TypeScript drops a byte order mark, and every edit counts from its text.
+      code = code.replace(/^\uFEFF/, '')
       if (pathOf(id) === module) {
         if (id.includes('?')) this.error('Unsupported IPC module loader')
         seen = true
@@ -106,7 +108,9 @@ export function netwivIpc({ contract: input, sharedClient }) {
       const outside = async (specifier, names, position, known) => {
         const target = await this.resolve(specifier, id, { skipSelf: true })
         const path = target && pathOf(target.id)
-        if (path && path !== pathOf(id) && !(known && same(pathOf(known), path))) blocked(path, names, position)
+        if (!path || path === pathOf(id) || known && same(pathOf(known), path)) return
+        blocked(path, names, position)
+        if (known) blocked(pathOf(known), names, position)
       }
       const importNames = node => {
         if (ts.isImportDeclaration(node) && !node.importClause) return []
@@ -117,33 +121,40 @@ export function netwivIpc({ contract: input, sharedClient }) {
       }
       // Loads that TypeScript resolved to the same file were compared with the
       // project already. All others are checked against what they can read.
-      const checkLoads = async (source, covered) => {
-        for (const { node, args, names: listed, member, glob } of moduleLoads(source)) {
-          const names = member && !covered ? [member] : listed
+      const checkLoads = async (source, covered, seen = new Set()) => {
+        for (const { node, args, names: listed, reads, glob } of moduleLoads(source, covered === undefined)) {
+          const names = listed && (covered ? listed : [...listed, ...reads.map(name => name.text)])
           const position = covered === undefined ? undefined : node.getStart(source)
           if (!glob && args.length === 1 && ts.isStringLiteralLike(args[0]))
-            await outside(args[0].text, names ?? null, position, covered ? project?.target(args[0]) : undefined)
+            seen.add(args[0].text), await outside(args[0].text, names, position, covered ? project?.target(args[0]) : undefined)
           else if (!covered) for (const path of project?.matching(globMatcher(args, pathOf(id))) ?? []) blocked(pathOf(path), names, position)
         }
       }
       if (components.test(pathOf(id))) {
-        const blocks = [...code.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi)].map(m => m[1])
+        const blocks = [...code.matchAll(/<script\b((?:"[^"]*"|'[^']*'|[^'">])*)>([\s\S]*?)<\/script\s*>/gi)].map(m => [m[2], /\blang\s*=\s*["']?[jt]sx/.test(m[1])])
         const header = /^\s*---\r?\n([\s\S]*?)\r?\n---/.exec(code)
-        if (header) blocks.push(header[1])
-        const script = blocks.length ? blocks.join('\n;\n') : code
-        const parsed = ts.createSourceFile('component.tsx', script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-        for (const node of parsed.statements)
-          if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && !node.isTypeOnly && !node.importClause?.isTypeOnly)
-            await outside(node.moduleSpecifier.text, importNames(node))
-        await checkLoads(parsed)
+        if (header) blocks.push([header[1], false])
+        if (!blocks.length) blocks.push([code, /\.mdx?$/.test(pathOf(id)) || /\blang[.=][jt]sx/.test(id)])
+        // Each block is its own module text. Reading TypeScript as TSX would
+        // take <T>(value) for markup and swallow the imports after it.
+        const seen = new Set()
+        for (const [script, jsx] of blocks) {
+          const parsed = ts.createSourceFile('component.tsx', script, ts.ScriptTarget.Latest, true, jsx ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+          for (const node of parsed.statements)
+            if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
+              seen.add(node.moduleSpecifier.text)
+              if (!node.isTypeOnly && !node.importClause?.isTypeOnly) await outside(node.moduleSpecifier.text, importNames(node))
+            }
+          await checkLoads(parsed, undefined, seen)
+        }
         // Markup can load modules too, and Markdown keeps imports between text.
         const text = code.replace(/<!--[\s\S]*?-->|\/\*[\s\S]*?\*\/|(?<![:'"\x60])\/\/[^\n]*/g, ' ')
-        for (const [, , specifier] of text.matchAll(/\bimport\s*\(\s*(['"\x60])([^'"\x60$]+)\1/g)) if (!script.includes(specifier)) await outside(specifier, null)
-        if (/\.(mdx?|marko|astro)$/.test(pathOf(id)))
-          for (const [, clause, , specifier] of text.matchAll(/^\s*(?:import|export)\b(?!\s+type\b)([^'"]*?)\bfrom\s*(['"])(.+?)\2/gm)) {
-            const list = /^\s*\{([^}]*)\}\s*$/.exec(clause)
-            await outside(specifier, list && list[1].split(',').map(s => s.trim()).filter(s => s && !s.startsWith('type ')).map(s => s.split(/\s+as\s+/)[0]))
-          }
+        for (const [, , specifier] of text.matchAll(/\bimport\s*\(\s*(['"\x60])([^'"\x60$]+)\1/g)) if (!seen.has(specifier)) await outside(specifier, null)
+        for (const [, clause, , specifier] of text.matchAll(/^\s*(?:import|export)\b(?!\s+type\b)([^'"]*?)\bfrom\s*(['"])(.+?)\2/gm)) {
+          if (seen.has(specifier)) continue
+          const list = /^\s*\{([^}]*)\}\s*$/.exec(clause)
+          await outside(specifier, list && list[1].split(',').map(s => s.trim()).filter(s => s && !s.startsWith('type ')).map(s => s.split(/\s+as\s+/)[0]))
+        }
         return
       }
       if (!/\.[cm]?[jt]sx?$/.test(pathOf(id))) return

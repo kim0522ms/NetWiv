@@ -184,7 +184,7 @@ test('v2 project follows module aliases, helper functions, shared requests and n
       { id: 'l', kind: 'invoke', request, result: { items: item } },
       { id: 'm', kind: 'invoke', request: { properties: { 'wire-alt': {} } }, result: item }],
     events: { e: { properties: { 'wire-id': { type: 'number' }, 'wire-frame': item } } } })
-  write('tsconfig.json', JSON.stringify({ compilerOptions: { paths: { '@/*': ['./*'] } }, include: ['*.ts'] }))
+  write('tsconfig.json', JSON.stringify({ compilerOptions: { lib: ['es2022'], paths: { '@/*': ['./*'] } }, include: ['*.ts'] }))
   write('endpoints.ts', 'generated')
   write('endpoints.schema.json', schema)
   write('ipc.contract.json', JSON.stringify({ version: 2, opaque: true, logicalKeys, arguments: {},
@@ -411,6 +411,8 @@ test('v2 project follows module aliases, helper functions, shared requests and n
     ["const {title}=await import(flag?'./convert':'./data');title(draft)", true], ["const {title}=await import('./convert' as string);title(draft)", true],
     ["import('./convert').then(({title})=>title(draft))", true], ["(import.meta as any).glob(['./*.ts'] as const)", true], ["import.meta.glob('./[c]onvert.ts')", true],
     ["import.meta.glob('./{x*,con*}.ts')", true], ["import {title} from 'app/convert';title(draft)", false], ["import.meta.glob(['./*.ts','!./convert.ts'])", false],
+    ["((await import('./convert')) as any).title(draft)", true], ["export const m=await import('./convert')", true],
+    ["const page=await import('./convert');sink(page.saved)", false], ["import('./convert').then(m=>({default:m.saved}))", false], ["lazy(()=>import('./convert'))", false],
     ["void import('./convert')", false], ["const {saved}=await import('./convert');sink(saved)", false], ["import('./convert').then(({saved})=>sink(saved))", false],
     ["import * as c from './convert';sink(c.saved)", false], ["sink((await import('./convert')).saved)", false], ["import.meta.glob('./pages/*.ts')", false], ['import(url)', false]]) {
     sources.page = use
@@ -418,6 +420,17 @@ test('v2 project follows module aliases, helper functions, shared requests and n
     if (bad) await assert.rejects(run('convert'), /whole-module import|outside this IPC flow/, use)
     else assert.match((await run('convert')).code, /hit\["wire-name"\]/, use)
   }
+  // A namespace member is a direct use of the exported function.
+  sources.page = "import * as c from './convert';import {api} from './backend';const row=await api.SEARCH({term:'q'});sink(c.title(row));api.LIST({term:'l'}).then(rows=>rows.map(c.title))"
+  start(entry)
+  assert.match((await run('convert')).code, /hit\["wire-name"\]/)
+  // A byte order mark must not shift the edits.
+  const plainConvert = sources.convert
+  sources.convert = '\uFEFF' + plainConvert
+  start(entry)
+  assert.equal((await run('convert')).code, (await plugin.transform.call(context, plainConvert, file('convert.ts'))).code)
+  assert.match((await run('convert')).code, /return hit\["wire-name"\]\}/)
+  sources.convert = plainConvert
   // TypeScript cannot resolve this alias, but Vite can.
   sources.page = "import {title} from 'app/convert';title(draft)"
   start(entry)
@@ -442,7 +455,7 @@ test('v2 project follows module aliases, helper functions, shared requests and n
   start(entry)
   const foreign = (name, code) => plugin.transform.call(context, code, file(name))
   for (const [name, code] of [['old.js', "import {title} from './convert';title({title:'local'})"], ['old.js', "export * from './convert'"],
-    ['old.js', "const m=await import('./convert')"], ['old.js', "(await import('./convert')).title({title:'local'})"], ['old.js', "const m=import.meta.glob('./*.ts')"], ['old.js', 'save(await import(`./${name}.ts`))'], ['old.js', "import {api} from './backend';api.SEARCH({term:'x'})"], ['App.vue', "<script setup>\nimport { title } from './convert'\n</script>"],
+    ['old.js', "const m=await import('./convert');save(m)"], ['old.js', "(await import('./convert')).title({title:'local'})"], ['old.js', "const m=import.meta.glob('./*.ts')"], ['old.js', 'save(await import(`./${name}.ts`))'], ['old.js', "import {api} from './backend';api.SEARCH({term:'x'})"], ['App.vue', "<script setup>\nimport { title } from './convert'\n</script>"],
     ['App.svelte', "<script>import {api as a} from './backend'</script>"], ['App.vue', "<script>const m = () => import('./convert')</script>"]])
     await assert.rejects(async () => foreign(name, code), /not part of the TypeScript project/, name + code)
   for (const [name, code] of [['old.js', "import {saved} from './convert';sink(saved.title)"], ['old.js', "import './convert'"], ['old.js', "sink((await import('./convert')).saved)"], ['App.vue', "<script setup>\nimport { saved } from './convert'\nimport type { title } from './convert'\n</script>"]])
@@ -605,9 +618,27 @@ test('v2 checks raw members, recursive DTOs and requests that several commands s
     /\{"w-filter":\{"w-term":'x'\}\}\);[^]*\{"w-filter":\{term:'x'\}\}\);sink\(loose\["w-child"\]\.title,row\["w-child"\]\?\.\["w-title"\]\)/)
   assert.match(await run('const walk=item=>item.title+item.rows.map(walk).join("");walk(row)'), /item\["w-title"\]\+item\["w-rows"\]\.map\(walk\)/)
   await assert.rejects(run('const walk=item=>item.title+item.rows.map(walk).join("");walk(row);walk({title:"local",rows:[]})'), /outside this IPC flow[^]*Other use: app\.ts:1:/)
+  // A tree may project its payload, but the inner results of a recursive function are not traced.
+  assert.match(await run('const node=x=>({title:x.title,children:x.rows.map(node)});const tree=node(row);sink(tree.title,tree.children[0].title)'), /title:x\["w-title"\],children:x\["w-rows"\]\.map\(node\)/)
+  await assert.rejects(run('const node=x=>({item:x,children:x.rows.map(node)});const tree=node(row);sink(tree.item.title,tree.children[0].item.title)'), /recursive DTO return/)
+  await assert.rejects(run('const last=x=>{const inner=last(x.child);sink(inner.title);return x};last(row).title'), /recursive DTO return/)
+  // Optional properties may be left out. Results may come from several literals.
+  assert.match(await run('const cell=({item,selected,prefix="-"})=>sink(prefix,item.title,selected);cell({item:row});cell({item:row,selected:true})'), /item\["w-title"\],selected/)
+  const either = 'const load=async()=>{const item=await api.ROW({});if(!item)return {ok:false,item:OTHER};return {ok:true,item}};const {ok,item}=await load();sink(ok,item?.title)'
+  assert.match(await run(either.replace('OTHER', 'null')), /item\?\.\["w-title"\]/)
+  await assert.rejects(run(either.replace('OTHER', '{title:"local"}')), /conflicting wire keys/)
+  assert.match(await run('const attempt=async get=>{try{return await get()}catch{return null}};const again=await attempt(()=>api.ROW({}));sink(again?.title,row.rows.findIndex(x=>x.title))'),
+    /again\?\.\["w-title"\],row\["w-rows"\]\.findIndex\(x=>x\["w-title"\]\)/)
+  await assert.rejects(run('list(row)'), /Call a function that this project declares/)
+  // Shared functions that call each other repeatedly must not multiply the work.
+  const levels = ['const f0=x=>x.title', ...[1, 2, 3, 4].map(n => `const f${n}=x=>f${n - 1}(x)+f${n - 1}(x)+(x.child?.note??"")`), ...Array.from({ length: 40 }, () => 'f4(await api.ROW({}))')]
+  const began = performance.now()
+  await run(levels.join(';'))
+  assert.ok(performance.now() - began < 5000, 'analysis time')
   // Component files are parsed without a compiler. Comments and spacing must not hide an import.
   for (const code of ["<script setup>\nimport {\n  // the client (shared)\n  api,\n} from 'backend'\n</script>", "<script>import{api}from'backend'</script>", "<script>const m=await import(/* @vite-ignore */ 'backend')</script>",
-    '<script>const m=await import(`backend`)</script>', "<template><a @click=\"() => import('backend')\"/></template><script>let a</script>", "---\nimport { api } from 'backend'\n---\n<p/>"])
+    '<script>const m=await import(`backend`)</script>', '<script lang="ts">export const pick=<T>(x:T)=>x</script>\n<script setup lang="ts">import {api} from "backend"</script>',
+    '<script setup lang="ts" generic="T extends Map<string, T>">const x=<HTMLElement>y;const m=await import("backend")</script>', "<template><a @click=\"() => import('backend')\"/></template><script>let a</script>", "---\nimport { api } from 'backend'\n---\n<p/>"])
     for (const name of ['App.vue', 'Page.astro']) await assert.rejects(async () => plugin.transform.call(context, code, file(name)), /not part of the TypeScript project/, name + code)
   await assert.rejects(async () => plugin.transform.call(context, "# Title\n\nimport { api } from 'backend'\n\nIt's text.", file('page.mdx')), /not part of the TypeScript project/)
   assert.ok(!(await plugin.transform.call(context, "<script>import 'backend'; import type {api} from 'backend'; // import {api} from 'backend'\n</script>", file('App.vue'))))

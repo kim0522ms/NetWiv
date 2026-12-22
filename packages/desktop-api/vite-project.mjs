@@ -28,18 +28,19 @@ const bare = n => ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.
 
 // Test files are part of the TypeScript project but never of the bundle. If one
 // is bundled anyway, it counts as a file outside the project.
-const testFile = /(?:\.(?:test|spec)\.[cm]?[jt]sx?|\/__(?:tests|mocks)__\/.*)$/
+const testFile = /(?:\.(?:test|spec|stories)\.[cm]?[jt]sx?|\/__(?:tests|mocks)__\/.*)$/
 
 // Every place that loads a module by an expression: import() and import.meta.glob.
-export function moduleLoads(source) {
+// Markup can read the variables of a component script.
+export function moduleLoads(source, component = false) {
   const loads = []
   const visit = n => {
     if (ts.isCallExpression(n) && n.arguments.length) {
-      if (n.expression.kind === ts.SyntaxKind.ImportKeyword) loads.push({ node: n, args: [n.arguments[0]], ...importedNames(n) })
+      if (n.expression.kind === ts.SyntaxKind.ImportKeyword) loads.push({ node: n, args: [n.arguments[0]], ...importedNames(n, component) })
       const callee = bare(n.expression)
       if (ts.isPropertyAccessExpression(callee) && callee.name.text.startsWith('glob') && ts.isMetaProperty(bare(callee.expression))) {
         const list = bare(n.arguments[0])
-        loads.push({ node: n, glob: true, args: ts.isArrayLiteralExpression(list) ? [...list.elements] : [list], names: null })
+        loads.push({ node: n, glob: true, args: ts.isArrayLiteralExpression(list) ? [...list.elements] : [list], names: null, reads: [] })
       }
     }
     ts.forEachChild(n, visit)
@@ -52,20 +53,40 @@ export function moduleLoads(source) {
 }
 
 // The exports that the result of import() is read by. Null means any of them.
-// Inside the project a property access is checked as a use of the export itself.
-function importedNames(call) {
-  const pattern = name => ts.isObjectBindingPattern(name) && name.elements.every(e => !e.dotDotDotToken && !(e.propertyName && ts.isComputedPropertyName(e.propertyName)))
-    ? name.elements.map(e => (e.propertyName ?? e.name).text) : null
+// Reads are property accesses. Inside the project they usually resolve to the
+// export and are checked as its uses.
+function importedNames(call, component) {
+  const none = { names: [], reads: [] }, any = { names: null, reads: [] }
+  function binding(name, scope) {
+    if (ts.isObjectBindingPattern(name)) return name.elements.every(e => !e.dotDotDotToken && !(e.propertyName && ts.isComputedPropertyName(e.propertyName)))
+      ? { names: name.elements.map(e => (e.propertyName ?? e.name).text), reads: [] } : any
+    if (!ts.isIdentifier(name)) return any
+    const reads = []
+    const visit = n => {
+      if (ts.isIdentifier(n) && n !== name && n.text === name.text && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) &&
+          !(ts.isPropertyAssignment(n.parent) && n.parent.name === n)) {
+        if (!ts.isPropertyAccessExpression(n.parent)) return true
+        reads.push(n.parent.name)
+      }
+      return ts.forEachChild(n, visit)
+    }
+    return visit(scope) ? any : { names: [], reads }
+  }
   let value = call
   while (ts.isAwaitExpression(value.parent) || bare(value.parent) !== value.parent) value = value.parent
   const p = value.parent
-  if (ts.isExpressionStatement(p) || ts.isVoidExpression(p)) return { names: [] }
+  if (ts.isExpressionStatement(p) || ts.isVoidExpression(p)) return none
   if (value === call) {
     const then = ts.isPropertyAccessExpression(p) && p.name.text === 'then' && ts.isCallExpression(p.parent) ? p.parent.arguments[0] : undefined
-    return { names: then && ts.isArrowFunction(then) && then.parameters.length === 1 ? pattern(then.parameters[0].name) : null }
+    if (then && ts.isArrowFunction(then) && then.parameters.length === 1) return binding(then.parameters[0].name, then)
+    // These helpers read the default export of the module only.
+    const loader = ts.isArrowFunction(p) && ts.isCallExpression(p.parent) && p.parent.arguments[0] === p ? p.parent.expression : undefined
+    const name = loader && (ts.isPropertyAccessExpression(loader) ? loader.name.text : ts.isIdentifier(loader) ? loader.text : '')
+    return ['lazy', 'defineAsyncComponent'].includes(name) ? { names: ['default'], reads: [] } : any
   }
-  if (ts.isPropertyAccessExpression(p) && p.expression === value) return { names: [], member: p.name.text }
-  return { names: ts.isVariableDeclaration(p) && p.initializer === value ? pattern(p.name) : null }
+  if (ts.isPropertyAccessExpression(p) && p.expression === value) return { names: [], reads: [p.name] }
+  const visible = ts.isVariableDeclaration(p) && ts.isIdentifier(p.name) && (component || p.parent.parent.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword))
+  return !visible && ts.isVariableDeclaration(p) && p.initializer === value && p.parent.flags & ts.NodeFlags.Const ? binding(p.name, call.getSourceFile()) : any
 }
 
 // Vite expands glob imports and template imports at build time. Undefined means
@@ -172,8 +193,11 @@ export function projectSymbols(shared, client, contract, schema) {
       if (!whole.has(target)) whole.set(target, [])
       whole.get(target).push({ names, node })
     }
-    for (const { node, args, names, glob } of moduleLoads(source)) {
+    for (const { node, args, names: listed, reads, glob } of moduleLoads(source)) {
       const target = !glob && args.length === 1 && ts.isStringLiteralLike(args[0]) ? checker.getSymbolAtLocation(args[0]) : undefined
+      // A type assertion can hide which export a property access reads.
+      const known = new Set(target && reads.length ? exportsOf(target).map(([, value]) => value) : [])
+      const names = listed && [...listed, ...reads.filter(name => !known.has(symbol(name))).map(name => name.text)]
       if (target) open(target, names, node)
       else {
         const matches = globMatcher(args, source.fileName)
@@ -191,7 +215,7 @@ export function projectSymbols(shared, client, contract, schema) {
     seen.add(s)
     return checker.getExportsOfModule(s).flatMap(e => {
       const value = alias(e)
-      return value && value.flags & ts.SymbolFlags.ValueModule ? [[e.name, value], ...exportsOf(value, seen)] : [[e.name, value]]
+      return value && value.flags & ts.SymbolFlags.ValueModule ? [[e.name, value], ...exportsOf(value, seen).map(([, inner]) => [e.name, inner])] : [[e.name, value]]
     })
   }
   const wrappers = new Map(), forwards = new Set()
@@ -261,8 +285,8 @@ export function projectSymbols(shared, client, contract, schema) {
     for (const [name, value] of exportsOf(target)) {
       const load = tracked.has(value) && loads.find(l => !l.names || l.names.includes(name))
       if (load) report('Unresolved IPC payload (function also reachable through a whole-module import). ' + name + ' at ' + at(tracked.get(value)) +
-        ' is rewritten for IPC data, and ' + at(load.node) + ' loads its module without a checked reference. Read it as (await import(...)).' + name +
-        ' or move it to a module that is imported by name.', tracked.get(value), [load.node])
+        ' is rewritten for IPC data, and ' + at(load.node) + (load.names ? ' reads it from a loaded module. Import it by name.'
+          : ' loads its whole module. Move it to a module that is only imported by name.'), tracked.get(value), [load.node])
     }
   return {
     // Files that the program does not contain cannot be checked. Name the

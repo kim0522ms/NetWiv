@@ -29,16 +29,26 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
   const hints = {
     'function also used outside this IPC flow': 'Use a separate function for data that does not come from this IPC flow.',
     'conflicting wire keys': 'This access also receives data without these wire keys. Use separate functions or event helpers.',
-    'request shared with non-IPC code': 'Build the request in its own literal.'
+    'request shared with non-IPC code': 'Build the request in its own literal.',
+    'mixed DTO returns': 'Return the payload in one place, or return values that were read from it.',
+    'unobserved DTO return': 'No analyzed file uses this result. Return values that were read from the payload.',
+    'recursive DTO return': 'Return values that were read from the payload, such as {title: item.title}.'
   }
   const place = node => {
     const file = node.getSourceFile(), at = file.getLineAndCharacterOfPosition(node.getStart())
     return file.fileName.split('/').pop() + ':' + (at.line + 1) + ':' + (at.character + 1)
   }
+  // Say what to write instead where the syntax around the value shows it.
+  const advice = node => {
+    const p = node.parent
+    if (ts.isCallExpression(p) && p.arguments.includes(node))
+      return 'Call a function that this project declares and imports by name, or pass the values that it reads.'
+    if (ts.isJsxExpression(p) || ts.isJsxSpreadAttribute(p)) return 'Pass the values that the component shows instead of the whole payload.'
+  }
   function fail(node, reason = 'dynamic or escaping value', report = error, other) {
     if (quiet && reason !== 'conflicting wire keys') throw stop
     report('Unresolved IPC payload (' + reason + '). ' + place(node) + '. ' + (other ? 'Other use: ' + place(other) + '. ' : '') +
-      (hints[reason] ?? 'Use a static property, a literal request or an explicit wire transport.'),
+      (hints[reason] ?? advice(node) ?? 'Use a static property, a literal request or an explicit wire transport.'),
       node, new Set([...(affected.get(node) ?? []), origin].filter(Boolean)))
   }
   const set = (node, value) => {
@@ -81,8 +91,8 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
       return [name, LOCAL]
     }
     if (s.carrier) {
-      if (!Object.hasOwn(s.properties, name)) fail(node, 'unknown carrier property')
-      return decide(node, name, s.properties[name])
+      // A property that this literal leaves out reads as undefined.
+      return decide(node, name, Object.hasOwn(s.properties, name) ? s.properties[name] : OTHER)
     }
     touches++
     const variants = s.oneOf ?? [s]
@@ -114,16 +124,23 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
   function later(node, shape, run) {
     const s = resolve(shape)
     if (quiet || s && (s.const !== undefined || s.enum || typeof s.type === 'string' && !['object', 'array'].includes(s.type))) return
-    if (!raws.has(node)) raws.set(node, [])
+    if (!raws.has(node)) raws.set(node, new Map())
     remember(raws.get(node), { run })
   }
+  const ids = new Map(), number = value => ids.get(value) ?? (ids.set(value, ids.size), ids.size - 1)
   function remember(contexts, extra) {
-    const same = (a, b) => a.size === b.size && [...a].every(([k, v]) => b.get(k) === v)
-    if (!contexts.some(c => same(c.origins, origins) && same(c.forwarded, forwarded)))
-      contexts.push({ root: origin, origins: new Map(origins), forwarded: new Map(forwarded), ...extra })
+    let path = ''
+    for (const [k, v] of origins) path += number(k) + ':' + number(v) + ','
+    for (const [k, v] of forwarded) path += ';' + number(k) + ':' + number(v)
+    if (!contexts.has(path)) contexts.set(path, { root: origin, origins: new Map(origins), forwarded: new Map(forwarded), ...extra })
+  }
+  function carrier(literal) {
+    if (!carriers.has(literal)) carriers.set(literal, { properties: new Set(), contexts: new Map() })
+    remember(carriers.get(literal).contexts)
+    return carriers.get(literal).properties
   }
   function replay(contexts, analyze, run) {
-    for (const context of contexts) {
+    for (const context of contexts.values()) {
       origin = context.root
       for (const [fn, site] of context.origins) origins.set(fn, site)
       for (const [handler, target] of context.forwarded) forwarded.set(handler, target)
@@ -290,7 +307,7 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
     for (const use of uses.get(symbol(name)) ?? []) output(use, shape, mode)
   }
   const active = new Set(), consumers = new Map(), requestUses = new Set()
-  const forwarded = new Map(), origins = new Map(), delivered = new Set(), walking = new Map()
+  const forwarded = new Map(), origins = new Map(), delivered = new Set(), walking = new Map(), recursions = [], returned = new Set()
   const returns = new Map()
   function returnValues(fn) {
     if (returns.has(fn)) return returns.get(fn)
@@ -312,7 +329,7 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
     if (!d.name || !ts.isIdentifier(d.name) || !ts.isVariableDeclaration(d) && !ts.isFunctionDeclaration(d)) fail(fn, 'untracked callback')
     if (!sources && exported(d)) fail(fn, 'untracked function export')
     if (!quiet) tracked.set(symbol(d.name), d.name)
-    const refs = uses.get(symbol(d.name)) ?? []
+    const refs = (uses.get(symbol(d.name)) ?? []).map(ref => ts.isPropertyAccessExpression(ref.parent) && ref.parent.name === ref ? ref.parent : ref)
     const named = refs.filter(ref => ts.isExportSpecifier(ref.parent) || ts.isExportAssignment(ref.parent))
     if (!sources && named.length) fail(fn, 'untracked function export')
     return named.length ? refs.filter(ref => !named.includes(ref)) : refs
@@ -343,6 +360,11 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
     for (const use of requestUses)
       for (const ref of uses.get(symbol(use)) ?? [])
         if (!requestUses.has(ref)) fail(use, 'request shared with non-IPC code', report, ref)
+    for (const { fn, root, site } of recursions) {
+      if (!returned.has(fn)) continue
+      origin = root
+      fail(site ?? fn, 'recursive DTO return', report)
+    }
     // Follow the application data next to a payload in the same object, and
     // events without wire keys that pass through the same shared helper.
     quiet = true
@@ -366,6 +388,8 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
   function functionOf(node) {
     if (!node) return
     if (ts.isArrowFunction(node) || ts.isFunctionExpression(node) && !node.asteriskToken) return node
+    if (sources && ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) &&
+        symbol(node.expression)?.flags & ts.SymbolFlags.ValueModule) node = node.name
     if (!ts.isIdentifier(node)) return
     const d = symbol(node)?.valueDeclaration
     if (!d || d.getSourceFile().isDeclarationFile || sources && !sources.has(d.getSourceFile())) return
@@ -389,6 +413,7 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
     if (active.has(param)) {
       if (mode || walking.get(param) !== resolve(shape)) fail(param, 'recursive DTO flow')
       touches++
+      if (!quiet) recursions.push({ fn, root: origin, site: caller })
       return
     }
     if (hasArguments(fn)) fail(fn, 'untracked arguments object')
@@ -491,10 +516,7 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
         properties[name] = prop === p ? shape : OTHER
       }
       if (!quiet) {
-        if (!carriers.has(p.parent)) carriers.set(p.parent, { properties: new Set(), contexts: [] })
-        const { properties: known, contexts } = carriers.get(p.parent)
-        known.add(p)
-        remember(contexts)
+        carrier(p.parent).add(p)
       }
       return output(p.parent, { carrier: true, properties })
     }
@@ -533,7 +555,13 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
       if (!fn || fn.asteriskToken) fail(node)
       const async = fn.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword)
       const site = origins.get(fn)
-      if (returnValues(fn).some(r => r !== node && !absent(r))) fail(node, 'mixed DTO returns')
+      if (!quiet) returned.add(fn)
+      // Results such as {ok, item} may come from several literals. Each one is
+      // traced for the properties that do not hold a payload.
+      const others = returnValues(fn).filter(r => r !== node && !absent(r)).map(r => { while (unwrap(r)) r = r.expression; return r })
+      if (others.length && !(shape?.carrier && others.every(r => ts.isObjectLiteralExpression(r) &&
+          r.properties.every(x => ts.isPropertyAssignment(x) || ts.isShorthandPropertyAssignment(x))))) fail(node, 'mixed DTO returns')
+      if (!quiet) for (const literal of others) carrier(literal)
       if (site && ts.isCallExpression(site)) {
         if (site.arguments[0] && functionOf(site.arguments[0]) === fn) {
           const method = site.expression.name?.text
@@ -562,7 +590,7 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
         if (runner && ts.isIdentifier(runner.name) && !runner.dotDotDotToken && !runner.initializer) {
           if (hasArguments(outer)) fail(outer, 'untracked arguments object')
           const calls = uses.get(symbol(runner.name)) ?? []
-          const values = returnValues(outer)
+          const values = returnValues(outer).filter(r => !absent(r))
           // Only transparent invocation wrappers. Every successful return
           // and every use of the supplied callback must agree.
           const invoked = values.map(r => {
@@ -640,15 +668,15 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
         }
         return output(p.parent, shape)
       }
-      if (!mode && resolve(shape).items && ['find', 'filter'].includes(p.name.text)) {
+      if (!mode && resolve(shape).items && ['find', 'findLast', 'filter'].includes(p.name.text)) {
         callback(p.parent.arguments[0], resolve(shape).items)
         return output(p.parent, p.name.text === 'filter' ? shape : resolve(shape).items)
       }
       if (!mode && resolve(shape).items && ['slice', 'reverse', 'toReversed'].includes(p.name.text)) return output(p.parent, shape)
       if (!mode && resolve(shape).items && p.name.text === 'at') return output(p.parent, resolve(shape).items)
-      if (!mode && shape !== LOCAL && resolve(shape).items && ['reduce', 'reduceRight', 'concat', 'splice', 'toSpliced', 'push', 'join', 'includes', 'indexOf', 'keys', 'values', 'with'].includes(p.name.text))
+      if (!mode && shape !== LOCAL && resolve(shape).items && ['reduce', 'reduceRight', 'concat', 'splice', 'toSpliced', 'push', 'pop', 'shift', 'unshift', 'flat', 'fill', 'join', 'includes', 'indexOf', 'lastIndexOf', 'keys', 'values', 'with'].includes(p.name.text))
         fail(p.name, 'unsupported array method ' + p.name.text)
-      if (!mode && resolve(shape).items && ['map', 'forEach', 'some', 'every', 'flatMap'].includes(p.name.text))
+      if (!mode && resolve(shape).items && ['map', 'forEach', 'some', 'every', 'flatMap', 'findIndex', 'findLastIndex'].includes(p.name.text))
         return callback(p.parent.arguments[0], resolve(shape).items)
     }
     if (mode) fail(node, mode + ' escapes its consumer')

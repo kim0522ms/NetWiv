@@ -110,12 +110,15 @@ internal static partial class Program
                     await VerifyOpaqueMainFrame(session, () => Volatile.Read(ref opaqueCalls));
                     await VerifyUnresponsiveReparentClose(session, reports.Reader);
                     WeakReference retired = await CreateRetiredHostAsync(session, context);
-                    for (int attempt = 0; retired.IsAlive && attempt < 30; attempt++)
+                    // Close completion and release of WebView2 callbacks are separate UI turns.
+                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                    while (retired.IsAlive)
                     {
+                        if (deadline.IsCancellationRequested)
+                            throw new InvalidOperationException("A completed native creation retained its closed host.");
+                        await session.Dispatcher.InvokeAsync(() => true).AsTask().WaitAsync(deadline.Token);
                         GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
-                        await Task.Delay(50);
                     }
-                    if (retired.IsAlive) throw new InvalidOperationException("A completed native creation retained its closed host.");
                 }
                 finally { releaseLease.TrySetResult(); await session.StopAsync(); }
             });
@@ -254,7 +257,8 @@ internal static partial class Program
         await child.EvaluateAsync("globalThis.__NETWIV_DESKTOP__.postMessage(JSON.stringify({type:'invoke',version:1,id:'busy',endpoint:'feature-report',args:'renderer-busy'}));while(true){}");
         await ReadFeatureReport(reports, "renderer-busy");
         Task moving = child.ReparentAsync(destination, new LogicalRect(0, 0, 100, 100)).AsTask();
-        for (int attempt = 0; !ReferenceEquals(child.Parent, destination) && attempt < 100; attempt++) await Task.Delay(10);
+        using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+            while (!ReferenceEquals(child.Parent, destination) && !moving.IsCompleted) await Task.Delay(10, deadline.Token);
         if (!ReferenceEquals(child.Parent, destination)) throw new InvalidOperationException("The renderer fixture did not reach document refresh.");
         await destination.CloseAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(8));
         try { await moving; throw new InvalidOperationException("An unresponsive renderer completed document refresh."); }

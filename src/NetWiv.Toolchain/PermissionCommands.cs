@@ -138,8 +138,10 @@ public static class PermissionCommands
         using var contract = Read(json);
         var root = contract.RootElement;
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("version", out var version)
-            || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number) || number != 1)
-            throw new InvalidDataException("Expected a version 1 endpoint catalog.");
+            || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number)
+            || number != 1 && (number != 2 || !root.TryGetProperty("logicalKeys", out var keys) || keys.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("commandMembers", out var membersTable) || membersTable.ValueKind != JsonValueKind.Object))
+            throw new InvalidDataException("Expected a generated endpoint catalog.");
         if (root.TryGetProperty("commandMembers", out var table) && table.ValueKind == JsonValueKind.Object)
         {
             var members = new Dictionary<string, string>(StringComparer.Ordinal);

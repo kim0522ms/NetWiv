@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Channels;
@@ -118,22 +117,25 @@ internal static partial class Program
                     });
                     // ExecuteScript admission does not wait for JavaScript execution. Confirm
                     // the listener is installed in this document before injecting real input.
-                    await view.EvaluateAsync("document.addEventListener('pointermove',e=>{if(!e.isTrusted)throw Error('Untrusted cursor ingress');void window.cursorReport('hover:" + stage + "');},{once:true});void window.cursorReport('armed:" + stage + "');");
-                    await ReadInputReport(reports.Reader, "armed:" + stage);
-                    await NativeDragFixture.OnSourceThread(() => NativeDragFixture.HoverCursorInteraction(root, target, original, windowed));
-                    await ReadInputReport(reports.Reader, "hover:" + stage);
-                    var timeout = Stopwatch.StartNew();
-                    int stable = 0;
-                    while (timeout.Elapsed < TimeSpan.FromSeconds(3))
+                    // Require the correct native state on two independently acknowledged
+                    // pointer moves. Repeated samples of one move cannot prove persistence.
+                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                    foreach (string probe in new[] { stage, stage + "-again" })
                     {
-                        await CheckForeground(session, root, "cursor readback " + stage);
-                        bool matches = hidden ? !await session.Dispatcher.InvokeAsync(() => NativeDragFixture.CursorInteractionVisible(root, target, windowed))
-                            : SameCursorShape(expected, await session.Dispatcher.InvokeAsync(() => ReadCursorShape(NativeDragFixture.CursorInteractionCurrent(root, target, windowed))));
-                        stable = matches ? stable + 1 : 0;
-                        if (stable == 4) { Console.WriteLine("PASS: cursor hover " + stage); return; }
-                        await Task.Delay(50);
+                        await view.EvaluateAsync("document.addEventListener('pointermove',e=>{if(!e.isTrusted)throw Error('Untrusted cursor ingress');void window.cursorReport('hover:" + probe + "');},{once:true});void window.cursorReport('armed:" + probe + "');");
+                        await ReadInputReport(reports.Reader, "armed:" + probe);
+                        await NativeDragFixture.OnSourceThread(() => NativeDragFixture.HoverCursorInteraction(root, target, original, windowed));
+                        await ReadInputReport(reports.Reader, "hover:" + probe);
+                        while (true)
+                        {
+                            await CheckForeground(session, root, "cursor readback " + probe);
+                            bool matches = hidden ? !await session.Dispatcher.InvokeAsync(() => NativeDragFixture.CursorInteractionVisible(root, target, windowed))
+                                : SameCursorShape(expected, await session.Dispatcher.InvokeAsync(() => ReadCursorShape(NativeDragFixture.CursorInteractionCurrent(root, target, windowed))));
+                            if (matches) break;
+                            await Task.Delay(25, deadline.Token);
+                        }
                     }
-                    throw new InvalidOperationException("Actual " + (windowed ? "windowed" : "composition") + " WebView pointer cursor did not match " + stage + ".");
+                    Console.WriteLine("PASS: cursor hover " + stage);
                 }
                 static async Task Unsupported(Func<ValueTask> operation)
                 { try { await operation(); } catch (NotSupportedException) { return; } throw new InvalidOperationException("A windowed browser cursor override silently succeeded."); }

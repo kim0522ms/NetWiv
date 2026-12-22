@@ -454,6 +454,11 @@ named import하며 별칭, 정적 인덱스와 `Object.hasOwn(backend, 'loadLibr
 `events`에는 첫 인자가 이벤트명인 함수만 등록한다. `[assembly: EventPayload(...)]`로
 선언한 이벤트를 문자열 리터럴, 같은 모듈의 문자열 리터럴 const 또는 생성된
 `eventIds.libraryChanged`로 전달한다. 등록한 함수끼리 첫 인자를 그대로 전달할 수 있다.
+v2에서 다른 등록 함수를 감싼 함수는 받은 처리기를 추적한 이벤트 데이터로만 호출해야 한다.
+처리기를 저장하거나 앱이 만든 데이터로도 호출하면 빌드 오류다. 전송 계층을 직접 부르는
+함수도 원래 멤버 이름을 적은 객체가 처리기에 닿으면 빌드 오류다. 클래스 인스턴스,
+가져온 JSON 파일, 문자열로 적은 JSON, 외부 라이브러리를 거친 값처럼 추적하지 못하는 흐름도
+있으므로 전송 계층에서 받은 값만 처리기에 넘겨야 한다.
 등록되지 않은 이벤트명, 동적 키, 함수 자체를 다른 곳에 넘기는 코드는 빌드 오류다.
 앱이 직접 이벤트 프레임을 만들 때는 `DesktopEndpoints.Events`를 사용한다.
 일반 JSON 안의 name은 바뀌지 않는다.
@@ -461,13 +466,116 @@ named import하며 별칭, 정적 인덱스와 `Object.hasOwn(backend, 'loadLibr
 `[IpcField]`는 IPC에서만 JSON 속성 이름을 바꾼다. 공유 JsonContext를 쓰는 경우에도
 저장·내보내기·외부 API는 원래 키를 쓴다. 프리셋은 기존과 같이 Metadata 모드와
 루트별 JsonSerializable 선언이 필요하다. 확장 데이터가 있는 DTO는 지원하지 않는다.
-사전 키, 다형성 판별자와 명명 인수는 변환하지 않는다.
+사전 키와 다형성 판별자는 유지한다. 기본 설정에서는 명명 인수도 유지한다.
 
 저장 키를 실행 파일에 유지해야 한다면 `[IpcField("libraryLookup"), JsonPropertyName("library_key")]`처럼
 별도 IPC 식별자를 선언한다. `fieldIds.libraryLookup`은 named 빌드에서 `library_key`,
 opaque 빌드에서 생성된 ID다. 같은 식별자는 앱 전체에서 같은 저장 키를 가리켜야 한다.
-프런트엔드는 입력과 응답 모두 `fieldIds`로 접근한다. 별칭을 생략하면 저장 키 자체가
+기본 설정에서는 입력과 응답 모두 `fieldIds`로 접근한다. 별칭을 생략하면 저장 키 자체가
 감사 대상이므로 실행 파일이나 웹 자산에 남아 있으면 엄격 감사가 실패한다.
+
+### 명명 인수와 DTO 자동 변환
+
+`deployment.ipc`에서 두 옵션을 독립적으로 선택한다. `argumentMode`의 기본값은
+`named`, `fieldMode`의 기본값은 `explicit`이다. 자동 변환은 opaque 빌드에서만
+적용한다. 일반 Debug 빌드는 원래 이름을 사용한다. 호스트, 생성기, SDK, Vite
+플러그인을 함께 갱신하고 계약과 웹 자산을 다시 생성한다.
+
+```json
+{
+  "deployment": {
+    "ipc": {
+      "identifierMode": "opaque",
+      "argumentMode": "opaque",
+      "fieldMode": "all",
+      "unresolvedReferences": "error"
+    }
+  }
+}
+```
+
+* `argumentMode: "opaque"`는 `NamedArguments = true`의 각 최상위 인수에 명령별
+  전송 키를 할당한다. 서비스, 컨텍스트, 취소 토큰과 바이너리 본문은 제외한다.
+  원문 키, 누락, 중복, 알 수 없는 인수는 거부한다. DTO의 null과 미등록 멤버
+  처리, 64비트 정수 인코딩 등은 선택한 직렬화 계약을 따른다.
+* `fieldMode: "all"`은 정적 DTO의 JSON 이름별로 키를 생성한다. 같은 이름은
+  여러 DTO에서 같은 키를 쓴다. `[IpcField("alias")]`는 별도 식별자를 지정하며
+  `[IpcFieldIgnore]`는 해당 멤버 이름을 유지한다. 둘을 함께 지정하면 NWD005다.
+  사전은 값만 변환한다. `object`, `JsonElement` 내부와 확장 데이터 DTO의 직접
+  멤버는 변환하지 않으며 NWD006으로 알린다. 확장 데이터 DTO에 선언된 중첩 DTO의
+  내부는 변환하고, 선언하지 않은 추가 속성은 이름과 값을 그대로 전송한다.
+  다형 응답의 한 변형이 확장 데이터 DTO이면 다른 변형의 변환된 멤버를 읽는 코드는
+  모호하므로 빌드가 실패한다. 그 멤버와 하위 DTO의 변환된 멤버에
+  `[IpcFieldIgnore]`를 지정한다.
+  기존 프리셋의 확장 데이터 제한은 유지한다.
+
+```ts
+// sharedClient로 등록한 backend를 직접 import한 모듈
+const hit = await backend.SEARCH({ filter: { keyword: 'abc' }, limit: 5 })
+if (hit) show(hit.displayTitle)
+onBackendEvent('changed', payload => show(payload.displayTitle))
+```
+
+두 옵션을 켜면 위의 `filter`, `keyword`, `limit`, `displayTitle` 모두 전송 시
+바뀐다. 생성된 TypeScript는 원래 이름을 노출하며 Vite가 해당 호출과 연결된
+속성 접근을 빌드 중 변환한다. 일반 객체와 저장용 JSON은 별도로 취급한다.
+이벤트는 서버에서 `DesktopEndpoints.EventMetadata<T>(DesktopEndpoints.Events.changed)`로
+직렬화한다. 프런트엔드는 두 번째 인자에 인라인 함수나 추적 가능한 핸들러를 넘긴다.
+
+v2에서 `sharedClient`를 설정하면 Vite 플러그인이 공용 클라이언트에서 가장 가까운
+`tsconfig.json`으로 앱 소스를 분석한다. `references`가 있으면 공용 클라이언트를
+포함한 참조 프로젝트를 찾는다. 모듈 간 추적에는 호출부와 함수 정의가
+같은 프로젝트에 포함되어야 하고, 경로 별칭이 Vite와 같은 파일을 가리켜야 한다.
+프로젝트가 없으면 파일 안에서만 분석한다.
+변환된 함수는 IPC 데이터에만 쓸 수 있다. 저장본처럼 앱이 만든 데이터가 같은 함수나 같은 접근에
+닿으면 빌드 오류이므로 함수를 나눈다. 변환된 함수를 `import()`로 꺼내거나 네임스페이스 전체로
+다루는 코드, 프로젝트에 없는 JS와 `.vue`·`.svelte` 파일에서 공용 클라이언트나 변환된 함수를
+가져오는 코드도 빌드 오류다. 이런 파일에서는 프로젝트에 포함된 모듈이 만든 결과를 가져온다.
+`*.test.*`, `*.spec.*`, `*.stories.*`, `__tests__`, `__mocks__`의 코드는 번들에 들어가지 않으므로 분석에서 뺀다.
+DTO 배열은 `map`, `filter`, `find`, `at`, `slice`, `sort`와 `for...of` 등을 추적하며 `reduce`와 `concat`은 지원하지 않는다.
+UI 컴포넌트에는 DTO 대신 화면에 쓸 값을 넘긴다. 재귀 함수는 DTO에서 읽은 값을 반환해야 한다. 예를 들어 아래 함수는 다른 모듈에서
+이름을 지정해 가져와도 된다.
+
+```ts
+export function readTitle(hit: SearchHit) {
+  return hit.displayTitle
+}
+
+// 호출부
+const title = await backend.SEARCH({ filter: { keyword }, limit: 5 }).then(readTitle)
+```
+
+요청은 리터럴, IPC 전용 상수와 생성 함수, 정적으로 해석되는 스프레드, 배열,
+판별자가 명확한 다형성 객체를 지원한다. 여러 호출에서 같은 요청을 쓰려면
+각 속성의 전송 키가 일치해야 한다. 결과는 함수 인수·반환값, `await`, `.then`,
+`Promise.all`과 `Promise.allSettled`의 배열 구조 분해, 정적 속성 접근, 배열 순회와
+`for await`를 따라간다. 등록한 이벤트 함수가 프레임 안의 데이터를 다른 핸들러에
+넘기면 프레임과 내부 데이터의 키를 따로 분석한다.
+
+같은 함수로 일반 JSON과 IPC DTO를 함께 처리하거나, DTO 전체를 React 상태나
+추적할 수 없는 콜백에 넘기거나, 동적 키로 읽거나, 다른 객체에 펼쳐 넣으면
+빌드가 실패한다. 오류에는 추적이 끊긴 파일과 행·열이 표시된다. SDK는 속성별
+복사 코드를 생성하지 않는다. 원시 전송 API의 인수와 임의의 JSON 문자열에는
+변환이 적용되지 않는다. Vite는 출력에 원래 이름과 전송 키가 짝지어진 리터럴
+대응표가 있는지 검사한다. 최종 배포물에는 기존 CLI 감사도 실행한다.
+
+사용자 정의 검증기는 빌드 시 아래처럼 생성한다. 공용 클라이언트에서 요청을 전송하기
+직전과 응답·이벤트·스트림 항목을 앱으로 전달하기 직전에 **전송 키 기준**으로
+검증한다. 참조는 같은 스키마의 `definitions`에서 해석한다. 원격 HTTP와 WebSocket도
+같은 규칙을 사용한다. 브라우저에 포함하는 검증 코드에는 전송 ID와 전송 키만 쓴다.
+
+```js
+// Node 빌드 스크립트
+import { readIpcContract } from '@netwiv/desktop/vite'
+const { contract, schema } = readIpcContract('./obj/contract/ipc.contract.json')
+const search = schema.endpoints.find(e => e.id === contract.commands.SEARCH)
+// search.request, search.result, schema.events[contract.events.changed]
+```
+
+자동 변환의 내부 계약은 v2다. `arguments`는 명령별 인수표이고 `logicalKeys`는
+전송 키에서 원래 이름으로 가는 표다. 두 표와 시드는 빌드 전용이다. 전송 스키마와
+키 대응의 해시가 지문에 반영된다. 플러그인과 `readIpcContract`는 생성 모듈,
+스키마와 키 대응이 일치하는지 확인한다.
 
 브라우저와 서버를 별도로 배포하면 앱이 첫 요청 전에
 `DesktopEndpoints.ContractFingerprint`와 프런트엔드 `contractFingerprint`를 교환하고
@@ -488,6 +596,12 @@ netwiv audit --published ./published --contract obj/contract/ipc.contract.json -
 ID 역조회는 내부 계약의 commands, events, fields에서 한다. 시드, 계약표,
 개발 스키마와 소스맵은 배포물에 포함하지 않는다. 설치 파일은 해제 후에도 검사한다.
 
+자동 변환 대상의 원래 이름은 저장·외부 API에도 쓰일 수 있어 `logical-key`로
+별도 집계한다. 해당 이름만으로는 엄격 감사가 실패하지 않는다. 전송 키와 원문을
+직접 연결하는 리터럴 표(`key-map`), 알려진 명령의 JSON 요청에 남은 원문 인수
+(`named-argument`)는 실패한다. 동적으로 조립한 대응표까지 식별하거나 실행 파일
+전체의 원문 부재를 보장하지 않는다.
+
 검사는 ZIP, gzip, Brotli와 내장 보호 번들을 열어 본다. 전체 512 MiB, 32,768개
 항목, 중첩 5단계 한도를 넘거나 읽을 수 없는 영역, 인식한 미지원 압축 파일은
 미검사로 처리한다. 엄격 모드는 누락, 미검사, 금지된 원문과 디버그 파일에서
@@ -495,7 +609,8 @@ ID 역조회는 내부 계약의 commands, events, fields에서 한다. 시드, 
 인코딩과 실행 중 생성되는 문자열을 모두 판별할 수 없다.
 빌드 경로 검사에서 Emscripten의 UTF-8 `HOME:"/home/web_user"` 항목과
 Windows Sandbox의 독립된 UTF-16LE `C:\Users\WDAGUtilityAccount\Desktop` 문자열은
-제외한다. 두 경로의 하위 파일과 소스맵은 계속 검사한다.
+제외한다. 두 경로의 하위 파일과 소스맵은 계속 검사한다. macOS용 .NET 런타임
+바이너리에 들어 있는 `/Users/runner/work/1/s/src/` 아래 런타임 소스 위치도 제외한다.
 
 보호 번들은 웹 파일별로 Brotli 압축과 AES-256-GCM 인증 암호화를 적용하고
 요청 시 복호화한다. 앱이 로컬에서 읽을 수 있도록 번들 키도 함께 배포한다.

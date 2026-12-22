@@ -160,6 +160,7 @@ try
     {
         count += DeploymentResourceTests.Run(directory);
         count += DeploymentPayloadTests.Run(directory);
+        await TestAsync("DMG cleanup follows the attached image through unmount and ejection", DmgMountTests.CheckAsync);
         await TestAsync("IPC audit distinguishes virtual defaults from build paths", async () =>
         {
             var input = Directory.CreateDirectory(Path.Combine(directory, "virtual-paths")).FullName;
@@ -187,12 +188,52 @@ try
                 Assert(await Audit() == 1);
             }
             File.WriteAllText(js, home);
+            // The official macOS runtime contains source locations of its own build.
+            const string agent = "/Users/runner/work/1/s/src/";
+            foreach (var path in new[] { "runtime/src/coreclr/vm/threads.cpp", "coreclr/jit/morph.cpp", "native/libs/System.Security.Cryptography.Native/pal_ssl.c" })
+            {
+                File.WriteAllBytes(binary, System.Text.Encoding.UTF8.GetBytes("\0" + agent + path + "\0"));
+                Assert(await Audit() == 0);
+            }
+            foreach (var path in new[] { "\0/Users/example/src/app.c\0", "\0" + agent + "app/main.c\0", "\0" + agent + "runtime/app.c\0", "\0/Users/runner/work/app/app/src/coreclr/main.c\0",
+                "x" + agent + "coreclr/jit/morph.cpp\0", "\0" + agent + "coreclr/jit/morph.cpp\0/Users/example/src/app.c\0", "\0" + agent + "coreclr/../../../../../example/app.c\0" })
+            {
+                File.WriteAllBytes(binary, System.Text.Encoding.UTF8.GetBytes(path));
+                Assert(await Audit() == 1);
+            }
+            File.WriteAllBytes(binary, System.Text.Encoding.Unicode.GetBytes(agent + "coreclr/jit/morph.cpp"));
+            Assert(await Audit() == 1);
             foreach (var path in new[] { desktop + "2", desktop + @"\file", @"D:\Users\WDAGUtilityAccount\Desktop",
                 @"C:\Users\Example\Desktop", "prefix" + desktop, desktop + "\0" + @"C:\Users\Example" })
             {
                 File.WriteAllBytes(binary, System.Text.Encoding.Unicode.GetBytes(path));
                 Assert(await Audit() == 1);
             }
+        });
+        await TestAsync("IPC audit distinguishes a stored key from an exposed wire mapping", async () =>
+        {
+            var input = Directory.CreateDirectory(Path.Combine(directory, "key-audit")).FullName;
+            var contract = Path.Combine(directory, "keys.json");
+            File.WriteAllText(contract, """
+                {"version":2,"opaque":true,"fingerprint":"0000000000000000000000000000000000000000000000000000000000000000",
+                 "commands":{"searchAll":"search-wire"},"events":{},"fields":{"displayTitle":"abcdefghijklmnopqrstuv"},
+                 "arguments":{"searchAll":{"limit":"ABCDEFGHIJKLMNOPQRSTUV"}},
+                 "logicalKeys":{"abcdefghijklmnopqrstuv":"displayTitle","ABCDEFGHIJKLMNOPQRSTUV":"limit"}}
+                """);
+            var item = Path.Combine(input, "app.js");
+            string[] arguments = ["audit", "--published", input, "--contract", contract, "--strict"];
+            File.WriteAllText(item, """localStorage.getItem("displayTitle"); use(data.abcdefghijklmnopqrstuv)""");
+            Assert(await ToolchainCli.RunAsync(arguments) == 0);
+            File.WriteAllText(item, """const bad = { displayTitle: "abcdefghijklmnopqrstuv" }""");
+            Assert(await ToolchainCli.RunAsync(arguments) == 1);
+            File.WriteAllText(item, """{"abcdefghijklmnopqrstuv":"displayTitle"}""", System.Text.Encoding.Unicode);
+            Assert(await ToolchainCli.RunAsync(arguments) == 1);
+            File.WriteAllText(item, """const separate = { otherdisplayTitle: "abcdefghijklmnopqrstuv" }""");
+            var requests = Path.Combine(input, "requests.json");
+            File.WriteAllText(requests, """[{"endpoint":"another","args":{"limit":5}}]""");
+            Assert(await ToolchainCli.RunAsync(arguments) == 0);
+            File.WriteAllText(requests, """[{"endpoint":"search-wire","args":{"limit":5}}]""");
+            Assert(await ToolchainCli.RunAsync(arguments) == 1);
         });
         await TestAsync("IPC audit inspects frozen strings, archives and stale builds", async () =>
         {
@@ -729,9 +770,12 @@ try
                 return css.Status == 200 && System.Text.Encoding.UTF8.GetString(css.Body.Span).Contains("main[b-") ? 0 : 1;
                 """);
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
-            await ConsumerProcess.RunAsync(new() { FileName = "dotnet", Arguments =
-                ["publish", "App.csproj", "-c", "Release", "-r", ToolchainCli.HostRid(), "--self-contained", "false",
-                 "--disable-build-servers", "-o", output] }, app, timeout.Token);
+            Task Publish(string selfContained, string target) => ConsumerProcess.RunAsync(new() { FileName = "dotnet", Arguments =
+                ["publish", "App.csproj", "-c", "Release", "-r", ToolchainCli.HostRid(), "--self-contained", selfContained,
+                 "--disable-build-servers", "-o", target] }, app, timeout.Token);
+            // The macOS runtime contains source paths of its own build. The publish audit has to accept them.
+            if (OperatingSystem.IsMacOS()) await Publish("true", output + " with runtime");
+            await Publish("false", output);
             Assert(!Directory.Exists(Path.Combine(output, "wwwroot")));
             Assert(!File.Exists(Path.Combine(output, "NuGet.Config")) && !File.Exists(Path.Combine(output, "dotnet-tools.json")));
             await ProcessRunner.RunAsync(new() { FileName = Path.Combine(output, OperatingSystem.IsWindows() ? "App.exe" : "App") }, output, timeout.Token);
@@ -1402,27 +1446,15 @@ static async Task VerifyMacPackages(string application, string[] artifacts, stri
         Assert(System.Security.Cryptography.SHA256.HashData(locked).SequenceEqual(System.Security.Cryptography.SHA256.HashData(verified)));
     }
     var mount = Path.Combine(application, "isolated-dmg-mount"); Directory.CreateDirectory(mount);
-    var attached = false;
+    await Run("hdiutil", ["attach", "-readonly", "-nobrowse", "-mountpoint", mount, image]);
     try
     {
-        await Run("hdiutil", ["attach", "-readonly", "-nobrowse", "-mountpoint", mount, image]); attached = true;
         await VerifyApp(Directory.EnumerateDirectories(mount, "*.app").Single());
     }
     finally
     {
-        // The volume may still be busy briefly after open -W returns.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        for (var attempt = 0; attached; attempt++)
-        {
-            using var detach = ProcessRunner.Start(new() { FileName = "hdiutil", Arguments = ["detach", mount] }, application);
-            using var registration = timeout.Token.Register(() => ProcessRunner.Stop(detach));
-            await detach.WaitForExitAsync();
-            timeout.Token.ThrowIfCancellationRequested();
-            if (detach.ExitCode == 0) break;
-            if (detach.ExitCode != 16 || attempt == 4) // EBUSY
-                throw new InvalidOperationException($"hdiutil detach failed with code {detach.ExitCode}.");
-            await Task.Delay(250 << attempt, timeout.Token);
-        }
+        await DmgMountTests.DetachAsync(image, timeout.Token);
     }
     Console.WriteLine("PASS: signed app contents, read-only DMG mount and packaged executable");
 

@@ -1,6 +1,6 @@
 {
   "name": "@netwiv/desktop",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "Independent typed NetWiv desktop bridge",
   "license": "Apache-2.0",
   "type": "module",
@@ -9,7 +9,7 @@
     ".": { "types": "./lib/index.d.ts", "import": "./lib/index.js" },
     "./vite": { "types": "./vite.d.mts", "import": "./vite.mjs" }
   },
-  "files": ["lib", "vite.mjs", "vite.d.mts", "LICENSE-APACHE", "README.md"],
+  "files": ["lib", "vite.mjs", "vite-keys.mjs", "vite-project.mjs", "vite.d.mts", "LICENSE-APACHE", "README.md"],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test ../../tests/desktop-api/runtime.test.mjs ../../tests/desktop-api/streams.test.mjs ../../tests/desktop-api/uploads.test.mjs ../../tests/desktop-api/desktop.test.mjs ../../tests/desktop-api/extensions.test.mjs ../../tests/desktop-api/ipc.test.mjs",

@@ -269,8 +269,7 @@ test('event readiness acknowledges native registration before emit and unwraps s
   const subscription = current.api.events.listen('route', { scope: 'Window', bufferSize: 1 });
   const request = current.sent.at(-1);
   assert.deepEqual(request.args, { name: 'route', scope: 'Window', once: false });
-  let ready = false; void subscription.ready.then(() => { ready = true; });
-  assert.equal(ready, false);
+  assert.equal(current.sent.some(frame => frame.type === 'credit' && frame.id === request.id), false);
   current.emit({ type: 'stream-item', id: request.id, sequence: '0', value: { kind: 'Ready', event: null } });
   await subscription.ready;
   assert.ok(current.sent.some(frame => frame.type === 'credit' && frame.id === request.id && frame.sequence === '0'));

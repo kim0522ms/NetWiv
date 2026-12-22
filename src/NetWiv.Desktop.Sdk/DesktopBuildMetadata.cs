@@ -21,6 +21,8 @@ public sealed class DesktopBuildMetadata : Microsoft.Build.Utilities.Task
     [Output] public string AssetsDirectory { get; set; } = "";
     [Output] public bool ProtectAssets { get; set; }
     [Output] public bool OpaqueIpc { get; set; }
+    [Output] public bool OpaqueArguments { get; set; }
+    [Output] public bool AllIpcFields { get; set; }
     [Output] public bool WhiteLabel { get; set; }
 
     public override bool Execute()
@@ -31,6 +33,8 @@ public sealed class DesktopBuildMetadata : Microsoft.Build.Utilities.Task
             var config = DesktopConfiguration.Load(root, ConfigurationPath);
             ProtectAssets = config.Deployment.ProtectAssets;
             OpaqueIpc = config.Deployment.Ipc?.IdentifierMode == "opaque";
+            OpaqueArguments = config.Deployment.Ipc?.ArgumentMode == "opaque";
+            AllIpcFields = config.Deployment.Ipc?.FieldMode == "all";
             WhiteLabel = config.Deployment.WhiteLabel;
             AssetsDirectory = DesktopConfiguration.ResolveChild(root, config.AssetsDirectory);
             Product = config.Application.Name; Version = config.Application.Version;

@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text;
 using System.Threading.Channels;
 using NetWiv.Desktop;
@@ -232,16 +231,21 @@ internal static partial class Program
                         if (icon == CursorIcon.Default) return ReadCursorShape(NativeMethods.LoadCursor(0, 32512));
                         using var cursor = WindowsCursor.Create(icon, NativeMethods.GetDpiForWindow(root)); return ReadCursorShape(cursor.Value);
                     });
-                    await Arm(view, stage, "document.addEventListener('pointermove',e=>void report('hover:" + stage + ":'+e.isTrusted),{once:true});");
-                    await NativeDragFixture.OnSourceThread(() => NativeDragFixture.HoverCursorInteraction(root, target, original, false));
-                    await ReadInputReport(reports.Reader, "hover:" + stage + ":true");
-                    var timer = Stopwatch.StartNew(); int stable = 0;
-                    while (timer.Elapsed < TimeSpan.FromSeconds(3))
+                    // Require the correct native state on two independently acknowledged
+                    // pointer moves. Repeated samples of one move cannot prove persistence.
+                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                    foreach (string probe in new[] { stage, stage + "-again" })
                     {
-                        bool matches = await session.Dispatcher.InvokeAsync(() => SameCursorShape(expected, ReadCursorShape(NativeDragFixture.CursorInteractionCurrent(root, target, false))));
-                        stable = matches ? stable + 1 : 0; if (stable == 4) return; await Task.Delay(50);
+                        await Arm(view, probe, "document.addEventListener('pointermove',e=>void report('hover:" + probe + ":'+e.isTrusted),{once:true});");
+                        await NativeDragFixture.OnSourceThread(() => NativeDragFixture.HoverCursorInteraction(root, target, original, false));
+                        await ReadInputReport(reports.Reader, "hover:" + probe + ":true");
+                        while (true)
+                        {
+                            bool matches = await session.Dispatcher.InvokeAsync(() => SameCursorShape(expected, ReadCursorShape(NativeDragFixture.CursorInteractionCurrent(root, target, false))));
+                            if (matches) break;
+                            await Task.Delay(25, deadline.Token);
+                        }
                     }
-                    throw new InvalidOperationException("Composition Browser cursor did not match " + stage + ".");
                 }
             }
             finally

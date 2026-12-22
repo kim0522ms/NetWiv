@@ -56,6 +56,114 @@ public sealed partial class GeneratorTests
         Assert.DoesNotContain("stored_key", map.RootElement.GetProperty("fields").GetRawText());
     }
 
+    private static readonly CSharpParseOptions Automatic = OpaqueOptions.WithPreprocessorSymbols(
+        "NETWIV_OPAQUE_IPC", "NETWIV_OPAQUE_ARGUMENTS", "NETWIV_ALL_IPC_FIELDS");
+
+    [Fact]
+    public void AutomaticKeysUseCommandScopeAndPreserveLogicalTypeScript()
+    {
+        const string source = """
+            using NetWiv.Desktop;
+            [assembly: EventPayload("Hit", typeof(SearchHit))]
+            public record SearchFilter(string Keyword);
+            public record SearchHit(string DisplayTitle, [property: IpcFieldIgnore] int Rank,
+                [property: IpcField("privateCode")] int Code);
+            public static class Api {
+                [DesktopEndpoint("SEARCH", NamedArguments=true)]
+                public static SearchHit Search(SearchFilter filter, int limit, EndpointContext context,
+                    System.Threading.CancellationToken token) => new(filter.Keyword,limit,0);
+                [DesktopEndpoint("NEXT", NamedArguments=true)]
+                public static long Next(int limit) => limit;
+                [DesktopEndpoint("LIST")]
+                public static System.Collections.Generic.IAsyncEnumerable<SearchHit> List(SearchFilter[] filters) => null!;
+            }
+            """;
+        var seed = Convert.ToBase64String(new byte[32]);
+        var result = RunWithSeed(Automatic, source, seed);
+        Assert.Empty(result.Diagnostics);
+        Assert.DoesNotContain(result.Compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        using var generated = Contract(result);
+        using var ids = JsonDocument.Parse(generated.RootElement.GetProperty("identities").GetString()!);
+        var root = ids.RootElement;
+        Assert.Equal(2, root.GetProperty("version").GetInt32());
+        var arguments = root.GetProperty("arguments");
+        var search = arguments.GetProperty("SEARCH");
+        Assert.Equal(2, search.EnumerateObject().Count());
+        Assert.NotEqual(search.GetProperty("limit").GetString(), arguments.GetProperty("NEXT").GetProperty("limit").GetString());
+        Assert.False(arguments.TryGetProperty("LIST", out _));
+        var schema = generated.RootElement.GetProperty("schema").GetString()!;
+        using var doc = JsonDocument.Parse(schema);
+        var request = doc.RootElement.GetProperty("endpoints").EnumerateArray().Single(e =>
+            e.GetProperty("id").GetString() == root.GetProperty("commands").GetProperty("SEARCH").GetString()).GetProperty("request");
+        foreach (var item in search.EnumerateObject())
+        {
+            var wire = item.Value.GetString()!;
+            Assert.True(request.GetProperty("properties").TryGetProperty(wire, out _));
+            Assert.Contains(request.GetProperty("required").EnumerateArray(), p => p.GetString() == wire);
+            Assert.Contains(result.Sources, text => text.Contains("args.TryGetProperty(\"" + wire + "\"", StringComparison.Ordinal));
+        }
+        foreach (var key in new[] { "filter", "limit", "keyword", "displayTitle", "code" })
+        {
+            Assert.DoesNotContain("\"" + key + "\"", schema);
+            Assert.Contains("\"" + key + "\"", generated.RootElement.GetProperty("typescript").GetString()!);
+            Assert.Contains(root.GetProperty("logicalKeys").EnumerateObject(), item => item.Value.GetString() == key);
+        }
+        Assert.Contains("\"rank\"", schema);
+        Assert.Contains(root.GetProperty("fields").GetProperty("privateCode").GetString()!, schema);
+        using var again = Contract(RunWithSeed(Automatic, source, seed));
+        Assert.Equal(generated.RootElement.GetRawText(), again.RootElement.GetRawText());
+        using var changed = Contract(RunWithSeed(Automatic, source.Replace("int limit) => limit", "int count) => count"), seed));
+        using var changedIds = JsonDocument.Parse(changed.RootElement.GetProperty("identities").GetString()!);
+        Assert.NotEqual(root.GetProperty("fingerprint").GetString(), changedIds.RootElement.GetProperty("fingerprint").GetString());
+        Assert.Equal(search.GetRawText(), changedIds.RootElement.GetProperty("arguments").GetProperty("SEARCH").GetRawText());
+        using var legacy = Contract(RunWithSeed(OpaqueOptions, source, seed));
+        Assert.Contains("\"filter\"", legacy.RootElement.GetProperty("schema").GetString()!);
+        using var named = Contract(Run(source));
+        Assert.Contains("\"displayTitle\"", named.RootElement.GetProperty("schema").GetString()!);
+    }
+
+    [Theory]
+    [InlineData("NETWIV_OPAQUE_ARGUMENTS", false, true)]
+    [InlineData("NETWIV_ALL_IPC_FIELDS", true, false)]
+    public void ArgumentsAndFieldsCanBeSelectedIndependently(string option, bool namedArgument, bool namedField)
+    {
+        const string source = """
+            using NetWiv.Desktop;
+            public record Query(string Keyword);
+            public static class Api {
+                [DesktopEndpoint("find", NamedArguments=true)]
+                public static Query Search(Query filter) => filter;
+            }
+            """;
+        var flags = OpaqueOptions.WithPreprocessorSymbols("NETWIV_OPAQUE_IPC", option);
+        using var result = Contract(RunWithSeed(flags, source, Convert.ToBase64String(new byte[32])));
+        var schema = result.RootElement.GetProperty("schema").GetString()!;
+        Assert.Equal(namedArgument, schema.Contains("\"filter\"", StringComparison.Ordinal));
+        Assert.Equal(namedField, schema.Contains("\"keyword\"", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AutomaticFieldsDiagnoseDynamicDataAndConflictingSelection()
+    {
+        var seed = Convert.ToBase64String(new byte[32]);
+        var dynamic = RunWithSeed(Automatic, Feature.Replace("string PublicLabel", "System.Text.Json.JsonElement PublicLabel"), seed);
+        Assert.Contains(dynamic.Diagnostics, d => d.Id == "NWD006");
+        var open = RunWithSeed(Automatic, """
+            using NetWiv.Desktop;
+            public class Open {
+                public string Label { get; set; } = "";
+                [System.Text.Json.Serialization.JsonExtensionData]
+                public System.Collections.Generic.Dictionary<string,System.Text.Json.JsonElement> Extra {get;set;} = new();
+                [DesktopEndpoint("open")] public static Open Read(Open input) => input;
+            }
+            """, seed);
+        Assert.Contains(open.Diagnostics, d => d.Id == "NWD006" && d.GetMessage().Contains("extension-data"));
+        using var contract = Contract(open);
+        Assert.Contains("\"label\"", contract.RootElement.GetProperty("schema").GetString()!);
+        var conflict = RunWithSeed(Automatic, Feature.Replace("property: IpcField", "property: IpcField, IpcFieldIgnore"), seed);
+        Assert.Contains(conflict.Diagnostics, d => d.Id == "NWD005");
+    }
+
     [Fact]
     public void RejectsAmbiguousFieldAliasesInBothModes()
     {

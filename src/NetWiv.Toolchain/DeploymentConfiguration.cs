@@ -60,6 +60,8 @@ public sealed partial class ApplicationIdentity
 public sealed class IpcDeployment
 {
     public string IdentifierMode { get; set; } = "named";
+    public string ArgumentMode { get; set; } = "named";
+    public string FieldMode { get; set; } = "explicit";
     public string UnresolvedReferences { get; set; } = "error";
 }
 
@@ -81,8 +83,9 @@ public sealed class DeploymentConfiguration
 
     public void Validate(string directory)
     {
-        if (Ipc is not null && (Ipc.IdentifierMode is not ("named" or "opaque") || Ipc.UnresolvedReferences != "error"))
-            throw new InvalidDataException("deployment.ipc requires identifierMode named or opaque and unresolvedReferences error.");
+        if (Ipc is not null && (Ipc.IdentifierMode is not ("named" or "opaque") || Ipc.UnresolvedReferences != "error" ||
+            Ipc.ArgumentMode is not ("named" or "opaque") || Ipc.FieldMode is not ("explicit" or "all")))
+            throw new InvalidDataException("deployment.ipc requires identifierMode named or opaque, argumentMode named or opaque, fieldMode explicit or all and unresolvedReferences error.");
         if (Formats is null || Formats.Any(value => value is not ("msi" or "nsis" or "deb" or "rpm" or "appimage" or "app" or "dmg")))
             throw new InvalidDataException("deployment.formats contains an unsupported format.");
         DeploymentResources.Validate(directory, Resources);

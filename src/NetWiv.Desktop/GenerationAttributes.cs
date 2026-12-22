@@ -22,6 +22,10 @@ public sealed class IpcFieldAttribute : Attribute
     public string? Name { get; }
 }
 
+/// <summary>Keep the JSON name of this member when automatic IPC field selection is enabled.</summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field)]
+public sealed class IpcFieldIgnoreAttribute : Attribute;
+
 /// <summary>Include public endpoints and declared events from this type's assembly at compile time.</summary>
 [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
 public sealed class ImportDesktopEndpointsAttribute(Type marker) : Attribute

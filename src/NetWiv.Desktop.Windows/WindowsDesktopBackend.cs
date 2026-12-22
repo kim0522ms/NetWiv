@@ -65,6 +65,7 @@ public sealed partial class WindowsDesktopBackend : IDesktopBackend
         if (Interlocked.Exchange(ref _running, 1) != 0) throw new InvalidOperationException("A backend cannot be restarted.");
         _context = context;
         bool comInitialized = false;
+        string? pumpClass = null;
         nint oldDpi = 0;
         SynchronizationContext? previousContext = SynchronizationContext.Current;
         try
@@ -74,7 +75,7 @@ public sealed partial class WindowsDesktopBackend : IDesktopBackend
             oldDpi = NativeMethods.SetThreadDpiAwarenessContext(new nint(-4));
             WindowClassName = "NetWiv.Window." + Guid.NewGuid().ToString("N");
             RegisterClass(WindowClassName, &WindowsWindow.WindowProcedure);
-            string pumpClass = "NetWiv.Pump." + Guid.NewGuid().ToString("N");
+            pumpClass = "NetWiv.Pump." + Guid.NewGuid().ToString("N");
             RegisterClass(pumpClass, &PumpProcedure);
             _wakeWindow = NativeMethods.CreateWindow(0, pumpClass, "", 0, 0, 0, 0, 0, new nint(-3), 0, NativeMethods.GetModuleHandle(null), 0);
             if (_wakeWindow == 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
@@ -115,6 +116,9 @@ public sealed partial class WindowsDesktopBackend : IDesktopBackend
             while (_continuations.TryDequeue(out var continuation))
                 if (!continuation.Native) ContinueWithoutPump(continuation.Callback, continuation.State);
             if (_wakeWindow != 0) { Pumps.TryRemove(_wakeWindow, out _); NativeMethods.DestroyWindow(_wakeWindow); _wakeWindow = 0; }
+            // Class names are unique per run and occupy a table that every program of the logon session shares.
+            foreach (string? name in new[] { pumpClass, WindowClassName })
+                if (!string.IsNullOrEmpty(name)) NativeMethods.UnregisterClass(name, NativeMethods.GetModuleHandle(null));
             SynchronizationContext.SetSynchronizationContext(previousContext);
             if (oldDpi != 0) NativeMethods.SetThreadDpiAwarenessContext(oldDpi);
             if (comInitialized) NativeMethods.OleUninitialize();

@@ -156,6 +156,16 @@ internal static partial class FeatureChecks
             var profile = new BrowserContextOptions { ProfileId = "synthetic", Ephemeral = false, Directory = directory };
             var p = await Create("persistent-first", profile); await Ready(p.WebView);
             await Eval(p.WebView, "document.cookie='persisted=yes;max-age=86400;path=/';localStorage.setItem('persisted','yes');true");
+            // The page hands both writes to WebKit's network process. Closing the last view before it has them
+            // loses them for good, so another view of the profile has to see the values first.
+            const string persisted = "document.cookie.includes('persisted=yes')&&localStorage.getItem('persisted')==='yes'";
+            var peer = await Create("persistent-peer", profile); await Ready(peer.WebView);
+            for (var waited = System.Diagnostics.Stopwatch.StartNew(); await Eval(peer.WebView, persisted) != "true";)
+            {
+                if (waited.Elapsed >= Observation.Limit) throw new TimeoutException("The profile did not receive its cookie and storage values.");
+                await Task.Delay(25);
+            }
+            await peer.CloseAsync();
             await p.CloseAsync();
             // WebKit releases the persistent profile on final context destruction.
             var lockPath = Path.Combine(directory, "synthetic", ".netwiv.lock");
@@ -168,7 +178,7 @@ internal static partial class FeatureChecks
                 }
             }
             var reopened = await Create("persistent-reopened", profile); await Ready(reopened.WebView);
-            Require(await Eval(reopened.WebView, "document.cookie.includes('persisted=yes')&&localStorage.getItem('persisted')==='yes'") == "true", "persistent cookie/storage profile reopen");
+            Require(await Eval(reopened.WebView, persisted) == "true", "persistent cookie/storage profile reopen");
             await reopened.CloseAsync();
         }
         finally

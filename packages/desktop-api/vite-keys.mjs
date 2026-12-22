@@ -58,16 +58,17 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
       return [name, s.properties[name]]
     }
     const variants = s.oneOf ?? [s]
-    let matches = variants.flatMap(t => Object.entries(t.properties ?? {})
-      .filter(([wire]) => wire === name || Object.hasOwn(keys, wire) && keys[wire] === name))
-    if (!matches.length) {
+    const matches = variants.flatMap(t => {
+      const declared = Object.entries(t.properties ?? {})
+      const found = declared.filter(([wire]) => wire === name || Object.hasOwn(keys, wire) && keys[wire] === name)
+      if (found.length || !t.additionalProperties) return found
       // Dictionaries, extension data and skipped members keep their names. The
       // serializer would silently drop a misspelled member of an open contract.
-      if (variants.some(t => Object.keys(t.properties ?? {}).some(wire => Object.hasOwn(keys, wire) &&
-          keys[wire].toLowerCase() === name.toLowerCase()))) fail(node, 'property ' + name + ' differs only by case')
-      matches = variants.filter(t => t.additionalProperties).map(t => [name, t.additionalProperties])
-      if (!matches.length) fail(node, 'unknown property ' + name)
-    }
+      if (declared.some(([wire]) => Object.hasOwn(keys, wire) && keys[wire].toLowerCase() === name.toLowerCase()))
+        fail(node, 'property ' + name + ' differs only by case')
+      return [[name, t.additionalProperties]]
+    })
+    if (!matches.length) fail(node, 'unknown property ' + name)
     const [wire, value] = matches[0]
     if (matches.some(([k, v]) => k !== wire || JSON.stringify(v) !== JSON.stringify(value) && (contains(v) || contains(value))))
       fail(node, 'ambiguous union member')

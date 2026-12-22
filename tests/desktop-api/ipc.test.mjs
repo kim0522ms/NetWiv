@@ -345,8 +345,8 @@ test('v2 keeps undeclared members of open DTOs while transforming declared neste
   const child = { properties: { 'w-title': {} }, additionalProperties: false }
   const open = { properties: { child }, additionalProperties: {} }
   const skip = { properties: { 'w-count': {}, child }, additionalProperties: {} }
-  const union = { oneOf: [{ properties: { kind: { const: 'a' }, child }, additionalProperties: false },
-    { properties: { kind: { const: 'b' } }, additionalProperties: {} }] }
+  const union = { oneOf: [{ properties: { kind: { const: 'a' }, 'w-title': {}, child, plain: {} }, additionalProperties: false },
+    { properties: { kind: { const: 'b' }, 'w-count': {} }, additionalProperties: {} }] }
   const schema = JSON.stringify({ 'x-netwiv-key-map': hash(JSON.stringify(logicalKeys)), definitions: {}, events: {},
     endpoints: [{ id: 'w', kind: 'invoke', request: open, result: open }, { id: 's', kind: 'invoke', request: skip, result: child },
       { id: 'u', kind: 'invoke', request: {}, result: union }] })
@@ -366,13 +366,14 @@ test('v2 keeps undeclared members of open DTOs while transforming declared neste
     const {child: inner, extra, ...rest} = await api.WRITE({child: {title: 'ok'}})
     sink(inner.title, extra, rest.more)
     const result = await api.UNION({})
-    sink(result.child.title, result.extra)
+    sink(result.kind, result.count, result.plain, result.extra)
+    if ('extra' in result) sink(result['other key'])
     sink((await api.SKIP({count: 1, child: {title: 'ok'}, extra: 1})).title)
   `)
   assert.match(code, /\{child: \{"w-title": 'ok'\}, extra: 42, 'other key': \{title: 'raw'\}\}/)
   assert.match(code, /row\.child\["w-title"\], row\.extra, row\['other key'\]\.title, 'extra' in row/)
   assert.match(code, /inner\["w-title"\], extra, rest\.more/)
-  assert.match(code, /result\.child\["w-title"\], result\.extra/)
+  assert.match(code, /result\.kind, result\["w-count"\], result\.plain, result\.extra\)\s+if \('extra' in result\) sink\(result\['other key'\]\)/)
   assert.match(code, /\{"w-count": 1, child: \{"w-title": 'ok'\}, extra: 1\}/)
   const read = "const read = hit => hit.title;"
   for (const [bad, reason] of [
@@ -380,6 +381,13 @@ test('v2 keeps undeclared members of open DTOs while transforming declared neste
     ["api.WRITE({child: {title: 'ok'}, [name]: 1})", /dynamic property/],
     // Unknown names are dropped by the serializer. Do not hide a misspelled declared member.
     ["api.SKIP({Count: 1, child: {title: 'ok'}})", /differs only by case/],
+    // An open variant can carry an untouched member of the same name.
+    ["sink((await api.UNION({})).title)", /ambiguous union member/],
+    ["sink((await api.UNION({}))['title'])", /ambiguous union member/],
+    ["sink('title' in await api.UNION({}))", /ambiguous union member/],
+    ["const {title} = await api.UNION({})", /ambiguous union member/],
+    ["sink((await api.UNION({})).child.title)", /ambiguous union member/],
+    ["sink((await api.UNION({})).Count)", /differs only by case/],
     // One property access cannot be both a transformed member and an untouched extension member.
     [read + "read(await api.WRITE({child: {title: 'ok'}})); read(await api.SKIP({count: 1, child: {title: 'ok'}}))", /conflicting wire keys/]
   ]) await assert.rejects(run(bad), reason, bad)

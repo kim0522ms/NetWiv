@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { netwivIpc, readIpcContract } from '../../packages/desktop-api/vite.mjs'
@@ -324,7 +324,7 @@ test('v2 project follows module aliases, helper functions, shared requests and n
     ['(event,handle)=>{save(handle);return on(event,handle)}', direct]]) {
     sources.backend = helper(listen, request)
     start(consumer)
-    await assert.rejects(run('entry'), /event handler also used outside|untracked arguments/, request)
+    await assert.rejects(run('entry'), /event handler also used outside|untracked arguments|ambiguous event forwarding/, request)
   }
   // The base helper receives its data from the transport, never from a literal.
   const base = direct.replace("request('updated'", "on('updated'").replace('{api,request}', '{api,on}')
@@ -338,7 +338,83 @@ test('v2 project follows module aliases, helper functions, shared requests and n
     start(base)
     await assert.rejects(run('entry'), /event handler also used outside|untracked arguments/, on)
   }
+  // Helpers can wrap a projecting helper. The transport shape stays with the innermost one.
+  const chained = `import {createCommands} from './endpoints'
+      export const api=createCommands(client)
+      export const on=${listen}
+      export const inner=(event,handle)=>on(event, frame=>{if(!frame.payload)return;handle(frame.payload)})
+      export const request=(event,handle)=>inner(event,handle)`
+  const chain = netwivIpc({ contract: file('ipc.contract.json'), sharedClient: { module, name: 'api', events: ['on', 'inner', 'request'] } })
+  sources.backend = chained
+  start(entry.replace('(data, id)=>sink(data.title, id)', 'data=>sink(data.title)'))
+  chain.buildStart.call(context)
+  assert.match((await chain.transform.call(context, sources.backend, file('backend.ts'))).code, /if\(!frame\["wire-frame"\]\)return;handle\(frame\["wire-frame"\]\)/)
+  assert.match((await chain.transform.call(context, sources.entry, file('entry.ts'))).code, /data=>sink\(data\["wire-name"\]\)/)
+  for (const request of [`(event,handle)=>{on(event, frame=>log(frame.requestId));return on(event,handle)}`,
+    `(event,handle)=>{on(event, frame=>log(frame.requestId));return on(event, frame=>handle({payload:{title:'local'}}))}`]) {
+    sources.backend = helper(listen, request)
+    start(direct)
+    await assert.rejects(run('entry'), /ambiguous event forwarding/, request)
+  }
   sources.backend = backendSource
+  // Application data must not reach an access that was rewritten for a payload.
+  for (const [leak, reason] of [
+    ['const show=h=>read(h);read(first);show(first);show({title:"local"})', /outside this IPC flow/],
+    ['const show=h=>read(h);const outer=h=>show(h);outer(first);show(first);outer({title:"local"})', /outside this IPC flow/],
+    ['const show=h=>read(h);read(first);list.map(show);show({title:"local"})', /outside this IPC flow/],
+    ['const show=h=>sink(read(h));read(first);api.SEARCH(search).then(show);show({title:"local"})', /outside this IPC flow/],
+    ['const cmp=({a,b})=>sink(a.title,b.title);cmp({a:first,b:hit});cmp({a:{title:"draft"},b:first})', /conflicting wire keys/],
+    ['const cmp=({a,b})=>sink(a.title,b.title);cmp({a:first,b:hit});cmp({a:draft,b:first})', /conflicting wire keys/],
+    ['const cmp=v=>sink(v.a.title,v.b.title);cmp({a:first,b:hit});api.SEARCH(search).then(x=>({a:x,b:draft})).then(cmp)', /conflicting wire keys/],
+    ['const cmp=({row,...rest})=>sink(row.title,rest.old.title);cmp({row:first,old:hit});cmp({row:first,old:draft})', /ambiguous rest binding|conflicting wire keys/],
+    ['const render=v=>sink(v.payload.title);on("updated",render);render({payload:first})', /conflicting wire keys/],
+    ['const has=v=>"title" in v;has(first);has({title:first})', /conflicting wire keys/],
+    ['for(var row of list)sink(row.title);for(var row of drafts)sink(row.title)', /redeclared variable/],
+    ['function f(h){var h={title:"local"};return h.title};f(first)', /redeclared variable/],
+    ['const saved=read<Saved>;read(first);saved({title:"local"})', /outside this IPC flow/]]) {
+    start(entry.replace('{api,request}', '{api,on,request}') + '\n' + leak)
+    await assert.rejects(run('entry'), reason, leak)
+  }
+  start(entry + `
+    const cmp=({a,b,label,at})=>sink(a.title,b?.title,label.length,at)
+    cmp({a:first,b:hit,label:first.title,at:1});cmp({a:first,b:null,label:'x',at:now})
+    const pair=v=>sink(v.row.title,v.old.name)
+    pair({row:first,old:draft})`)
+  assert.match((await run('entry')).code, /a\["wire-name"\],b\?\.\["wire-name"\],label\.length,at\)[^]*v\.row\["wire-name"\],v\.old\.name/)
+  // An event without wire keys cannot share a helper that was rewritten for another event.
+  const catalog = JSON.parse(readFileSync(file('ipc.contract.json'), 'utf8')), before = readFileSync(file('endpoints.schema.json'), 'utf8')
+  const mixed = JSON.parse(before)
+  mixed.events.p = { properties: { payload: { properties: { title: {} } }, requestId: {} } }
+  const mixedText = JSON.stringify(mixed)
+  write('endpoints.schema.json', mixedText)
+  write('ipc.contract.json', JSON.stringify({ ...catalog, fingerprint: hash(mixedText), events: { ...catalog.events, plain: 'p' } }))
+  start(entry + '\nrequest("plain", data=>sink(data.title))')
+  await assert.rejects(run('entry'), /conflicting wire keys/)
+  start("import {request} from './backend'\nrequest('plain', data=>sink(data.title))")
+  assert.match((await run('entry')).code, /request\("p", data=>sink\(data\.title\)\)/)
+  write('endpoints.schema.json', before)
+  write('ipc.contract.json', JSON.stringify(catalog))
+  // Whole-module access can hand out a rewritten function without naming it.
+  for (const [use, bad] of [["const {title}=await import('./convert');title({title:'local'})", true], ["import('./convert').then(m=>m.title(draft))", true],
+    ["import * as c from './convert';Object.values(c)", true], ["import * as c from './convert';c['title'](draft)", true],
+    ['import(`./${name}.ts`)', true], ["import.meta.glob('./c*.ts')", true], ["import.meta.glob(['./pages/**/*.ts','@/{convert,x}.ts'])", true],
+    ["import * as c from './convert';sink(c.saved)", false], ["sink((await import('./convert')).saved)", false], ["import.meta.glob('./pages/*.ts')", false], ['import(url)', false]]) {
+    sources.page = use
+    start(entry)
+    if (bad) await assert.rejects(run('convert'), /whole-module import|outside this IPC flow/, use)
+    else assert.match((await run('convert')).code, /hit\["wire-name"\]/, use)
+  }
+  delete sources.page
+  rmSync(file('page.ts'))
+  // Files outside the project are not analyzed, so they cannot use rewritten functions.
+  start(entry)
+  const foreign = (name, code) => plugin.transform.call(context, code, file(name))
+  for (const [name, code] of [['old.js', "import {title} from './convert';title({title:'local'})"], ['old.js', "export * from './convert'"],
+    ['old.js', "import('./convert')"], ['old.js', "import {api} from './backend';api.SEARCH({term:'x'})"], ['App.vue', "<script setup>\nimport { title } from './convert'\n</script>"],
+    ['App.svelte', "<script>import {api as a} from './backend'</script>"], ['App.vue', "<script>const m = () => import('./convert')</script>"]])
+    await assert.rejects(async () => foreign(name, code), /not part of the TypeScript project/, name + code)
+  for (const [name, code] of [['old.js', "import {saved} from './convert';sink(saved.title)"], ['App.vue', "<script setup>\nimport { saved } from './convert'\nimport type { title } from './convert'\n</script>"]])
+    assert.ok(!(await foreign(name, code)))
   // Property names and the arguments object of a nested function are unrelated.
   start(entry + '\nfunction keep(x){save({arguments:1}, local.arguments, function(){return arguments});return x.title} keep(first)')
   assert.match((await run('entry')).code, /return x\["wire-name"\]/)
@@ -461,6 +537,7 @@ test('v2 keeps undeclared members of open DTOs while transforming declared neste
     ["const {title} = await api.UNION({})", /ambiguous union member/],
     ["sink((await api.UNION({})).child.title)", /ambiguous union member/],
     ["sink((await api.UNION({})).Count)", /differs only by case/],
+    ["sink((await api.WRITE({child: {title: 'ok'}})).hasOwnProperty('x'))", /inherited property/],
     // One property access cannot be both a transformed member and an untouched extension member.
     [read + "read(await api.WRITE({child: {title: 'ok'}})); read(await api.SKIP({count: 1, child: {title: 'ok'}}))", /conflicting wire keys/]
   ]) await assert.rejects(run(bad), reason, bad)

@@ -3,10 +3,11 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import ts from 'typescript'
 import { projectSymbols } from './vite-project.mjs'
-import { keyTransform, parametersOf } from './vite-keys.mjs'
+import { keyTransform, parametersOf, typeOnly } from './vite-keys.mjs'
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const pathOf = id => id.split('?')[0].replaceAll('\\', '/')
+const components = /\.(vue|svelte|astro|mdx?|marko|html)$/
 const tables = { endpoints: 'commands', createCommands: 'commands', commandIds: 'commands', fieldIds: 'fields', eventIds: 'events' }
 
 // Each descriptor is an independent Rollup export. Never materialize the original
@@ -92,7 +93,27 @@ export function netwivIpc({ contract: input, sharedClient }) {
       }
       // Do not recursively resolve third-party modules through Rollup's
       // CommonJS loader. It can wait for its own transform in cyclic packages.
-      if (!contract.opaque || pathOf(id).includes('/node_modules/') || !/\.[cm]?[jt]sx?$/.test(pathOf(id))) return
+      if (!contract.opaque || pathOf(id).includes('/node_modules/')) return
+      // Neither the project nor this plugin can read these files. Using a
+      // rewritten function there would mix logical names and wire keys.
+      const outside = async (specifier, names, position) => {
+        const target = await this.resolve(specifier, id, { skipSelf: true })
+        const path = target && pathOf(target.id)
+        if (!path || path === pathOf(id)) return
+        const hidden = project?.exposed(path) ?? new Set(isShared(path) ? [sharedClient.name, ...helpers] : [])
+        const used = names ? names.filter(name => hidden.has(name)) : [...hidden]
+        if (used.length) this.error('Unresolved IPC reference (' + used.join(', ') + '). ' + pathOf(id).split('/').pop() +
+          ' is not part of the TypeScript project that is checked for IPC payloads. Move the call into a project module and import its result.', position)
+      }
+      if (components.test(pathOf(id))) {
+        const pattern = /(?:^|[\s;>])(?:import|export)\s+(?!type\b)([^'"();]*?)\bfrom\s*['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]/g
+        for (const [, clause, specifier, dynamic] of code.matchAll(pattern)) {
+          const list = clause && /^\{([^}]*)\}\s*$/.exec(clause)
+          await outside(specifier ?? dynamic, list && list[1].split(',').map(s => s.trim()).filter(s => s && !s.startsWith('type ')).map(s => s.split(/\s+as\s+/)[0]))
+        }
+        return
+      }
+      if (!/\.[cm]?[jt]sx?$/.test(pathOf(id))) return
       const owner = isShared(id)
       const unit = project?.unit(pathOf(id), code)
       if (!unit?.edits && !unit?.error && !code.includes('import') && !code.includes('export')) return
@@ -106,13 +127,20 @@ export function netwivIpc({ contract: input, sharedClient }) {
         ts.forEachChild(node, findDynamic)
       }
       findDynamic(source)
+      const unchecked = project && !project.has(pathOf(id))
       for (const node of dynamic) {
+        if (unchecked) await outside(node.arguments[0].text, null, node.getStart(source))
         const target = await this.resolve(node.arguments[0].text, id, { skipSelf: true })
         if (target && (pathOf(target.id) === module || isShared(target.id))) fail(node)
       }
       const imports = [], sharedImports = []
       for (const node of source.statements) {
         if (!ts.isImportDeclaration(node) && !ts.isExportDeclaration(node) || !node.moduleSpecifier) continue
+        if (unchecked && !node.isTypeOnly && !node.importClause?.isTypeOnly) {
+          const named = node.importClause?.namedBindings ?? node.exportClause
+          const list = named && (ts.isNamedImports(named) || ts.isNamedExports(named)) ? named.elements.filter(e => !e.isTypeOnly).map(e => (e.propertyName ?? e.name).text) : null
+          await outside(node.moduleSpecifier.text, list && node.importClause?.name ? [...list, 'default'] : list, node.getStart(source))
+        }
         const target = await this.resolve(node.moduleSpecifier.text, id, { skipSelf: true })
         if (!target || pathOf(target.id) !== module && !isShared(target.id)) continue
         if (node.isTypeOnly || node.importClause?.isTypeOnly) continue
@@ -209,7 +237,7 @@ export function netwivIpc({ contract: input, sharedClient }) {
       }
       const visit = fn => {
         const walk = node => {
-          if (ts.isTypeNode(node)) return
+          if (typeOnly(node)) return
           fn(node)
           ts.forEachChild(node, walk)
         }

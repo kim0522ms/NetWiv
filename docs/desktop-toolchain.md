@@ -105,6 +105,7 @@ NetWiv 패키지 버전을 정한다.
 | C# 메서드 본문, Blazor Hybrid의 Razor 마크업 | `dotnet watch`가 지원하는 편집은 실행 중에 반영한다. Razor 문법 오류를 고쳐 저장하면 기존 컴포넌트에서 계속 작업할 수 있다. |
 | React 컴포넌트, TSX, CSS 등 개발 서버의 소스 | 개발 서버가 HMR을 처리한다. NetWiv는 창과 서버를 유지한다. React 상태 보존 여부는 Fast Refresh가 해당 변경을 처리할 수 있는지에 달려 있다. |
 | 로컬 CSS, 기존 `.razor.css` | 로컬 문서의 스타일시트 링크를 갱신한다. 격리 CSS는 먼저 Razor SDK로 번들을 갱신한다. 입력값과 컴포넌트 인스턴스가 유지된다. |
+| 앱의 ASP.NET Core 서버가 제공하는 CSS, `.razor.css` | `dotnet watch`가 브라우저 새로고침 기능으로 갱신한다. `WebViewOptions.Source`로 연 루프백 페이지가 해당한다. 개발 중 HTML 응답에 .NET SDK의 새로고침 스크립트가 추가된다. .NET SDK 8·9에서는 `wwwroot`의 CSS가 자동으로 반영되지 않으므로 페이지를 새로 고친다. |
 | 로컬 HTML, JS 등 다른 자산 | 바뀐 자산을 사용하는 로컬 번들의 문서를 다시 연다. 호스트는 유지되고 문서 상태는 초기화된다. |
 | IPC 엔드포인트 ID나 직렬화 형식 변경 | 호스트를 재시작해 엔드포인트를 다시 등록한다. SDK가 `endpoints.ts`와 `endpoints.schema.json`을 갱신한다. |
 | 프로젝트·앱 설정, 격리 CSS 파일 추가·삭제, CLR에서 적용할 수 없는 편집 | 재빌드하고 앱을 재시작한다. 격리 CSS 파일 구성이 바뀌면 Razor가 요소의 범위 속성도 다시 생성해야 한다. |

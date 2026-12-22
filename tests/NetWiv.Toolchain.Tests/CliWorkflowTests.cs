@@ -159,6 +159,8 @@ internal static class CliWorkflowTests
                 await HotReloadAsync();
                 await ContractHotReloadTests.RunAsync(temporary, RepositoryRoot());
                 Passed("IPC update exports frontend contracts and re-registers changed endpoints");
+                await WebAssetHotReloadTests.RunAsync(temporary, RepositoryRoot());
+                Passed("isolated and static CSS edits keep an app serving its own Razor UI running");
             }
             if (args.Contains("--workflow-consumer") || args.Contains("--workflow-managed"))
             {

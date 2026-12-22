@@ -113,6 +113,9 @@
   <Target Name="NetWivStageDesktopBuildAssets" AfterTargets="CopyFilesToOutputDirectory" Condition="'$(DesignTimeBuild)' != 'true' and '$(IsCrossTargetingBuild)' != 'true' and '$(NetWivGenerateFrontendOnly)' != 'true'">
     <NetWiv.Desktop.Sdk.StageDesktopAssets ScopedCssBundle="$(NetWivScopedCssBundle)" ScopedCssName="$(NetWivScopedCssName)" SourceDirectory="$(NetWivAssetsDirectory)" DestinationDirectory="$(TargetDir)wwwroot" Condition="'$(_NetWivProtectAssets)' != 'true' and ('$(Configuration)' != 'Debug' or '$(NetWivSkipLocalAssets)' != 'true')" />
   </Target>
+  <!-- netwiv dev calls this after an isolated CSS edit. Packages that stage the bundle into
+       NetWiv's local assets append their target. Other projects leave it to dotnet watch. -->
+  <Target Name="NetWivRefreshScopedCss" DependsOnTargets="$(NetWivRefreshScopedCssDependsOn)" />
   <Target Name="NetWivWhiteLabelBundle" AfterTargets="PrepareForBundle" Condition="'$(_NetWivWhiteLabel)' == 'true' and '$(PublishSingleFile)' == 'true'">
     <NetWiv.Desktop.Sdk.PrepareWhiteLabelAssemblies Inputs="@(FilesToBundle)" Bundle="true" OutputDirectory="$(IntermediateOutputPath)white-label-bundle">
       <Output TaskParameter="Outputs" ItemName="_NetWivBundleFiles" />
@@ -218,6 +221,5 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(NETWIV_DESKTOP_WATCH)' == '1' and '$(Configuration)' == 'Debug' and '$(PublishAot)' != 'true' and '$(NETWIV_DEV_ASSET_SIGNAL)' != ''">
     <RuntimeHostConfigurationOption Include="NetWiv.DevelopmentAssets" Value="true" />
-    <None Update="**/*.razor.css;**/*.cshtml.css" Watch="false" />
   </ItemGroup>
 </Project>

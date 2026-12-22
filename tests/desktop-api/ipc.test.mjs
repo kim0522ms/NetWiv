@@ -266,6 +266,28 @@ test('v2 project follows module aliases, helper functions, shared requests and n
     start(entry + '\n' + leak)
     await assert.rejects(run('entry'), /untracked arguments/, leak)
   }
+  // Array callbacks also receive the source array.
+  for (const leak of ['list.forEach((row, ...rest) => {save(rest[1]);sink(row.title)})', 'list.map((...rest) => save(rest))',
+    'list.forEach((row, index, rows) => save(rows))', 'const each=(row, ...rest)=>save(rest)\nlist.filter(each)',
+    "request('updated', (data, ...rest) => {save(rest);sink(data.title)})"]) {
+    start(entry + '\n' + leak)
+    await assert.rejects(run('entry'), /callback parameters/, leak)
+  }
+  // A TypeScript this parameter is not an argument position.
+  start(entry + `
+    list.forEach(function(this: void, row, index){sink(row.title, index)})
+    function typed(this: void, hit, note){return hit.title + note}
+    sink(typed(first, 'x'))
+    function ask(this: void, input){return api.SEARCH(input)}
+    sink((await ask({term: 'typed'})).title)`)
+  const typed = (await run('entry')).code
+  assert.match(typed, /sink\(row\["wire-name"\], index\)/)
+  assert.match(typed, /return hit\["wire-name"\] \+ note/)
+  assert.match(typed, /ask\(\{"wire-term": 'typed'\}\)\)\["wire-name"\]/)
+  for (const leak of ['list.forEach(function(this: void, row){save(row)})', 'function keep(this: void, hit){save(hit)}\nkeep(first)']) {
+    start(entry + '\n' + leak)
+    await assert.rejects(run('entry'), /dynamic or escaping value/, leak)
+  }
   // Property names and the arguments object of a nested function are unrelated.
   start(entry + '\nfunction keep(x){save({arguments:1}, local.arguments, function(){return arguments});return x.title} keep(first)')
   assert.match((await run('entry')).code, /return x\["wire-name"\]/)

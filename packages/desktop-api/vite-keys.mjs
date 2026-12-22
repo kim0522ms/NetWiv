@@ -125,7 +125,7 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
             const call = ref.parent
             if (!ts.isCallExpression(call) || call.expression !== ref || call.arguments.some(ts.isSpreadElement))
               fail(ref, 'indirect request source')
-            const arg = call.arguments[d.parent.parameters.indexOf(d)]
+            const arg = call.arguments[parametersOf(d.parent).indexOf(d)]
             if (!arg) fail(ref, 'missing request source')
             return arg
           })
@@ -276,6 +276,8 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
     if (ts.isVariableDeclaration(d) && d.parent.flags & ts.NodeFlags.Const && d.initializer &&
         (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer) && !d.initializer.asteriskToken)) return d.initializer
   }
+  // A TypeScript this parameter is erased and takes no argument.
+  const parametersOf = fn => fn.parameters.filter(p => !ts.isIdentifier(p.name) || p.name.text !== 'this')
   function hasArguments(fn) {
     function visit(n) {
       if (ts.isFunctionLike(n) && !ts.isArrowFunction(n)) return false
@@ -286,7 +288,7 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
     return !ts.isArrowFunction(fn) && (fn.parameters.some(visit) || visit(fn.body))
   }
   function parameter(fn, index, shape, mode, caller) {
-    const param = fn.parameters[index]
+    const param = parametersOf(fn)[index]
     if (!param || param.dotDotDotToken || param.initializer) fail(fn, 'callback parameters')
     if (active.has(param)) fail(param, 'recursive DTO flow')
     if (hasArguments(fn)) fail(fn, 'untracked arguments object')
@@ -300,11 +302,13 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
   function callback(node, shape) {
     const fn = functionOf(node)
     if (!fn) fail(node ?? origin, 'indirect callback')
-    if (fn.parameters.length > 2 || fn.parameters[0]?.dotDotDotToken || fn.parameters[0]?.initializer)
+    const params = parametersOf(fn)
+    // Array callbacks also receive the source array.
+    if (params.length > 2 || params.some(p => p.dotDotDotToken) || params[0]?.initializer)
       fail(fn, 'callback parameters')
     // A callback without parameters still receives the payload.
     if (hasArguments(fn)) fail(fn, 'untracked arguments object')
-    if (fn.parameters[0]) {
+    if (params[0]) {
       const before = decisions.size
       parameter(fn, 0, shape, undefined, node.parent)
       if (before !== decisions.size || consumers.has(fn)) incoming(fn, 0, node)
@@ -390,7 +394,7 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
           }
         }
         const outer = functionOf(fn.parent.expression)
-        const runner = outer?.parameters[fn.parent.arguments.indexOf(fn)]
+        const runner = outer && parametersOf(outer)[fn.parent.arguments.indexOf(fn)]
         if (runner && ts.isIdentifier(runner.name) && !runner.dotDotDotToken && !runner.initializer) {
           if (hasArguments(outer)) fail(outer, 'untracked arguments object')
           const calls = uses.get(symbol(runner.name)) ?? []
@@ -461,7 +465,7 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
       }
       if (!mode && resolve(shape).items && ['sort', 'toSorted'].includes(p.name.text)) {
         const fn = functionOf(p.parent.arguments[0])
-        if (!fn || fn.parameters.length !== 2) fail(node, 'untracked sort comparator')
+        if (!fn || parametersOf(fn).length !== 2) fail(node, 'untracked sort comparator')
         for (const i of [0, 1]) {
           parameter(fn, i, resolve(shape).items, undefined, p.parent)
           incoming(fn, i, p.parent.arguments[0])

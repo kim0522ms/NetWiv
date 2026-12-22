@@ -412,7 +412,7 @@ test('v2 project follows module aliases, helper functions, shared requests and n
     ["import('./convert').then(({title})=>title(draft))", true], ["(import.meta as any).glob(['./*.ts'] as const)", true], ["import.meta.glob('./[c]onvert.ts')", true],
     ["import.meta.glob('./{x*,con*}.ts')", true], ["import {title} from 'app/convert';title(draft)", false], ["import.meta.glob(['./*.ts','!./convert.ts'])", false],
     ["((await import('./convert')) as any).title(draft)", true], ["export const m=await import('./convert')", true],
-    ["const page=await import('./convert');sink(page.saved)", false], ["import('./convert').then(m=>({default:m.saved}))", false], ["lazy(()=>import('./convert'))", false],
+    ["const page=await import('./convert');sink(page.saved)", false], ["import('./convert').then(m=>({default:m.saved}))", false], ["import {lazy} from 'react';lazy(()=>import('./convert'))", false], ["const m=await lazy(()=>import('./convert'));m.title(draft)", true],
     ["void import('./convert')", false], ["const {saved}=await import('./convert');sink(saved)", false], ["import('./convert').then(({saved})=>sink(saved))", false],
     ["import * as c from './convert';sink(c.saved)", false], ["sink((await import('./convert')).saved)", false], ["import.meta.glob('./pages/*.ts')", false], ['import(url)', false]]) {
     sources.page = use
@@ -630,6 +630,14 @@ test('v2 checks raw members, recursive DTOs and requests that several commands s
   assert.match(await run('const attempt=async get=>{try{return await get()}catch{return null}};const again=await attempt(()=>api.ROW({}));sink(again?.title,row.rows.findIndex(x=>x.title))'),
     /again\?\.\["w-title"\],row\["w-rows"\]\.findIndex\(x=>x\["w-title"\]\)/)
   await assert.rejects(run('list(row)'), /Call a function that this project declares/)
+  await assert.rejects(run('row.rows.reduce((a,b)=>a+b.title,"")'), /unsupported array method reduce[^]*Map the rows/)
+  await assert.rejects(run('sink((row.child??{title:"none"}).title)'), /default DTO[^]*choose its fallback/)
+  // A property that is filled in later holds application data unless it is a plain value.
+  const cell = 'const cell=({item,old,open})=>sink(item.title,old?.title,open);cell({item:row,old:row.child});'
+  for (const bad of ['const v={item:row};if(flag)v.old={title:"draft"};cell(v)', 'const v={item:row,old:null};v["old"]=draft;cell(v)', 'const v={item:row};v.old=loose.child;cell(v)'])
+    await assert.rejects(run(cell + bad), /conflicting wire keys/, bad)
+  await assert.rejects(run(cell + 'const fill=v=>{v.old=draft;cell(v)};fill({item:row})'), /assignment into a payload object/)
+  assert.match(await run(cell + 'const v={item:row};v.open=true;v.old=null;cell(v)'), /old\?\.\["w-title"\],open/)
   // Shared functions that call each other repeatedly must not multiply the work.
   const levels = ['const f0=x=>x.title', ...[1, 2, 3, 4].map(n => `const f${n}=x=>f${n - 1}(x)+f${n - 1}(x)+(x.child?.note??"")`), ...Array.from({ length: 40 }, () => 'f4(await api.ROW({}))')]
   const began = performance.now()
@@ -638,6 +646,7 @@ test('v2 checks raw members, recursive DTOs and requests that several commands s
   // Component files are parsed without a compiler. Comments and spacing must not hide an import.
   for (const code of ["<script setup>\nimport {\n  // the client (shared)\n  api,\n} from 'backend'\n</script>", "<script>import{api}from'backend'</script>", "<script>const m=await import(/* @vite-ignore */ 'backend')</script>",
     '<script>const m=await import(`backend`)</script>', '<script lang="ts">export const pick=<T>(x:T)=>x</script>\n<script setup lang="ts">import {api} from "backend"</script>',
+    "<script>import type {x} from 'backend'</script><template><a @click=\"() => import('backend')\"/></template>",
     '<script setup lang="ts" generic="T extends Map<string, T>">const x=<HTMLElement>y;const m=await import("backend")</script>', "<template><a @click=\"() => import('backend')\"/></template><script>let a</script>", "---\nimport { api } from 'backend'\n---\n<p/>"])
     for (const name of ['App.vue', 'Page.astro']) await assert.rejects(async () => plugin.transform.call(context, code, file(name)), /not part of the TypeScript project/, name + code)
   await assert.rejects(async () => plugin.transform.call(context, "# Title\n\nimport { api } from 'backend'\n\nIt's text.", file('page.mdx')), /not part of the TypeScript project/)

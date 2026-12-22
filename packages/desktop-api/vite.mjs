@@ -137,7 +137,7 @@ export function netwivIpc({ contract: input, sharedClient }) {
         if (!blocks.length) blocks.push([code, /\.mdx?$/.test(pathOf(id)) || /\blang[.=][jt]sx/.test(id)])
         // Each block is its own module text. Reading TypeScript as TSX would
         // take <T>(value) for markup and swallow the imports after it.
-        const seen = new Set()
+        const seen = new Set(), loaded = new Set()
         for (const [script, jsx] of blocks) {
           const parsed = ts.createSourceFile('component.tsx', script, ts.ScriptTarget.Latest, true, jsx ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
           for (const node of parsed.statements)
@@ -145,11 +145,11 @@ export function netwivIpc({ contract: input, sharedClient }) {
               seen.add(node.moduleSpecifier.text)
               if (!node.isTypeOnly && !node.importClause?.isTypeOnly) await outside(node.moduleSpecifier.text, importNames(node))
             }
-          await checkLoads(parsed, undefined, seen)
+          await checkLoads(parsed, undefined, loaded)
         }
         // Markup can load modules too, and Markdown keeps imports between text.
         const text = code.replace(/<!--[\s\S]*?-->|\/\*[\s\S]*?\*\/|(?<![:'"\x60])\/\/[^\n]*/g, ' ')
-        for (const [, , specifier] of text.matchAll(/\bimport\s*\(\s*(['"\x60])([^'"\x60$]+)\1/g)) if (!seen.has(specifier)) await outside(specifier, null)
+        for (const [, , specifier] of text.matchAll(/\bimport\s*\(\s*(['"\x60])([^'"\x60$]+)\1/g)) if (!loaded.has(specifier)) await outside(specifier, null)
         for (const [, clause, , specifier] of text.matchAll(/^\s*(?:import|export)\b(?!\s+type\b)([^'"]*?)\bfrom\s*(['"])(.+?)\2/gm)) {
           if (seen.has(specifier)) continue
           const list = /^\s*\{([^}]*)\}\s*$/.exec(clause)

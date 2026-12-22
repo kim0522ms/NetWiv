@@ -79,10 +79,13 @@ function importedNames(call, component) {
   if (value === call) {
     const then = ts.isPropertyAccessExpression(p) && p.name.text === 'then' && ts.isCallExpression(p.parent) ? p.parent.arguments[0] : undefined
     if (then && ts.isArrowFunction(then) && then.parameters.length === 1) return binding(then.parameters[0].name, then)
-    // These helpers read the default export of the module only.
+    // These framework helpers read the default export of the module only.
     const loader = ts.isArrowFunction(p) && ts.isCallExpression(p.parent) && p.parent.arguments[0] === p ? p.parent.expression : undefined
     const name = loader && (ts.isPropertyAccessExpression(loader) ? loader.name.text : ts.isIdentifier(loader) ? loader.text : '')
-    return ['lazy', 'defineAsyncComponent'].includes(name) ? { names: ['default'], reads: [] } : any
+    const root = loader && ts.isPropertyAccessExpression(loader) ? loader.expression.getText() : name
+    const framework = ['lazy', 'defineAsyncComponent'].includes(name) && call.getSourceFile().statements.some(s => ts.isImportDeclaration(s) &&
+      ['react', 'preact/compat', 'solid-js', 'vue'].includes(s.moduleSpecifier.text) && new RegExp('\\b' + root + '\\b').test(s.importClause?.getText() ?? ''))
+    return framework ? { names: ['default'], reads: [] } : any
   }
   if (ts.isPropertyAccessExpression(p) && p.expression === value) return { names: [], reads: [p.name] }
   const visible = ts.isVariableDeclaration(p) && ts.isIdentifier(p.name) && (component || p.parent.parent.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword))

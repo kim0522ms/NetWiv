@@ -32,6 +32,8 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
     'request shared with non-IPC code': 'Build the request in its own literal.',
     'mixed DTO returns': 'Return the payload in one place, or return values that were read from it.',
     'unobserved DTO return': 'No analyzed file uses this result. Return values that were read from the payload.',
+    'default DTO': 'Read a value first and choose its fallback, such as item?.title ?? "none".',
+    'assignment into a payload object': 'Create the object with all of its values.',
     'recursive DTO return': 'Return values that were read from the payload, such as {title: item.title}.'
   }
   const place = node => {
@@ -41,6 +43,9 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
   // Say what to write instead where the syntax around the value shows it.
   const advice = node => {
     const p = node.parent
+    if (ts.isPropertyAccessExpression(p) && p.name === node) return 'Map the rows to plain values first, or use a for...of loop.'
+    if (ts.isCallExpression(p) && p.arguments.includes(node) && ts.isIdentifier(p.expression) &&
+        symbol(p.expression)?.declarations?.some(ts.isExportAssignment)) return 'Give the function of the default export a name.'
     if (ts.isCallExpression(p) && p.arguments.includes(node))
       return 'Call a function that this project declares and imports by name, or pass the values that it reads.'
     if (ts.isJsxExpression(p) || ts.isJsxSpreadAttribute(p)) return 'Pass the values that the component shows instead of the whole payload.'
@@ -133,6 +138,24 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
     for (const [k, v] of origins) path += number(k) + ':' + number(v) + ','
     for (const [k, v] of forwarded) path += ';' + number(k) + ':' + number(v)
     if (!contexts.has(path)) contexts.set(path, { root: origin, origins: new Map(origins), forwarded: new Map(forwarded), ...extra })
+  }
+  // A property of a carrier can be filled in after its literal. Follow the new
+  // value through every use of the same variable.
+  function assigned(access, node, name) {
+    const p = access.parent
+    if (quiet || !ts.isBinaryExpression(p) || p.left !== access || p.operatorToken.kind < ts.SyntaxKind.FirstAssignment ||
+        p.operatorToken.kind > ts.SyntaxKind.LastAssignment) return
+    const value = p.right
+    if (absent(value) || ts.isLiteralExpression(value) || ts.isTemplateExpression(value) || ts.isPrefixUnaryExpression(value) ||
+        [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword].includes(value.kind)) return
+    const d = ts.isIdentifier(node) ? symbol(node)?.valueDeclaration : undefined
+    let literal = d && ts.isVariableDeclaration(d) ? d.initializer : undefined
+    while (literal && unwrap(literal)) literal = literal.expression
+    if (!literal || !carriers.has(literal)) fail(access, 'assignment into a payload object')
+    if (!raws.has(p)) raws.set(p, new Map())
+    remember(raws.get(p), { run() {
+      for (const use of uses.get(symbol(node)) ?? []) output(use, { carrier: true, properties: { [name]: LOCAL } })
+    } })
   }
   function carrier(literal) {
     if (!carriers.has(literal)) carriers.set(literal, { properties: new Set(), contexts: new Map() })
@@ -549,6 +572,7 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
       if (p.left === node && (p.right.kind === ts.SyntaxKind.NullKeyword ||
           resolve(shape).items && ts.isArrayLiteralExpression(p.right) && !p.right.elements.length))
         return output(p, shape, mode)
+      if (p.left === node) fail(node, 'default DTO')
     }
     if (ts.isReturnStatement(p) || ts.isArrowFunction(p) && p.body === node) {
       const fn = ts.isArrowFunction(p) ? p : ts.findAncestor(p, ts.isFunctionLike)
@@ -702,12 +726,14 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
       const arg = p.argumentExpression
       if (!ts.isStringLiteralLike(arg) && !fields.has(arg)) fail(arg, 'dynamic property')
       const name = field(arg) ?? arg.text
+      if (s.carrier) assigned(p, node, name)
       const [wire, child] = member(s, name, arg)
       if (wire !== name) set(arg, JSON.stringify(wire))
       return output(p, child)
     }
     if (ts.isPropertyAccessExpression(p) && p.expression === node) {
       if (s.items && s !== LOCAL && p.name.text === 'length') return
+      if (s.carrier) assigned(p, node, p.name.text)
       const [wire, child] = member(s, p.name.text, p.name)
       if (wire !== p.name.text) {
         if (ts.isJsxOpeningLikeElement(p.parent) || ts.isJsxClosingElement(p.parent)) fail(p)

@@ -596,6 +596,7 @@ sealed class PumpBackend : IDesktopBackend, IDisposable
     private readonly AutoResetEvent signal = new(false);
     private volatile bool stop;
     public FakeHost Host { get; } = new();
+    public TaskCompletionSource Exited { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public ValueTask<IWindowHost> CreateWindowAsync(WindowOptions window, WebViewOptions webView, WebViewCallbacks callbacks, CancellationToken beforeAdmission = default) => ValueTask.FromResult<IWindowHost>(Host);
     public void RequestStop() { stop = true; signal.Set(); }
     public void Run(DesktopBackendContext context)
@@ -610,6 +611,7 @@ sealed class PumpBackend : IDesktopBackend, IDisposable
         context.Stopping();
         dispatcher.Stop();
         context.Stopped();
+        Exited.TrySetResult();
     }
     public void Dispose() => signal.Dispose();
 }

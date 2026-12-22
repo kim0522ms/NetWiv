@@ -48,6 +48,7 @@ internal static partial class Program
             RunSharedProfileScenario();
             RunCreationScenario();
             RunAcknowledgementStopRace();
+            RunStartupFailureAfterStop();
             RunStopDuringCreation();
             RunStopDuringCreation(ExternalDropMode.NativeFiles);
             Console.WriteLine("PASS: Windows desktop IPC, streams, windows, input, events, activation, resources and cleanup");

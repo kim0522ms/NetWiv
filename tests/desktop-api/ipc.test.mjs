@@ -381,6 +381,16 @@ test('v2 project follows module aliases, helper functions, shared requests and n
     const pair=v=>sink(v.row.title,v.old.name)
     pair({row:first,old:draft})`)
   assert.match((await run('entry')).code, /a\["wire-name"\],b\?\.\["wire-name"\],label\.length,at\)[^]*v\.row\["wire-name"\],v\.old\.name/)
+  start(entry + `
+    const part=list.slice(0,1).map(row=>row.title)
+    const newest=list.at(-1)
+    sink(part,newest.title,list.toReversed()[0].title)
+    const run=async get=>{const value=await get();return value}
+    const kept=await run(()=>api.SEARCH(search))
+    sink(kept.title)`)
+  assert.match((await run('entry')).code, /row=>row\["wire-name"\]\)[^]*newest\["wire-name"\],list\.toReversed\(\)\[0\]\["wire-name"\][^]*sink\(kept\["wire-name"\]\)/)
+  start(entry + '\nlist.reduce((sum,row)=>sum+row.title,"")')
+  await assert.rejects(run('entry'), /unsupported array method reduce/)
   // An event without wire keys cannot share a helper that was rewritten for another event.
   const catalog = JSON.parse(readFileSync(file('ipc.contract.json'), 'utf8')), before = readFileSync(file('endpoints.schema.json'), 'utf8')
   const mixed = JSON.parse(before)
@@ -397,23 +407,45 @@ test('v2 project follows module aliases, helper functions, shared requests and n
   // Whole-module access can hand out a rewritten function without naming it.
   for (const [use, bad] of [["const {title}=await import('./convert');title({title:'local'})", true], ["import('./convert').then(m=>m.title(draft))", true],
     ["import * as c from './convert';Object.values(c)", true], ["import * as c from './convert';c['title'](draft)", true],
-    ['import(`./${name}.ts`)', true], ["import.meta.glob('./c*.ts')", true], ["import.meta.glob(['./pages/**/*.ts','@/{convert,x}.ts'])", true],
+    ['save(await import(`./${name}.ts`))', true], ["import.meta.glob('./c*.ts')", true], ["import.meta.glob(['./pages/**/*.ts','@/{convert,x}.ts'])", true],
+    ["const {title}=await import(flag?'./convert':'./data');title(draft)", true], ["const {title}=await import('./convert' as string);title(draft)", true],
+    ["import('./convert').then(({title})=>title(draft))", true], ["(import.meta as any).glob(['./*.ts'] as const)", true], ["import.meta.glob('./[c]onvert.ts')", true],
+    ["import.meta.glob('./{x*,con*}.ts')", true], ["import {title} from 'app/convert';title(draft)", false], ["import.meta.glob(['./*.ts','!./convert.ts'])", false],
+    ["void import('./convert')", false], ["const {saved}=await import('./convert');sink(saved)", false], ["import('./convert').then(({saved})=>sink(saved))", false],
     ["import * as c from './convert';sink(c.saved)", false], ["sink((await import('./convert')).saved)", false], ["import.meta.glob('./pages/*.ts')", false], ['import(url)', false]]) {
     sources.page = use
     start(entry)
     if (bad) await assert.rejects(run('convert'), /whole-module import|outside this IPC flow/, use)
     else assert.match((await run('convert')).code, /hit\["wire-name"\]/, use)
   }
+  // TypeScript cannot resolve this alias, but Vite can.
+  sources.page = "import {title} from 'app/convert';title(draft)"
+  start(entry)
+  await assert.rejects(run('page'), /not part of the TypeScript project/)
+  // Another plugin can add an import before this one runs.
+  sources.page = 'sink(1)'
+  start(entry)
+  await assert.rejects(plugin.transform.call(context, "import {title} from './convert';title(draft)", file('page.ts')), /not part of the TypeScript project/)
+  // Tests belong to the project but not to the bundle. Exports name a function without using it.
   delete sources.page
   rmSync(file('page.ts'))
+  write('convert.test.ts', "import {title} from './convert';title({title:'x'})")
+  write('index.ts', "export {title} from './convert'")
+  const convertSource = sources.convert
+  sources.convert = 'function title(hit){return hit.title}\nexport {title}\nexport default title\nexport const saved = {title:"storage"}'
+  start(entry)
+  assert.match((await run('convert')).code, /hit\["wire-name"\]/)
+  await assert.rejects(plugin.transform.call(context, "import {title} from './convert';title({title:'x'})", file('convert.test.ts')), /not part of the TypeScript project/)
+  sources.convert = convertSource
+  for (const name of ['convert.test.ts', 'index.ts']) rmSync(file(name))
   // Files outside the project are not analyzed, so they cannot use rewritten functions.
   start(entry)
   const foreign = (name, code) => plugin.transform.call(context, code, file(name))
   for (const [name, code] of [['old.js', "import {title} from './convert';title({title:'local'})"], ['old.js', "export * from './convert'"],
-    ['old.js', "import('./convert')"], ['old.js', "import {api} from './backend';api.SEARCH({term:'x'})"], ['App.vue', "<script setup>\nimport { title } from './convert'\n</script>"],
+    ['old.js', "const m=await import('./convert')"], ['old.js', "(await import('./convert')).title({title:'local'})"], ['old.js', "const m=import.meta.glob('./*.ts')"], ['old.js', 'save(await import(`./${name}.ts`))'], ['old.js', "import {api} from './backend';api.SEARCH({term:'x'})"], ['App.vue', "<script setup>\nimport { title } from './convert'\n</script>"],
     ['App.svelte', "<script>import {api as a} from './backend'</script>"], ['App.vue', "<script>const m = () => import('./convert')</script>"]])
     await assert.rejects(async () => foreign(name, code), /not part of the TypeScript project/, name + code)
-  for (const [name, code] of [['old.js', "import {saved} from './convert';sink(saved.title)"], ['App.vue', "<script setup>\nimport { saved } from './convert'\nimport type { title } from './convert'\n</script>"]])
+  for (const [name, code] of [['old.js', "import {saved} from './convert';sink(saved.title)"], ['old.js', "import './convert'"], ['old.js', "sink((await import('./convert')).saved)"], ['App.vue', "<script setup>\nimport { saved } from './convert'\nimport type { title } from './convert'\n</script>"]])
     assert.ok(!(await foreign(name, code)))
   // Property names and the arguments object of a nested function are unrelated.
   start(entry + '\nfunction keep(x){save({arguments:1}, local.arguments, function(){return arguments});return x.title} keep(first)')
@@ -541,4 +573,42 @@ test('v2 keeps undeclared members of open DTOs while transforming declared neste
     // One property access cannot be both a transformed member and an untouched extension member.
     [read + "read(await api.WRITE({child: {title: 'ok'}})); read(await api.SKIP({count: 1, child: {title: 'ok'}}))", /conflicting wire keys/]
   ]) await assert.rejects(run(bad), reason, bad)
+})
+
+test('v2 checks raw members, recursive DTOs and requests that several commands share', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'ipc-raw-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const hash = text => createHash('sha256').update('ipc-v1\n' + text).digest('hex')
+  const logicalKeys = { 'w-title': 'title', 'w-child': 'child', 'w-rows': 'rows', 'w-filter': 'filter', 'w-term': 'term', 'w-length': 'length' }
+  const row = { $ref: '#/definitions/Row' }
+  const schema = JSON.stringify({ 'x-netwiv-key-map': hash(JSON.stringify(logicalKeys)), events: {},
+    definitions: { Row: { properties: { 'w-title': { type: 'string' }, 'w-child': { anyOf: [row, { type: 'null' }] }, 'w-rows': { items: row }, 'w-length': { type: 'number' }, note: { type: 'string' } } } },
+    endpoints: [{ id: 'r', kind: 'invoke', request: {}, result: row }, { id: 'l', kind: 'invoke', request: {}, result: { properties: { 'w-child': {}, 'w-title': { type: 'string' } } } },
+      { id: 'f', kind: 'invoke', request: { properties: { 'w-filter': { properties: { 'w-term': {} } } } }, result: {} },
+      { id: 's', kind: 'invoke', request: { properties: { 'w-filter': {} } }, result: {} }] })
+  const file = name => join(dir, name)
+  writeFileSync(file('endpoints.ts'), 'generated')
+  writeFileSync(file('endpoints.schema.json'), schema)
+  writeFileSync(file('ipc.contract.json'), JSON.stringify({ version: 2, opaque: true, logicalKeys, arguments: {},
+    moduleHash: hash('generated'), fingerprint: hash(schema), commands: { ROW: 'r', LOOSE: 'l', FIND: 'f', STORE: 's' }, events: {}, fields: {} }))
+  const context = { addWatchFile() {}, resolve: async id => ({ id: file(id === 'backend' ? 'backend.ts' : 'endpoints.ts') }), error(message) { throw new Error(message) } }
+  const plugin = netwivIpc({ contract: file('ipc.contract.json'), sharedClient: { module: file('backend.ts'), name: 'api' } })
+  plugin.buildStart.call(context)
+  const run = async code => (await plugin.transform.call(context, "import {api} from 'backend';const row=await api.ROW({});const loose=await api.LOOSE({});" + code, file('app.ts'))).code
+  for (const bad of ['const f=x=>sink(x.child?.title);f(row);f(loose)', 'const f=x=>sink(x.child?.title);f(loose);f(row)', 'const f=({child:{title}})=>sink(title);f(row);f(loose)',
+    "const q={filter:{term:'x'}};await api.FIND(q);await api.STORE(q)", "const q={filter:{term:'x'}};await api.STORE(q);await api.FIND(q)", "const go=q=>{api.FIND(q);api.STORE(q)};go({filter:{term:'x'}})",
+    // A payload can have a member named length. Destructuring defaults must not end the check early.
+    'const f=({a,b})=>sink(a.length,b.length);f({a:row,b:row});f({a:{length:3},b:row})',
+    'const f=({a:{note="?",title},b})=>sink(note,title,b?.title);f({a:row,b:null});f({a:{title:"local"},b:row})'])
+    await assert.rejects(run(bad), /conflicting wire keys/, bad)
+  assert.match(await run("await api.FIND({filter:{term:'x'}});await api.STORE({filter:{term:'x'}});sink(loose.child.title,row.child?.title)"),
+    /\{"w-filter":\{"w-term":'x'\}\}\);[^]*\{"w-filter":\{term:'x'\}\}\);sink\(loose\["w-child"\]\.title,row\["w-child"\]\?\.\["w-title"\]\)/)
+  assert.match(await run('const walk=item=>item.title+item.rows.map(walk).join("");walk(row)'), /item\["w-title"\]\+item\["w-rows"\]\.map\(walk\)/)
+  await assert.rejects(run('const walk=item=>item.title+item.rows.map(walk).join("");walk(row);walk({title:"local",rows:[]})'), /outside this IPC flow[^]*Other use: app\.ts:1:/)
+  // Component files are parsed without a compiler. Comments and spacing must not hide an import.
+  for (const code of ["<script setup>\nimport {\n  // the client (shared)\n  api,\n} from 'backend'\n</script>", "<script>import{api}from'backend'</script>", "<script>const m=await import(/* @vite-ignore */ 'backend')</script>",
+    '<script>const m=await import(`backend`)</script>', "<template><a @click=\"() => import('backend')\"/></template><script>let a</script>", "---\nimport { api } from 'backend'\n---\n<p/>"])
+    for (const name of ['App.vue', 'Page.astro']) await assert.rejects(async () => plugin.transform.call(context, code, file(name)), /not part of the TypeScript project/, name + code)
+  await assert.rejects(async () => plugin.transform.call(context, "# Title\n\nimport { api } from 'backend'\n\nIt's text.", file('page.mdx')), /not part of the TypeScript project/)
+  assert.ok(!(await plugin.transform.call(context, "<script>import 'backend'; import type {api} from 'backend'; // import {api} from 'backend'\n</script>", file('App.vue'))))
 })

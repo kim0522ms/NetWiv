@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import ts from 'typescript'
-import { projectSymbols } from './vite-project.mjs'
+import { globMatcher, moduleLoads, projectSymbols } from './vite-project.mjs'
 import { keyTransform, parametersOf, typeOnly } from './vite-keys.mjs'
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -96,21 +96,54 @@ export function netwivIpc({ contract: input, sharedClient }) {
       if (!contract.opaque || pathOf(id).includes('/node_modules/')) return
       // Neither the project nor this plugin can read these files. Using a
       // rewritten function there would mix logical names and wire keys.
-      const outside = async (specifier, names, position) => {
-        const target = await this.resolve(specifier, id, { skipSelf: true })
-        const path = target && pathOf(target.id)
-        if (!path || path === pathOf(id)) return
+      const blocked = (path, names, position) => {
         const hidden = project?.exposed(path) ?? new Set(isShared(path) ? [sharedClient.name, ...helpers] : [])
         const used = names ? names.filter(name => hidden.has(name)) : [...hidden]
         if (used.length) this.error('Unresolved IPC reference (' + used.join(', ') + '). ' + pathOf(id).split('/').pop() +
           ' is not part of the TypeScript project that is checked for IPC payloads. Move the call into a project module and import its result.', position)
       }
-      if (components.test(pathOf(id))) {
-        const pattern = /(?:^|[\s;>])(?:import|export)\s+(?!type\b)([^'"();]*?)\bfrom\s*['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]/g
-        for (const [, clause, specifier, dynamic] of code.matchAll(pattern)) {
-          const list = clause && /^\{([^}]*)\}\s*$/.exec(clause)
-          await outside(specifier ?? dynamic, list && list[1].split(',').map(s => s.trim()).filter(s => s && !s.startsWith('type ')).map(s => s.split(/\s+as\s+/)[0]))
+      const same = (a, b) => ts.sys.useCaseSensitiveFileNames ? a === b : a.toLowerCase() === b.toLowerCase()
+      const outside = async (specifier, names, position, known) => {
+        const target = await this.resolve(specifier, id, { skipSelf: true })
+        const path = target && pathOf(target.id)
+        if (path && path !== pathOf(id) && !(known && same(pathOf(known), path))) blocked(path, names, position)
+      }
+      const importNames = node => {
+        if (ts.isImportDeclaration(node) && !node.importClause) return []
+        const named = node.importClause?.namedBindings ?? node.exportClause
+        const list = named && (ts.isNamedImports(named) || ts.isNamedExports(named))
+          ? named.elements.filter(e => !e.isTypeOnly).map(e => (e.propertyName ?? e.name).text) : named || !node.importClause ? null : []
+        return list && node.importClause?.name ? [...list, 'default'] : list
+      }
+      // Loads that TypeScript resolved to the same file were compared with the
+      // project already. All others are checked against what they can read.
+      const checkLoads = async (source, covered) => {
+        for (const { node, args, names: listed, member, glob } of moduleLoads(source)) {
+          const names = member && !covered ? [member] : listed
+          const position = covered === undefined ? undefined : node.getStart(source)
+          if (!glob && args.length === 1 && ts.isStringLiteralLike(args[0]))
+            await outside(args[0].text, names ?? null, position, covered ? project?.target(args[0]) : undefined)
+          else if (!covered) for (const path of project?.matching(globMatcher(args, pathOf(id))) ?? []) blocked(pathOf(path), names, position)
         }
+      }
+      if (components.test(pathOf(id))) {
+        const blocks = [...code.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi)].map(m => m[1])
+        const header = /^\s*---\r?\n([\s\S]*?)\r?\n---/.exec(code)
+        if (header) blocks.push(header[1])
+        const script = blocks.length ? blocks.join('\n;\n') : code
+        const parsed = ts.createSourceFile('component.tsx', script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+        for (const node of parsed.statements)
+          if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && !node.isTypeOnly && !node.importClause?.isTypeOnly)
+            await outside(node.moduleSpecifier.text, importNames(node))
+        await checkLoads(parsed)
+        // Markup can load modules too, and Markdown keeps imports between text.
+        const text = code.replace(/<!--[\s\S]*?-->|\/\*[\s\S]*?\*\/|(?<![:'"\x60])\/\/[^\n]*/g, ' ')
+        for (const [, , specifier] of text.matchAll(/\bimport\s*\(\s*(['"\x60])([^'"\x60$]+)\1/g)) if (!script.includes(specifier)) await outside(specifier, null)
+        if (/\.(mdx?|marko|astro)$/.test(pathOf(id)))
+          for (const [, clause, , specifier] of text.matchAll(/^\s*(?:import|export)\b(?!\s+type\b)([^'"]*?)\bfrom\s*(['"])(.+?)\2/gm)) {
+            const list = /^\s*\{([^}]*)\}\s*$/.exec(clause)
+            await outside(specifier, list && list[1].split(',').map(s => s.trim()).filter(s => s && !s.startsWith('type ')).map(s => s.split(/\s+as\s+/)[0]))
+          }
         return
       }
       if (!/\.[cm]?[jt]sx?$/.test(pathOf(id))) return
@@ -127,20 +160,18 @@ export function netwivIpc({ contract: input, sharedClient }) {
         ts.forEachChild(node, findDynamic)
       }
       findDynamic(source)
-      const unchecked = project && !project.has(pathOf(id))
+      // A file that another plugin changed first no longer matches the analysis.
+      const covered = Boolean(project && unit && project.has(pathOf(id)))
+      if (project) await checkLoads(source, covered)
       for (const node of dynamic) {
-        if (unchecked) await outside(node.arguments[0].text, null, node.getStart(source))
         const target = await this.resolve(node.arguments[0].text, id, { skipSelf: true })
         if (target && (pathOf(target.id) === module || isShared(target.id))) fail(node)
       }
       const imports = [], sharedImports = []
       for (const node of source.statements) {
         if (!ts.isImportDeclaration(node) && !ts.isExportDeclaration(node) || !node.moduleSpecifier) continue
-        if (unchecked && !node.isTypeOnly && !node.importClause?.isTypeOnly) {
-          const named = node.importClause?.namedBindings ?? node.exportClause
-          const list = named && (ts.isNamedImports(named) || ts.isNamedExports(named)) ? named.elements.filter(e => !e.isTypeOnly).map(e => (e.propertyName ?? e.name).text) : null
-          await outside(node.moduleSpecifier.text, list && node.importClause?.name ? [...list, 'default'] : list, node.getStart(source))
-        }
+        if (project && !node.isTypeOnly && !node.importClause?.isTypeOnly)
+          await outside(node.moduleSpecifier.text, importNames(node), node.getStart(source), covered ? project.target(node.moduleSpecifier) : undefined)
         const target = await this.resolve(node.moduleSpecifier.text, id, { skipSelf: true })
         if (!target || pathOf(target.id) !== module && !isShared(target.id)) continue
         if (node.isTypeOnly || node.importClause?.isTypeOnly) continue

@@ -23,18 +23,72 @@ function owningProgram(root, shared) {
   }
 }
 
+const bare = n => ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isSatisfiesExpression(n) ||
+  ts.isNonNullExpression(n) || ts.isTypeAssertionExpression(n) ? bare(n.expression) : n
+
+// Test files are part of the TypeScript project but never of the bundle. If one
+// is bundled anyway, it counts as a file outside the project.
+const testFile = /(?:\.(?:test|spec)\.[cm]?[jt]sx?|\/__(?:tests|mocks)__\/.*)$/
+
+// Every place that loads a module by an expression: import() and import.meta.glob.
+export function moduleLoads(source) {
+  const loads = []
+  const visit = n => {
+    if (ts.isCallExpression(n) && n.arguments.length) {
+      if (n.expression.kind === ts.SyntaxKind.ImportKeyword) loads.push({ node: n, args: [n.arguments[0]], ...importedNames(n) })
+      const callee = bare(n.expression)
+      if (ts.isPropertyAccessExpression(callee) && callee.name.text.startsWith('glob') && ts.isMetaProperty(bare(callee.expression))) {
+        const list = bare(n.arguments[0])
+        loads.push({ node: n, glob: true, args: ts.isArrayLiteralExpression(list) ? [...list.elements] : [list], names: null })
+      }
+    }
+    ts.forEachChild(n, visit)
+  }
+  ts.forEachChild(source, visit)
+  return loads.map(load => ({ ...load, args: load.args.flatMap(function split(n) {
+    n = bare(n)
+    return ts.isConditionalExpression(n) ? [...split(n.whenTrue), ...split(n.whenFalse)] : [n]
+  }) }))
+}
+
+// The exports that the result of import() is read by. Null means any of them.
+// Inside the project a property access is checked as a use of the export itself.
+function importedNames(call) {
+  const pattern = name => ts.isObjectBindingPattern(name) && name.elements.every(e => !e.dotDotDotToken && !(e.propertyName && ts.isComputedPropertyName(e.propertyName)))
+    ? name.elements.map(e => (e.propertyName ?? e.name).text) : null
+  let value = call
+  while (ts.isAwaitExpression(value.parent) || bare(value.parent) !== value.parent) value = value.parent
+  const p = value.parent
+  if (ts.isExpressionStatement(p) || ts.isVoidExpression(p)) return { names: [] }
+  if (value === call) {
+    const then = ts.isPropertyAccessExpression(p) && p.name.text === 'then' && ts.isCallExpression(p.parent) ? p.parent.arguments[0] : undefined
+    return { names: then && ts.isArrowFunction(then) && then.parameters.length === 1 ? pattern(then.parameters[0].name) : null }
+  }
+  if (ts.isPropertyAccessExpression(p) && p.expression === value) return { names: [], member: p.name.text }
+  return { names: ts.isVariableDeclaration(p) && p.initializer === value ? pattern(p.name) : null }
+}
+
 // Vite expands glob imports and template imports at build time. Undefined means
-// that the pattern is dynamic and Vite leaves it to the browser.
-function globPattern(node, file) {
-  const text = n => ts.isStringLiteralLike(n) ? n.text : ts.isTemplateExpression(n)
+// that the pattern is dynamic and Vite leaves it to the browser. Syntax that is
+// not translated here matches every file.
+export function globPattern(node, file) {
+  const text = n => ts.isStringLiteralLike(n = bare(n)) ? n.text : ts.isTemplateExpression(n)
     ? n.head.text + n.templateSpans.map(s => '*' + s.literal.text).join('')
     : ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken ? text(n.left) + text(n.right) : '*'
   const pattern = text(node)
   if (/^\**$/.test(pattern)) return
+  if (/[[\]()!\\]/.test(pattern)) return /./
   const path = pattern.startsWith('.') ? posix.join(posix.dirname(file.replaceAll('\\', '/')), pattern) : pattern.replace(/^[^/]*\//, '')
-  const body = path.replace(/[.+^$|()[\]\\]/g, '\\$&').replace(/\*\*\/?|\*|\?|\{([^}]*)\}/g, (m, options) =>
-    m.startsWith('**') ? '.*' : m === '*' ? '[^/]*' : m === '?' ? '[^/]' : '(?:' + options.replaceAll(',', '|') + ')')
-  return new RegExp((pattern.startsWith('.') ? '^' : '(?:^|/)') + body + '$')
+  let depth = 0
+  const body = path.replace(/[.+^$|]/g, '\\$&').replace(/\*\*\/?|[*?{},]/g, m => m.startsWith('**') ? '.*' : m === '*' ? '[^/]*' : m === '?' ? '[^/]'
+    : m === '{' ? (depth++, '(?:') : m === '}' ? (depth--, ')') : depth ? '|' : ',')
+  return new RegExp((pattern.startsWith('.') ? '^' : '(?:^|/)') + body + '(?:(?:/index)?\\.[cm]?[jt]sx?)?$')
+}
+export function globMatcher(args, file) {
+  const negative = n => ts.isStringLiteralLike(n) && n.text.startsWith('!')
+  const excluded = args.filter(negative).map(n => globPattern(ts.factory.createStringLiteral(n.text.slice(1)), file)).filter(p => p && p.source !== '.')
+  const included = args.filter(n => !negative(n)).map(n => globPattern(n, file)).filter(Boolean)
+  return name => included.some(p => p.test(name)) && !excluded.some(p => p.test(name))
 }
 
 // Analyze the application's source graph once, before Vite can request a
@@ -46,7 +100,7 @@ export function projectSymbols(shared, client, contract, schema) {
   if (!program) return
   const owner = program.getSourceFile(shared)
   const checker = program.getTypeChecker()
-  const sources = program.getSourceFiles().filter(s => !s.isDeclarationFile && !program.isSourceFileFromExternalLibrary(s))
+  const sources = program.getSourceFiles().filter(s => !s.isDeclarationFile && !program.isSourceFileFromExternalLibrary(s) && !testFile.test(s.fileName))
   const uses = new Map(), edits = new Map(), errors = new Map(), entries = [], fieldAccesses = [], explicit = new Set()
   const alias = s => s && s.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(s) : s
   const symbol = n => alias(ts.isShorthandPropertyAssignment(n.parent) && n.parent.name === n
@@ -110,28 +164,26 @@ export function projectSymbols(shared, client, contract, schema) {
     if (name && Object.hasOwn(contract.fields, name)) flow.field(access, contract.fields[name])
   }
   // A module object can hand out its functions without naming them.
-  const whole = new Set()
+  const whole = new Map()
   const moduleOf = file => checker.getSymbolAtLocation(file)
   function openModules(source) {
-    const matching = node => {
-      const pattern = globPattern(node, source.fileName)
-      for (const s of pattern ? sources : []) if (pattern.test(s.fileName.replaceAll('\\', '/'))) whole.add(moduleOf(s))
+    const open = (target, names, node) => {
+      if (!target) return
+      if (!whole.has(target)) whole.set(target, [])
+      whole.get(target).push({ names, node })
+    }
+    for (const { node, args, names, glob } of moduleLoads(source)) {
+      const target = !glob && args.length === 1 && ts.isStringLiteralLike(args[0]) ? checker.getSymbolAtLocation(args[0]) : undefined
+      if (target) open(target, names, node)
+      else {
+        const matches = globMatcher(args, source.fileName)
+        for (const s of sources) if (matches(s.fileName.replaceAll('\\', '/'))) open(moduleOf(s), names, node)
+      }
     }
     walk(source, n => {
-      if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword && n.arguments.length) {
-        let value = n.parent
-        while (ts.isAwaitExpression(value) || ts.isParenthesizedExpression(value)) value = value.parent
-        if (!ts.isStringLiteralLike(n.arguments[0])) matching(n.arguments[0])
-        else if (n.parent.kind !== ts.SyntaxKind.AwaitExpression || !ts.isPropertyAccessExpression(value))
-          whole.add(checker.getSymbolAtLocation(n.arguments[0]))
-      }
-      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isMetaProperty(n.expression.expression) &&
-          n.expression.name.text.startsWith('glob') && n.arguments.length)
-        for (const p of ts.isArrayLiteralExpression(n.arguments[0]) ? n.arguments[0].elements : [n.arguments[0]]) matching(p)
-      if (ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n)) {
-        const s = symbol(n)
-        if (s && s.flags & ts.SymbolFlags.ValueModule && !ts.isModuleDeclaration(n.parent) && !ts.isNamespaceExport(n.parent)) whole.add(s)
-      }
+      if (!ts.isIdentifier(n) || ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n) return
+      const s = symbol(n)
+      if (s && s.flags & ts.SymbolFlags.ValueModule && !ts.isModuleDeclaration(n.parent) && !ts.isNamespaceExport(n.parent)) open(s, null, n)
     })
   }
   const exportsOf = (s, seen = new Set()) => {
@@ -201,13 +253,24 @@ export function projectSymbols(shared, client, contract, schema) {
   }
   const tracked = flow.verify(report, analyze)
   for (const source of sources) openModules(source)
-  for (const target of whole)
-    for (const [, value] of exportsOf(target))
-      if (tracked.has(value)) report('Unresolved IPC payload (function also reachable through a whole-module import). Import it by name.', tracked.get(value), [])
+  const at = node => {
+    const file = node.getSourceFile()
+    return file.fileName.split('/').pop() + ':' + (file.getLineAndCharacterOfPosition(node.getStart()).line + 1)
+  }
+  for (const [target, loads] of whole)
+    for (const [name, value] of exportsOf(target)) {
+      const load = tracked.has(value) && loads.find(l => !l.names || l.names.includes(name))
+      if (load) report('Unresolved IPC payload (function also reachable through a whole-module import). ' + name + ' at ' + at(tracked.get(value)) +
+        ' is rewritten for IPC data, and ' + at(load.node) + ' loads its module without a checked reference. Read it as (await import(...)).' + name +
+        ' or move it to a module that is imported by name.', tracked.get(value), [load.node])
+    }
   return {
     // Files that the program does not contain cannot be checked. Name the
     // exports of a module that they must not use.
-    has: id => program.getSourceFile(id) !== undefined,
+    has: id => sources.includes(program.getSourceFile(id)),
+    // Vite and TypeScript have to agree on the module that a specifier names.
+    target: node => checker.getSymbolAtLocation(node)?.declarations?.find(ts.isSourceFile)?.fileName,
+    matching: matches => sources.map(s => s.fileName).filter(name => matches(name.replaceAll('\\', '/'))),
     exposed(id) {
       const target = program.getSourceFile(id)
       return new Set(target ? exportsOf(moduleOf(target)).filter(([, value]) => tracked.has(value) || value === backend || events.has(value)).map(([name]) => name) : [])
@@ -216,7 +279,7 @@ export function projectSymbols(shared, client, contract, schema) {
       const source = program.getSourceFile(id)
       if (!source) return
       const involved = edits.has(source) || errors.has(source) || source === owner || participants.has(source) || [...explicit].some(n => n.getSourceFile() === source)
-      if (source.text !== code) {
+      if (source.text !== code.replace(/^\uFEFF/, '')) {
         if (involved) throw new Error('Unresolved IPC payload (source changed before IPC transform): ' + id)
         return
       }

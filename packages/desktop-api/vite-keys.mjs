@@ -10,6 +10,8 @@ export const typeOnly = n => ts.isTypeNode(n) && !ts.isExpressionWithTypeArgumen
 // were already rewritten for a payload and would read undefined here.
 const LOCAL = {}
 LOCAL.items = LOCAL
+// Another property of the same object. It has its own trace.
+const OTHER = { type: 'other' }
 
 // This module runs only in the build process. Flow starts at a resolved IPC
 // call or subscription, never at a property spelling or a structurally similar type.
@@ -19,17 +21,24 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
   const calls = [], rewritten = new Map(), fields = new Map()
   let origin, touches = 0, quiet = false
   const stop = new Error()
-  const affected = new Map(), decisions = new Map(), carriers = new Map(), plain = [], tracked = new Map()
+  const affected = new Map(), decisions = new Map(), carriers = new Map(), raws = new Map(), plain = [], tracked = new Map()
   const note = key => {
     if (!affected.has(key)) affected.set(key, new Set())
     affected.get(key).add(origin)
   }
-  function fail(node, reason = 'dynamic or escaping value', report = error) {
+  const hints = {
+    'function also used outside this IPC flow': 'Use a separate function for data that does not come from this IPC flow.',
+    'conflicting wire keys': 'This access also receives data without these wire keys. Use separate functions or event helpers.',
+    'request shared with non-IPC code': 'Build the request in its own literal.'
+  }
+  const place = node => {
+    const file = node.getSourceFile(), at = file.getLineAndCharacterOfPosition(node.getStart())
+    return file.fileName.split('/').pop() + ':' + (at.line + 1) + ':' + (at.character + 1)
+  }
+  function fail(node, reason = 'dynamic or escaping value', report = error, other) {
     if (quiet && reason !== 'conflicting wire keys') throw stop
-    const path = node.getSourceFile()
-    const at = path.getLineAndCharacterOfPosition(node.getStart())
-    report('Unresolved IPC payload (' + reason + '). ' + path.fileName.split('/').pop() +
-      ':' + (at.line + 1) + ':' + (at.character + 1) + '. Use a static property, a literal request or an explicit wire transport.',
+    report('Unresolved IPC payload (' + reason + '). ' + place(node) + '. ' + (other ? 'Other use: ' + place(other) + '. ' : '') +
+      (hints[reason] ?? 'Use a static property, a literal request or an explicit wire transport.'),
       node, new Set([...(affected.get(node) ?? []), origin].filter(Boolean)))
   }
   const set = (node, value) => {
@@ -100,6 +109,29 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
     if (!quiet) decisions.set(node, wire)
     return [wire, value]
   }
+  // A member without wire keys can reach an access that another payload
+  // rewrote. Remember it with its call context and trace it at the end.
+  function later(node, shape, run) {
+    const s = resolve(shape)
+    if (quiet || s && (s.const !== undefined || s.enum || typeof s.type === 'string' && !['object', 'array'].includes(s.type))) return
+    if (!raws.has(node)) raws.set(node, [])
+    remember(raws.get(node), { run })
+  }
+  function remember(contexts, extra) {
+    const same = (a, b) => a.size === b.size && [...a].every(([k, v]) => b.get(k) === v)
+    if (!contexts.some(c => same(c.origins, origins) && same(c.forwarded, forwarded)))
+      contexts.push({ root: origin, origins: new Map(origins), forwarded: new Map(forwarded), ...extra })
+  }
+  function replay(contexts, analyze, run) {
+    for (const context of contexts) {
+      origin = context.root
+      for (const [fn, site] of context.origins) origins.set(fn, site)
+      for (const [handler, target] of context.forwarded) forwarded.set(handler, target)
+      analyze(() => guard(() => (run ?? context.run)()))
+      origins.clear()
+      forwarded.clear()
+    }
+  }
   // One unsupported use of application data must not hide its other uses.
   function guard(run) {
     if (!quiet) return run()
@@ -119,7 +151,7 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
     for (const name of combined) seen.add(name)
   }
   function input(node, shape, seen = new Set()) {
-    if (!contains(shape)) return
+    if (!contains(shape)) return node && later(node, shape, () => input(node, LOCAL))
     if (!node) fail(origin, 'missing IPC request')
     if (unwrap(node)) return input(node.expression, shape, seen)
     if (absent(node)) return
@@ -178,7 +210,7 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
       for (const item of node.elements) ts.isSpreadElement(item) ? input(item.expression, shape) : input(item, s.items)
       return
     }
-    if (!ts.isObjectLiteralExpression(node) || s.items) fail(node, 'non-literal request')
+    if (!ts.isObjectLiteralExpression(node) || s.items && s !== LOCAL) fail(node, 'non-literal request')
     if (s.oneOf) {
       const variants = s.oneOf.filter(t => Object.entries(t.properties).every(([name, v]) => {
         if (!Object.hasOwn(v, 'const')) return true
@@ -192,6 +224,14 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
       }))
       if (variants.length !== 1) fail(node, 'unknown discriminator')
       return input(node, variants[0], seen)
+    }
+    if (s === LOCAL) {
+      for (const p of node.properties) guard(() => {
+        if (ts.isSpreadAssignment(p)) return input(p.expression, LOCAL)
+        member(s, key(p.name), p.name)
+        input(p.initializer ?? p.name, LOCAL)
+      })
+      return
     }
     for (const p of node.properties) {
       if (ts.isSpreadAssignment(p)) {
@@ -213,36 +253,36 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
   }
   function bind(name, shape, mode) { guard(() => bindTo(name, shape, mode)) }
   function bindTo(name, shape, mode) {
-    if (!contains(shape)) return
+    if (!contains(shape)) return later(name, shape, () => bind(name, LOCAL, mode))
     if (!mode && ts.isArrayBindingPattern(name) && resolve(shape).items) {
-      for (const p of name.elements) {
-        if (ts.isOmittedExpression(p)) continue
-        if (p.initializer) fail(p, 'default DTO')
+      for (const p of name.elements) guard(() => {
+        if (ts.isOmittedExpression(p)) return
+        if (p.initializer && shape !== LOCAL) fail(p, 'default DTO')
         bind(p.name, p.dotDotDotToken ? shape : resolve(shape).items)
-      }
+      })
       return
     }
     if (ts.isObjectBindingPattern(name) && !mode) {
       const removed = new Set()
-      for (const p of name.elements) {
+      for (const p of name.elements) guard(() => {
         if (p.dotDotDotToken) {
           const s = resolve(shape)
           if (s === LOCAL) {
             bind(p.name, LOCAL)
-            continue
+            return
           }
           if (!s.properties || s.oneOf) fail(p, 'ambiguous rest binding')
           bind(p.name, { carrier: s.carrier, additionalProperties: s.additionalProperties, properties: Object.fromEntries(Object.entries(s.properties).filter(([k]) => !removed.has(k))) })
-          continue
+          return
         }
         const prop = p.propertyName ?? p.name
         const logical = key(prop)
         const [wire, child] = member(shape, logical, prop)
         removed.add(wire)
         if (logical !== wire) set(prop, JSON.stringify(wire) + (p.propertyName ? '' : ': ' + logical))
-        if (p.initializer && contains(child)) fail(p, 'default DTO')
+        if (p.initializer && child !== LOCAL && contains(child)) fail(p, 'default DTO')
         bind(p.name, child)
-      }
+      })
       return
     }
     if (!ts.isIdentifier(name) || !symbol(name)) fail(name)
@@ -250,7 +290,7 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
     for (const use of uses.get(symbol(name)) ?? []) output(use, shape, mode)
   }
   const active = new Set(), consumers = new Map(), requestUses = new Set()
-  const forwarded = new Map(), origins = new Map(), delivered = new Set()
+  const forwarded = new Map(), origins = new Map(), delivered = new Set(), walking = new Map()
   const returns = new Map()
   function returnValues(fn) {
     if (returns.has(fn)) return returns.get(fn)
@@ -272,7 +312,10 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
     if (!d.name || !ts.isIdentifier(d.name) || !ts.isVariableDeclaration(d) && !ts.isFunctionDeclaration(d)) fail(fn, 'untracked callback')
     if (!sources && exported(d)) fail(fn, 'untracked function export')
     if (!quiet) tracked.set(symbol(d.name), d.name)
-    return uses.get(symbol(d.name)) ?? []
+    const refs = uses.get(symbol(d.name)) ?? []
+    const named = refs.filter(ref => ts.isExportSpecifier(ref.parent) || ts.isExportAssignment(ref.parent))
+    if (!sources && named.length) fail(fn, 'untracked function export')
+    return named.length ? refs.filter(ref => !named.includes(ref)) : refs
   }
   function incoming(fn, index, site) {
     if (quiet || !site || site === fn) return
@@ -291,15 +334,15 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
           const call = use.parent
           if (index >= 0 && ts.isCallExpression(call) && call.expression === use &&
               call.arguments[index]?.kind === ts.SyntaxKind.NullKeyword) continue
-          for (const site of sites) fail(site, 'function also used outside this IPC flow', report)
-          fail(fn, 'function also used outside this IPC flow', report)
+          for (const site of sites) fail(site, 'function also used outside this IPC flow', report, use)
+          fail(fn, 'function also used outside this IPC flow', report, use)
           break
         }
       }
     }
     for (const use of requestUses)
       for (const ref of uses.get(symbol(use)) ?? [])
-        if (!requestUses.has(ref)) fail(use, 'request shared with non-IPC code', report)
+        if (!requestUses.has(ref)) fail(use, 'request shared with non-IPC code', report, ref)
     // Follow the application data next to a payload in the same object, and
     // events without wire keys that pass through the same shared helper.
     quiet = true
@@ -308,17 +351,11 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
         const value = prop.initializer ?? prop.name
         if (properties.has(prop) || absent(value) || ts.isLiteralExpression(value) || ts.isTemplateExpression(value) ||
             [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword].includes(value.kind)) continue
-        const shape = { carrier: true, properties: Object.fromEntries(literal.properties.map(p => [key(p.name), p === prop ? LOCAL : {}])) }
-        for (const context of contexts) {
-          origin = context.root
-          for (const [fn, site] of context.origins) origins.set(fn, site)
-          for (const [handler, target] of context.forwarded) forwarded.set(handler, target)
-          analyze(() => output(literal, shape))
-          origins.clear()
-          forwarded.clear()
-        }
+        const shape = { carrier: true, properties: Object.fromEntries(literal.properties.map(p => [key(p.name), p === prop ? LOCAL : OTHER])) }
+        replay(contexts, analyze, () => output(literal, shape))
       }
     }
+    for (const contexts of raws.values()) replay(contexts, analyze)
     for (const { call, wrapper } of plain) {
       origin = call
       analyze(() => guard(() => subscribe(call, LOCAL, wrapper)))
@@ -349,9 +386,14 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
   function parameter(fn, index, shape, mode, caller) {
     const param = parametersOf(fn)[index]
     if (!param || param.dotDotDotToken || param.initializer) fail(fn, 'callback parameters')
-    if (active.has(param)) fail(param, 'recursive DTO flow')
+    if (active.has(param)) {
+      if (mode || walking.get(param) !== resolve(shape)) fail(param, 'recursive DTO flow')
+      touches++
+      return
+    }
     if (hasArguments(fn)) fail(fn, 'untracked arguments object')
     active.add(param)
+    walking.set(param, resolve(shape))
     origins.set(fn, caller)
     try { bind(param.name, shape, mode) } finally {
       active.delete(param)
@@ -428,7 +470,7 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
   }
   function output(node, shape, mode) { guard(() => outputTo(node, shape, mode)) }
   function outputTo(node, shape, mode) {
-    if (!contains(shape)) return
+    if (!contains(shape)) return later(node, shape, () => output(node, LOCAL, mode))
     const p = node.parent
     if (unwrap(p)) return output(p, shape, mode)
     if (ts.isVariableDeclaration(p) && p.initializer === node) {
@@ -446,15 +488,13 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
           fail(prop, 'ambiguous carrier')
         const name = key(prop.name)
         if (Object.hasOwn(properties, name) || name === '__proto__') fail(prop, 'ambiguous carrier')
-        properties[name] = prop === p ? shape : {}
+        properties[name] = prop === p ? shape : OTHER
       }
       if (!quiet) {
         if (!carriers.has(p.parent)) carriers.set(p.parent, { properties: new Set(), contexts: [] })
         const { properties: known, contexts } = carriers.get(p.parent)
         known.add(p)
-        const same = (a, b) => a.size === b.size && [...a].every(([k, v]) => b.get(k) === v)
-        if (!contexts.some(c => same(c.origins, origins) && same(c.forwarded, forwarded)))
-          contexts.push({ root: origin, origins: new Map(origins), forwarded: new Map(forwarded) })
+        remember(contexts)
       }
       return output(p.parent, { carrier: true, properties })
     }
@@ -525,7 +565,11 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
           const values = returnValues(outer)
           // Only transparent invocation wrappers. Every successful return
           // and every use of the supplied callback must agree.
-          const invoked = values.map(r => ts.isAwaitExpression(r) ? r.expression : r)
+          const invoked = values.map(r => {
+            const d = ts.isIdentifier(r) ? symbol(r)?.valueDeclaration : undefined
+            const value = d && ts.isVariableDeclaration(d) && d.parent.flags & ts.NodeFlags.Const && uses.get(symbol(r))?.length === 1 ? d.initializer : r
+            return value && ts.isAwaitExpression(value) ? value.expression : value
+          })
           if (calls.length && calls.length === values.length &&
               calls.every(ref => ts.isCallExpression(ref.parent) && ref.parent.expression === ref && invoked.includes(ref.parent))) {
             return output(fn.parent, shape, mode === 'promise' || async ||
@@ -600,6 +644,10 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
         callback(p.parent.arguments[0], resolve(shape).items)
         return output(p.parent, p.name.text === 'filter' ? shape : resolve(shape).items)
       }
+      if (!mode && resolve(shape).items && ['slice', 'reverse', 'toReversed'].includes(p.name.text)) return output(p.parent, shape)
+      if (!mode && resolve(shape).items && p.name.text === 'at') return output(p.parent, resolve(shape).items)
+      if (!mode && shape !== LOCAL && resolve(shape).items && ['reduce', 'reduceRight', 'concat', 'splice', 'toSpliced', 'push', 'join', 'includes', 'indexOf', 'keys', 'values', 'with'].includes(p.name.text))
+        fail(p.name, 'unsupported array method ' + p.name.text)
       if (!mode && resolve(shape).items && ['map', 'forEach', 'some', 'every', 'flatMap'].includes(p.name.text))
         return callback(p.parent.arguments[0], resolve(shape).items)
     }
@@ -631,7 +679,7 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
       return output(p, child)
     }
     if (ts.isPropertyAccessExpression(p) && p.expression === node) {
-      if (s.items && p.name.text === 'length') return
+      if (s.items && s !== LOCAL && p.name.text === 'length') return
       const [wire, child] = member(s, p.name.text, p.name)
       if (wire !== p.name.text) {
         if (ts.isJsxOpeningLikeElement(p.parent) || ts.isJsxClosingElement(p.parent)) fail(p)

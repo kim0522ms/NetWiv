@@ -57,11 +57,16 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
       if (!Object.hasOwn(s.properties, name)) fail(node, 'unknown carrier property')
       return [name, s.properties[name]]
     }
-    const matches = (s.oneOf ?? [s]).flatMap(t => Object.entries(t.properties ?? {})
+    const variants = s.oneOf ?? [s]
+    let matches = variants.flatMap(t => Object.entries(t.properties ?? {})
       .filter(([wire]) => wire === name || Object.hasOwn(keys, wire) && keys[wire] === name))
     if (!matches.length) {
-      if (!s.properties && s.additionalProperties) return [name, s.additionalProperties]
-      fail(node, 'unknown property ' + name)
+      // Dictionaries, extension data and skipped members keep their names. The
+      // serializer would silently drop a misspelled member of an open contract.
+      if (variants.some(t => Object.keys(t.properties ?? {}).some(wire => Object.hasOwn(keys, wire) &&
+          keys[wire].toLowerCase() === name.toLowerCase()))) fail(node, 'property ' + name + ' differs only by case')
+      matches = variants.filter(t => t.additionalProperties).map(t => [name, t.additionalProperties])
+      if (!matches.length) fail(node, 'unknown property ' + name)
     }
     const [wire, value] = matches[0]
     if (matches.some(([k, v]) => k !== wire || JSON.stringify(v) !== JSON.stringify(value) && (contains(v) || contains(value))))
@@ -193,7 +198,7 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
         if (p.dotDotDotToken) {
           const s = resolve(shape)
           if (!s.properties || s.oneOf) fail(p, 'ambiguous rest binding')
-          bind(p.name, { carrier: s.carrier, properties: Object.fromEntries(Object.entries(s.properties).filter(([k]) => !removed.has(k))) })
+          bind(p.name, { carrier: s.carrier, additionalProperties: s.additionalProperties, properties: Object.fromEntries(Object.entries(s.properties).filter(([k]) => !removed.has(k))) })
           continue
         }
         const prop = p.propertyName ?? p.name
@@ -273,10 +278,11 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
   function hasArguments(fn) {
     function visit(n) {
       if (ts.isFunctionLike(n) && !ts.isArrowFunction(n)) return false
-      if (ts.isIdentifier(n) && n.text === 'arguments' && n.parent.name !== n) return true
+      // The name of a shorthand property is also a reference.
+      if (ts.isIdentifier(n) && n.text === 'arguments' && (n.parent.name !== n || ts.isShorthandPropertyAssignment(n.parent))) return true
       return ts.forEachChild(n, visit)
     }
-    return visit(fn.body)
+    return fn.parameters.some(visit) || visit(fn.body)
   }
   function parameter(fn, index, shape, mode, caller) {
     const param = fn.parameters[index]

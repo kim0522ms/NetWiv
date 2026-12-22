@@ -252,8 +252,15 @@ test('v2 project follows module aliases, helper functions, shared requests and n
   await assert.rejects(run('entry'), /duplicate property/)
   start(entry + '\napi.OTHER(search)')
   await assert.rejects(run('entry'), /conflicting wire keys/)
-  start(entry + '\nfunction leak(x){save(arguments);return x.title} leak(first)')
-  await assert.rejects(run('entry'), /untracked arguments/)
+  for (const leak of ['function leak(x){save(arguments);return x.title}', 'function leak(x){save({arguments});return x.title}',
+    'function leak(x){const f=()=>save({arguments});f();return x.title}', 'function leak(x,y=arguments){save(y);return x.title}',
+    'function leak(x,{y}={arguments}){save(y);return x.title}', 'const leak=function(x){save([...arguments]);return x.title}']) {
+    start(entry + '\n' + leak + '\nleak(first)')
+    await assert.rejects(run('entry'), /untracked arguments/, leak)
+  }
+  // Property names and the arguments object of a nested function are unrelated.
+  start(entry + '\nfunction keep(x){save({arguments:1}, local.arguments, function(){return arguments});return x.title} keep(first)')
+  assert.match((await run('entry')).code, /return x\["wire-name"\]/)
   start(entry + '\nread({title:"plain"})')
   await assert.rejects(run('convert'), /outside this IPC flow/)
   start(entry + `
@@ -320,4 +327,52 @@ test('v2 project follows solution-style tsconfig references to the shared client
     assert.match(await run('convert'), /hit\["wire-name"\]/)
     assert.doesNotMatch(await run('entry'), /READ/)
   })
+})
+
+test('v2 keeps undeclared members of open DTOs while transforming declared nested members', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'ipc-open-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const hash = text => createHash('sha256').update('ipc-v1\n' + text).digest('hex')
+  const logicalKeys = { 'w-title': 'title', 'w-count': 'count' }
+  const child = { properties: { 'w-title': {} }, additionalProperties: false }
+  const open = { properties: { child }, additionalProperties: {} }
+  const skip = { properties: { 'w-count': {}, child }, additionalProperties: {} }
+  const union = { oneOf: [{ properties: { kind: { const: 'a' }, child }, additionalProperties: false },
+    { properties: { kind: { const: 'b' } }, additionalProperties: {} }] }
+  const schema = JSON.stringify({ 'x-netwiv-key-map': hash(JSON.stringify(logicalKeys)), definitions: {}, events: {},
+    endpoints: [{ id: 'w', kind: 'invoke', request: open, result: open }, { id: 's', kind: 'invoke', request: skip, result: child },
+      { id: 'u', kind: 'invoke', request: {}, result: union }] })
+  const file = name => join(dir, name)
+  writeFileSync(file('endpoints.ts'), 'generated')
+  writeFileSync(file('endpoints.schema.json'), schema)
+  writeFileSync(file('ipc.contract.json'), JSON.stringify({ version: 2, opaque: true, logicalKeys, arguments: {},
+    moduleHash: hash('generated'), fingerprint: hash(schema), commands: { WRITE: 'w', SKIP: 's', UNION: 'u' }, events: {}, fields: {} }))
+  const context = { addWatchFile() {}, resolve: async id => ({ id: file(id === 'backend' ? 'backend.ts' : 'endpoints.ts') }),
+    error(message) { throw new Error(message) } }
+  const plugin = netwivIpc({ contract: file('ipc.contract.json'), sharedClient: { module: file('backend.ts'), name: 'api' } })
+  plugin.buildStart.call(context)
+  const run = async code => (await plugin.transform.call(context, "import {api} from 'backend';" + code, file('app.ts'))).code
+  const code = await run(`
+    const row = await api.WRITE({child: {title: 'ok'}, extra: 42, 'other key': {title: 'raw'}})
+    sink(row.child.title, row.extra, row['other key'].title, 'extra' in row)
+    const {child: inner, extra, ...rest} = await api.WRITE({child: {title: 'ok'}})
+    sink(inner.title, extra, rest.more)
+    const result = await api.UNION({})
+    sink(result.child.title, result.extra)
+    sink((await api.SKIP({count: 1, child: {title: 'ok'}, extra: 1})).title)
+  `)
+  assert.match(code, /\{child: \{"w-title": 'ok'\}, extra: 42, 'other key': \{title: 'raw'\}\}/)
+  assert.match(code, /row\.child\["w-title"\], row\.extra, row\['other key'\]\.title, 'extra' in row/)
+  assert.match(code, /inner\["w-title"\], extra, rest\.more/)
+  assert.match(code, /result\.child\["w-title"\], result\.extra/)
+  assert.match(code, /\{"w-count": 1, child: \{"w-title": 'ok'\}, extra: 1\}/)
+  const read = "const read = hit => hit.title;"
+  for (const [bad, reason] of [
+    ["api.WRITE({child: {title: 'ok', extra: 1}})", /unknown property extra/],
+    ["api.WRITE({child: {title: 'ok'}, [name]: 1})", /dynamic property/],
+    // Unknown names are dropped by the serializer. Do not hide a misspelled declared member.
+    ["api.SKIP({Count: 1, child: {title: 'ok'}})", /differs only by case/],
+    // One property access cannot be both a transformed member and an untouched extension member.
+    [read + "read(await api.WRITE({child: {title: 'ok'}})); read(await api.SKIP({count: 1, child: {title: 'ok'}}))", /conflicting wire keys/]
+  ]) await assert.rejects(run(bad), reason, bad)
 })

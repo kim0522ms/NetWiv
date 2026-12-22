@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { netwivIpc, readIpcContract } from '../../packages/desktop-api/vite.mjs'
@@ -280,4 +280,44 @@ test('v2 project follows module aliases, helper functions, shared requests and n
   await assert.rejects(run('entry'), /untracked callback/)
   start(entry)
   assert.equal((await run('entry')).code, output)
+})
+
+test('v2 project follows solution-style tsconfig references to the shared client', async t => {
+  const hash = text => createHash('sha256').update('ipc-v1\n' + text).digest('hex')
+  const logicalKeys = { 'wire-name': 'title' }
+  const schema = JSON.stringify({ 'x-netwiv-key-map': hash(JSON.stringify(logicalKeys)), definitions: {}, events: {},
+    endpoints: [{ id: 'r', kind: 'invoke', request: { properties: {} }, result: { properties: { 'wire-name': {} } } }] })
+  const solution = path => JSON.stringify({ files: [], references: [{ path: './tsconfig.node.json' }, { path }] })
+  const app = include => JSON.stringify({ compilerOptions: { composite: true, noEmit: true }, ...include })
+  const layouts = {
+    direct: { 'tsconfig.json': app({ include: ['src'] }) },
+    referenced: { 'tsconfig.json': solution('./tsconfig.app.json'), 'tsconfig.app.json': app({ include: ['src'] }) },
+    'entry only': { 'tsconfig.json': solution('./tsconfig.app.json'), 'tsconfig.app.json': app({ files: ['src/entry.ts'] }) },
+    'nested and circular': { 'tsconfig.json': solution('./config'),
+      'config/tsconfig.json': JSON.stringify({ files: [], references: [{ path: '..' }, { path: '../tsconfig.app.json' }] }),
+      'tsconfig.app.json': app({ include: ['src'] }) }
+  }
+  const sources = {
+    backend: "import {createCommands} from './endpoints'\nexport const api=createCommands(client)",
+    convert: 'export function title(hit){return hit.title}',
+    entry: "import {api} from './backend'\nimport {title} from './convert'\nsink(title(await api.READ({})))"
+  }
+  for (const [name, files] of Object.entries(layouts)) await t.test(name, async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'ipc-references-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    for (const folder of ['src', 'config']) mkdirSync(join(dir, folder))
+    const all = { 'tsconfig.node.json': app({ files: ['vite.config.ts'] }), 'vite.config.ts': 'export default {}', ...files,
+      'src/endpoints.ts': 'generated', 'src/endpoints.schema.json': schema,
+      'src/ipc.contract.json': JSON.stringify({ version: 2, opaque: true, logicalKeys, arguments: {},
+        moduleHash: hash('generated'), fingerprint: hash(schema), commands: { READ: 'r' }, events: {}, fields: {} }) }
+    for (const [key, value] of Object.entries(sources)) all['src/' + key + '.ts'] = value
+    for (const [key, value] of Object.entries(all)) writeFileSync(join(dir, key), value)
+    const file = key => join(dir, 'src', key + '.ts')
+    const context = { addWatchFile() {}, resolve: id => ({ id: file(id.split('/').pop()) }), error(message) { throw new Error(message) } }
+    const plugin = netwivIpc({ contract: join(dir, 'src/ipc.contract.json'), sharedClient: { module: file('backend'), name: 'api' } })
+    plugin.buildStart.call(context)
+    const run = async key => (await plugin.transform.call(context, sources[key], file(key))).code
+    assert.match(await run('convert'), /hit\["wire-name"\]/)
+    assert.doesNotMatch(await run('entry'), /READ/)
+  })
 })

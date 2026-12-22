@@ -2,17 +2,35 @@ import ts from 'typescript'
 import { dirname } from 'node:path'
 import { keyTransform } from './vite-keys.mjs'
 
+// A solution-style tsconfig lists no files and delegates to its references.
+// Prefer a project that includes the client directly over one that only imports it.
+function owningProgram(root, shared) {
+  const key = ts.sys.useCaseSensitiveFileNames ? name => name : name => name.toLowerCase()
+  const projects = [], pending = [root], seen = new Set()
+  for (const file of pending) {
+    if (seen.has(key(file))) continue
+    seen.add(key(file))
+    const config = ts.readConfigFile(file, ts.sys.readFile)
+    if (config.error) throw new Error('Cannot read IPC project configuration')
+    const project = ts.parseJsonConfigFileContent(config.config, ts.sys, dirname(file))
+    projects.push(project)
+    for (const reference of project.projectReferences ?? []) pending.push(ts.resolveProjectReferencePath(reference))
+  }
+  const includes = project => project.fileNames.some(name => key(name) === key(shared))
+  for (const { options, fileNames } of [...projects.filter(includes), ...projects.filter(p => !includes(p))]) {
+    const program = ts.createProgram(fileNames, { ...options, noEmit: true, types: [] })
+    if (program.getSourceFile(shared)) return program
+  }
+}
+
 // Analyze the application's source graph once, before Vite can request a
 // consumer ahead of its producer. Never resolve application code by executing it.
 export function projectSymbols(shared, client, contract, schema) {
   const file = ts.findConfigFile(dirname(shared), ts.sys.fileExists)
   if (!file) return
-  const config = ts.readConfigFile(file, ts.sys.readFile)
-  if (config.error) throw new Error('Cannot read IPC project configuration')
-  const { options, fileNames } = ts.parseJsonConfigFileContent(config.config, ts.sys, dirname(file))
-  const program = ts.createProgram(fileNames, { ...options, noEmit: true, types: [] })
+  const program = owningProgram(file, shared)
+  if (!program) return
   const owner = program.getSourceFile(shared)
-  if (!owner) return
   const checker = program.getTypeChecker()
   const sources = program.getSourceFiles().filter(s => !s.isDeclarationFile && !program.isSourceFileFromExternalLibrary(s))
   const uses = new Map(), edits = new Map(), errors = new Map(), entries = [], fieldAccesses = [], explicit = new Set()

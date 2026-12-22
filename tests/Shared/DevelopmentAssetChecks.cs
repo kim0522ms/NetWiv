@@ -168,42 +168,42 @@ internal sealed class SyntheticPageServer : IAsyncDisposable
     internal SyntheticPageServer() { listener.Start(); Url = new Uri("http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port + "/synthetic"); work = RunAsync(); }
     private async Task RunAsync()
     {
+        var peers = new List<Task>();
+        try { while (true) peers.Add(ServeAsync(await listener.AcceptTcpClientAsync(stop.Token))); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (SocketException) when (stop.IsCancellationRequested) { }
+        await Task.WhenAll(peers);
+    }
+    // Chromium may open a spare connection or cancel its favicon request. Neither may delay the page navigation,
+    // so every peer has its own reader and an idle one simply waits for the end of the server.
+    private async Task ServeAsync(TcpClient client)
+    {
+        using var peer = client;
         try
         {
-            while (!stop.IsCancellationRequested)
+            var stream = peer.GetStream();
+            var buffer = new byte[8192];
+            var length = 0;
+            while (length < buffer.Length)
             {
-                using var peer = await listener.AcceptTcpClientAsync(stop.Token);
-                // Chromium may open a spare connection or cancel its favicon request.
-                // A closed peer must not terminate the listener for the page navigation.
-                try
+                var read = await stream.ReadAsync(buffer.AsMemory(length), stop.Token);
+                if (read == 0) break;
+                length += read;
+                if (buffer.AsSpan(0, length).IndexOf("\r\n\r\n"u8) < 0) continue;
+                if (buffer.AsSpan(0, length).StartsWith("GET /hold "u8))
                 {
-                    using var request = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-                    request.CancelAfter(TimeSpan.FromSeconds(2));
-                    var stream = peer.GetStream();
-                    var buffer = new byte[8192];
-                    var length = 0;
-                    while (length < buffer.Length)
-                    {
-                        var read = await stream.ReadAsync(buffer.AsMemory(length), request.Token);
-                        if (read == 0) break;
-                        length += read;
-                        if (buffer.AsSpan(0, length).IndexOf("\r\n\r\n"u8) < 0) continue;
-                        if (buffer.AsSpan(0, length).StartsWith("GET /hold "u8))
-                        {
-                            Held.TrySetResult();
-                            await Release.Task.WaitAsync(stop.Token);
-                        }
-                        const string body = "<!doctype html><meta charset=utf-8><title>Synthetic</title><body>fixture";
-                        var reply = $"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}";
-                        await stream.WriteAsync(Encoding.ASCII.GetBytes(reply), request.Token);
-                        break;
-                    }
+                    Held.TrySetResult();
+                    await Release.Task.WaitAsync(stop.Token);
                 }
-                catch (IOException error) when (error.InnerException is SocketException) { }
-                catch (OperationCanceledException) when (!stop.IsCancellationRequested) { }
+                const string body = "<!doctype html><meta charset=utf-8><title>Synthetic</title><body>fixture";
+                var reply = $"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}";
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(reply), stop.Token);
+                break;
             }
         }
-        catch (OperationCanceledException) { }
+        catch (IOException error) when (error.InnerException is SocketException) { }
+        catch (SocketException) when (stop.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     }
-    public async ValueTask DisposeAsync() { stop.Cancel(); listener.Stop(); try { await work; } catch (SocketException) when (stop.IsCancellationRequested) { } stop.Dispose(); }
+    public async ValueTask DisposeAsync() { stop.Cancel(); listener.Stop(); await work; stop.Dispose(); }
 }

@@ -1398,6 +1398,8 @@ internal sealed class LoopbackServer : IAsyncDisposable
             }
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        // Windows can report the canceled accept as an aborted operation.
+        catch (SocketException) when (stop.IsCancellationRequested) { }
     }
     private async Task ServeAsync(TcpClient client)
     {
@@ -1417,6 +1419,7 @@ internal sealed class LoopbackServer : IAsyncDisposable
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
             catch (IOException) when (stop.IsCancellationRequested) { }
+            catch (SocketException) when (stop.IsCancellationRequested) { }
         }
     }
     public async ValueTask DisposeAsync()

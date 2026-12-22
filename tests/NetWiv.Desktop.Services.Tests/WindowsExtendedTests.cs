@@ -105,7 +105,7 @@ internal static partial class WindowsExtendedTests
         }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        Check.That(thread.Join(TimeSpan.FromSeconds(20)), "Native dialog cancellation must complete within the test timeout.");
+        Check.That(thread.Join(Observation.Limit * 3), "Native dialog cancellation must complete within the test timeout.");
         if (failure is not null) throw new InvalidOperationException("Native dialog scenario failed.", failure);
     }
 
@@ -130,7 +130,7 @@ internal static partial class WindowsExtendedTests
                 using var parent = new DialogParent();
                 var title = "NetWiv owned parent lifetime " + Guid.NewGuid().ToString("N");
                 using var automation = new DialogAutomation(title, 0, message, parent.Dispose);
-                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                using var deadline = new CancellationTokenSource(Observation.Limit);
                 Task operation = message
                     ? services.ShowMessageDialogAsync(new MessageDialogOptions { Title = title, Message = "Owned parent lifetime fixture." }, parent, deadline.Token).AsTask()
                     : services.ShowFileDialogAsync(new FileDialogOptions { Title = title, InitialDirectory = directory.FullName }, parent, deadline.Token).AsTask();
@@ -143,7 +143,7 @@ internal static partial class WindowsExtendedTests
             {
                 Console.WriteLine("Dialog cancellation: owned validation prompt");
                 var title = "NetWiv owned invalid folder " + Guid.NewGuid().ToString("N");
-                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                using var deadline = new CancellationTokenSource(Observation.Limit);
                 using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
                 using var automation = new DialogAutomation(title, 1, false, onOwnedPrompt: cancellation.Cancel);
                 var operation = services.ShowFileDialogAsync(new FileDialogOptions
@@ -220,7 +220,7 @@ internal static partial class WindowsExtendedTests
             Console.WriteLine("Dialog acceptance: " + kind);
             var title = "NetWiv owned dialog " + Guid.NewGuid().ToString("N");
             using var automation = new DialogAutomation(title, 1, false, selectAllFolders: kind == FileDialogKind.OpenFolders);
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var deadline = new CancellationTokenSource(Observation.Limit);
             var operation = services.ShowFileDialogAsync(new FileDialogOptions
             {
                 Kind = kind, Title = title, InitialDirectory = directory,
@@ -261,7 +261,7 @@ internal static partial class WindowsExtendedTests
             Console.WriteLine("Dialog acceptance: TaskDialog " + expected);
             var title = "NetWiv owned alert " + Guid.NewGuid().ToString("N");
             using var automation = new DialogAutomation(title, nativeButton, true);
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var deadline = new CancellationTokenSource(Observation.Limit);
             var operation = services.ShowMessageDialogAsync(new MessageDialogOptions
             {
                 Title = title, Message = "Owned synthetic message fixture.", Buttons = buttons,
@@ -279,7 +279,7 @@ internal static partial class WindowsExtendedTests
         {
             var title = "NetWiv owned dismissed dialog " + Guid.NewGuid().ToString("N");
             using var automation = new DialogAutomation(title, 2, false);
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var deadline = new CancellationTokenSource(Observation.Limit);
             var operation = services.ShowFileDialogAsync(new FileDialogOptions { Title = title, InitialDirectory = directory }, cancellationToken: deadline.Token).AsTask();
             dispatcher.Until(operation);
             automation.ThrowIfFailed();
@@ -323,7 +323,7 @@ internal static partial class WindowsExtendedTests
             while (!task.IsCompleted)
             {
                 if (queue.TryDequeue(out var action)) action();
-                else if (WaitHandle.WaitAny(signals, TimeSpan.FromSeconds(30)) == WaitHandle.WaitTimeout)
+                else if (WaitHandle.WaitAny(signals, Observation.Limit) == WaitHandle.WaitTimeout)
                     throw new TimeoutException("Native modal operation did not signal completion.");
             }
         }

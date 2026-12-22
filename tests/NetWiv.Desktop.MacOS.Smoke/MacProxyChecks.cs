@@ -28,7 +28,7 @@ internal static class MacProxyChecks
         {
             foreach (var scheme in new[] { "http", "socks5", "https" })
             {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                using var timeout = new CancellationTokenSource(Observation.Limit);
                 using var listener = new TcpListener(IPAddress.Loopback, 0);
                 listener.Start();
                 var token = timeout.Token;

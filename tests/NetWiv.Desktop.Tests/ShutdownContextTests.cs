@@ -71,7 +71,7 @@ internal static class ShutdownContextTests
             application.Run(async session =>
             {
                 await session.CreateWindowAsync(new());
-                var receipt = await acknowledged.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                var receipt = await acknowledged.Task.Observed();
                 ExpandedTests.Check(receipt == "received", "Native endpoint acknowledgement was lost.");
                 await session.StopAsync();
             });
@@ -105,7 +105,7 @@ internal sealed class NativeContextBackend : IDesktopBackend, IDisposable
             context.Start(dispatcher, Fixture.Local);
             while (!stopped)
             {
-                if (continuations.IsEmpty && !signal.WaitOne(TimeSpan.FromSeconds(30))) throw new TimeoutException("No native callback or UI wake.");
+                if (continuations.IsEmpty && !signal.WaitOne(Observation.Limit)) throw new TimeoutException("No native callback or UI wake.");
                 using var nativeScope = UiExecutionContext.Suppress();
                 if (requested && !stopping) _ = StopNativeAsync();
                 dispatcher.Drain();

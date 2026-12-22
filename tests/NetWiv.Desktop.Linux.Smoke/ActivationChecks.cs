@@ -42,17 +42,17 @@ internal static class ActivationChecks
                 {
                     try
                     {
-                        await session.WaitForStartupAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                        await session.WaitForStartupAsync().Observed();
                         var first = await session.CreateWindowAsync(new WindowOptions { Id = "resident-first", Width = 240, Height = 120 }, new WebViewOptions { Source = new Uri("about:blank") });
                         await first.CloseAsync();
                         if (session.State != DesktopSessionState.Running || session.Windows.Count != 0) throw new InvalidOperationException("Closing the resident app's last window stopped its native loop.");
-                        await ForwardAsync(identity, directory, []); await reopened.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        await ForwardAsync(identity, directory, []); await reopened.Task.Observed();
                         var recreated = await session.CreateWindowAsync(new WindowOptions { Id = "resident-recreated", Width = 240, Height = 120 }, new WebViewOptions { Source = new Uri("about:blank") });
                         await recreated.SetTitleAsync("Reopened synthetic native window"); await recreated.CloseAsync();
                         var file = Path.Combine(directory, "synthetic.nvtest"); await File.WriteAllTextAsync(file, "Synthetic activation");
                         var targets = new[] { "netwiv-activation://fixture/first", Path.GetFileName(file), "netwiv-activation://fixture/second" };
                         await ForwardAsync(identity, directory, targets);
-                        var urls = await opened.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        var urls = await opened.Task.Observed();
                         if (!urls.SequenceEqual(new[] { new Uri(targets[0]), new Uri(file), new Uri(targets[2]) }) || session.Windows.Count != 0)
                             throw new InvalidOperationException("Activation did not preserve one ordered URL/file batch in the resident app.");
                         await session.StopAsync();
@@ -82,7 +82,7 @@ internal static class ActivationChecks
         var start = identity.CreateStartInfo(new[] { "--synthetic-activation", directory, identity.Identifier }.Concat(targets));
         start.WorkingDirectory = directory;
         using var child = Process.Start(start) ?? throw new InvalidOperationException("The owned activation child did not start.");
-        try { await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15)); }
+        try { await child.WaitForExitAsync().Observed(); }
         catch { if (!child.HasExited) { child.Kill(entireProcessTree: true); await child.WaitForExitAsync(); } throw; }
         if (child.ExitCode != 0) throw new InvalidOperationException("The owned activation child failed.");
     }

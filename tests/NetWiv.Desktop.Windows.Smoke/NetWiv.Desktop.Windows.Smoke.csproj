@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Shared/DuplexChecks.cs" Link="DuplexChecks.cs" />
+    <Compile Include="../Shared/SlowReparentChecks.cs" Link="SlowReparentChecks.cs" />
     <Compile Include="../Shared/LargeResourceStream.cs" Link="LargeResourceStream.cs" />
     <Compile Include="../Support/TestTemporaryDirectory.cs" Link="TestTemporaryDirectory.cs" />
     <Compile Include="../Shared/DevelopmentAssetChecks.cs" Link="DevelopmentAssetChecks.cs" />

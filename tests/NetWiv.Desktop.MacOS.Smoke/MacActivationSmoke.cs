@@ -27,7 +27,7 @@ internal static class MacActivationSmoke
         {
             try
             {
-                await received.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                await received.Task.Observed();
                 Interlocked.Exchange(ref completed, 1);
             }
             catch (Exception error) { Interlocked.CompareExchange(ref failure, error, null); }

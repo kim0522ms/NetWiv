@@ -78,7 +78,7 @@ internal static partial class Program
         var remaining = new HashSet<string>(values, StringComparer.Ordinal);
         for (int index = 0; index < values.Length; index++)
         {
-            string actual = await reports.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15));
+            string actual = await reports.ReadAsync().AsTask().Observed();
             if (!remaining.Remove(actual)) throw new InvalidOperationException("Native event guest assertion: " + actual);
         }
     }

@@ -42,7 +42,7 @@ internal static partial class MenuLifetimeChecks
             return true;
         });
         var released = false;
-        for (var attempt = 0; attempt < 100 && !released; attempt++)
+        for (var waited = System.Diagnostics.Stopwatch.StartNew(); waited.Elapsed < Observation.Limit && !released;)
         {
             released = await session.Dispatcher.InvokeAsync(() => menus.TryReleaseDetached(oldItem!));
             if (!released) await Task.Delay(25);

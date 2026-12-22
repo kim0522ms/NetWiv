@@ -243,8 +243,7 @@ public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
             }).ConfigureAwait(false);
             if (needsRefresh)
             {
-                var activation = await Dispatcher.InvokeAsync(host.RefreshDocumentAsync).ConfigureAwait(false);
-                await activation.ConfigureAwait(false);
+                await RefreshReparentedAsync(() => Dispatcher.InvokeAsync(() => host.RefreshDocumentAsync(Lifetime))).ConfigureAwait(false);
             }
         }
         catch (Exception original)
@@ -264,8 +263,7 @@ public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
                         }).ConfigureAwait(false);
                         if (needsRefresh)
                         {
-                            var refresh = await Dispatcher.InvokeSystemAsync(nativeHost.RefreshDocumentAsync).ConfigureAwait(false);
-                            await refresh.ConfigureAwait(false);
+                            await RefreshReparentedAsync(() => Dispatcher.InvokeSystemAsync(() => nativeHost.RefreshDocumentAsync(Lifetime))).ConfigureAwait(false);
                         }
                     }
                     else
@@ -289,6 +287,14 @@ public sealed partial class DesktopWebView : IAsyncDisposable, IDocumentOwner
             if (invalidated) EndInputTransition();
             Child.Ownership.Release();
         }
+    }
+
+    // A busy renderer delays the handshake but does not invalidate the committed move.
+    // Closing the view, its window or the session cancels Lifetime and releases ownership.
+    private async Task RefreshReparentedAsync(Func<ValueTask<ValueTask>> refresh)
+    {
+        try { await (await refresh().ConfigureAwait(false)).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { throw new ObjectDisposedException(nameof(DesktopWebView)); }
     }
 
     public ValueTask CloseAsync() => CloseAsync(CancellationToken.None);

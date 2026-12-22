@@ -43,15 +43,15 @@ internal static partial class Program
                                 </script>
                                 """)))
                     });
-                    await ready.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                    await ready.Task.Observed();
                     var view = window.WebView;
                     var root = await Call("DOM.getDocument", "{}");
                     var node = await Call("DOM.querySelector", $$"""{"nodeId":{{root.GetProperty("root").GetProperty("nodeId")}},"selector":"#fixture"}""");
                     await Call("DOM.setFileInputFiles", $$"""{"nodeId":{{node.GetProperty("nodeId")}},"files":[{{JsonSerializer.Serialize(path, SmokeJson.Default.String)}}]}""");
-                    var actual = await view.EvaluateScriptAsync("resolveFile(document.querySelector('#fixture').files[0])").WaitAsync(TimeSpan.FromSeconds(10));
+                    var actual = await view.EvaluateScriptAsync("resolveFile(document.querySelector('#fixture').files[0])").Observed();
                     if (actual.GetString() != (grant ? path : "permission_denied"))
                         throw new InvalidOperationException("The browser file result or permission check failed.");
-                    var synthetic = await view.EvaluateScriptAsync("resolveFile(new File(['x'],'fake.txt'))").WaitAsync(TimeSpan.FromSeconds(10));
+                    var synthetic = await view.EvaluateScriptAsync("resolveFile(new File(['x'],'fake.txt'))").Observed();
                     if (synthetic.GetString() is not ("permission_denied" or "file_path_unavailable"))
                         throw new InvalidOperationException("An unbacked file resolved to a path.");
 
@@ -59,7 +59,7 @@ internal static partial class Program
                     {
                         var callback = new ProtocolReply();
                         await session.Dispatcher.InvokeAsync(() => callback.Start((WindowsWindow)view.Host, method, json));
-                        return await callback.Result.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        return await callback.Result.Task.Observed();
                     }
                 }
                 finally { await session.StopAsync(); }

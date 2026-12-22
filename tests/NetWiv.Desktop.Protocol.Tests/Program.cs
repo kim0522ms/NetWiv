@@ -116,7 +116,7 @@ static void Cancellation()
     f.Send("s", "cancel"); f.Pump.Until(() => f.Ends == 1);
     Check(disposal.CurrentCount == 1 && f.Error == "cancelled", "Cancel must be a distinct terminal.");
     f.Send("next", credits: 1, args: "5"); f.Pump.Until(() => f.Items == 2);
-    f.Activate(); Check(disposal.Wait(TimeSpan.FromSeconds(30)), "Navigation must dispose the producer.");
+    f.Activate(); Check(disposal.Wait(Observation.Limit), "Navigation must dispose the producer.");
     Check(f.Ends == 1, "Old document completion must be discarded.");
 }
 
@@ -175,14 +175,14 @@ static void RevokedReservations()
     {
         for (var index = 0; index < 32; index++) f.Send("old" + index, args: "-1");
         f.Drain();
-        Check(started.Wait(TimeSpan.FromSeconds(30)), "Stream admission did not complete.");
+        Check(started.Wait(Observation.Limit), "Stream admission did not complete.");
         Check(onOwner == 0, "Producer reads must run outside the UI owner thread.");
         f.Activate();
         f.Send("fresh", credits: 2, args: "1");
         f.Pump.Until(() => f.Ends == 1);
         Check(f.Items == 1 && f.Frames.All(frame => frame.GetProperty("id").GetString() == "fresh"),
             "New document work cannot wait on old producer reservations.");
-        release.SetResult(); Check(finished.Wait(TimeSpan.FromSeconds(30)), "Revoked handlers did not exit."); f.Drain();
+        release.SetResult(); Check(finished.Wait(Observation.Limit), "Revoked handlers did not exit."); f.Drain();
         Check(f.Items == 1 && f.Ends == 1, "Late old producers cannot emit or return a permit twice.");
     }
     finally { release.TrySetResult(); }
@@ -302,13 +302,13 @@ static void UploadRevocation()
     {
         for (var index = 0; index < 32; index++) f.Send("old" + index, "upload", args: "-1");
         f.Pump.Until(() => f.Ready == 32);
-        Check(started.Wait(TimeSpan.FromSeconds(30)), "Upload admission did not complete.");
+        Check(started.Wait(Observation.Limit), "Upload admission did not complete.");
         f.Send("over", "upload"); f.Pump.Until(() => f.Results == 1); Check(f.Error == "busy", "Upload admission must be bounded.");
         f.Activate(); f.Send("fresh", "upload"); f.Pump.Until(() => f.Ready == 33);
         f.Send("fresh", "cancel"); f.Pump.Until(() => f.Results == 2); Check(f.Error == "cancelled", "Cancellation wakes a pending body reader.");
         f.Send("empty", "upload"); f.Pump.Until(() => f.Ready == 34);
         f.Upload("empty", "0", end: true); f.Pump.Until(() => f.Results == 3);
-        release.SetResult(); Check(finished.Wait(TimeSpan.FromSeconds(30)), "Revoked handlers did not exit."); f.Drain();
+        release.SetResult(); Check(finished.Wait(Observation.Limit), "Revoked handlers did not exit."); f.Drain();
         Check(f.Results == 3, "Old uncooperative handlers cannot emit late results or leak admission slots.");
     }
     finally { release.TrySetResult(); }

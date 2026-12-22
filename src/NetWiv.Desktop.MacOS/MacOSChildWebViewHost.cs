@@ -86,7 +86,7 @@ internal sealed partial class MacOSWindowHost
             return true;
         }).AsTask());
 
-    internal async ValueTask RefreshChildDocumentAsync()
+    internal async ValueTask RefreshChildDocumentAsync(CancellationToken closing)
     {
         var refresh = await _backend.Dispatcher.InvokeSystemAsync(() =>
         {
@@ -99,7 +99,7 @@ internal sealed partial class MacOSWindowHost
             return (Owner: (TaskCompletionSource?)completion, Generation: _documentGeneration);
         }).ConfigureAwait(false);
         if (refresh.Owner is null) return;
-        await AwaitRefreshAsync(refresh.Owner.Task, Task.Delay(TimeSpan.FromSeconds(5)), async () =>
+        await AwaitRefreshAsync(refresh.Owner.Task, closing, async () =>
         {
             Interlocked.Exchange(ref abandonedRefreshGeneration, unchecked((long)refresh.Generation));
             await _backend.Dispatcher.InvokeSystemAsync(() =>
@@ -123,15 +123,14 @@ internal sealed partial class MacOSWindowHost
         }).ConfigureAwait(false);
     }
 
-    internal static async ValueTask AwaitRefreshAsync(Task completion, Task deadline, Func<ValueTask> abandon)
+    internal static async ValueTask AwaitRefreshAsync(Task completion, CancellationToken closing, Func<ValueTask> abandon)
     {
-        if (await Task.WhenAny(completion, deadline).ConfigureAwait(false) == completion)
+        try { await completion.WaitAsync(closing).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (closing.IsCancellationRequested && !completion.IsCompleted)
         {
-            await completion.ConfigureAwait(false);
-            return;
+            await abandon().ConfigureAwait(false);
+            throw;
         }
-        await abandon().ConfigureAwait(false);
-        throw new TimeoutException("The reparented WKWebView did not refresh its document identity within five seconds.");
     }
 
     private static void ValidateBounds(LogicalRect bounds)
@@ -161,7 +160,8 @@ internal sealed class MacOSChildWebViewHost(MacOSWindowHost parent, MacOSWindowH
     public ValueTask SetVisibleAsync(bool visible) => view.SetChildVisibleAsync(visible);
     public ValueTask ReparentAsync(IWindowHost parent, LogicalRect bounds) => parent is MacOSWindowHost target
         ? view.MoveChildAsync(this, target, bounds) : throw new ArgumentException("A WK child requires a macOS parent.", nameof(parent));
-    public ValueTask RefreshDocumentAsync() => view.RefreshChildDocumentAsync();
+    public ValueTask RefreshDocumentAsync() => view.RefreshChildDocumentAsync(CancellationToken.None);
+    public ValueTask RefreshDocumentAsync(CancellationToken closing) => view.RefreshChildDocumentAsync(closing);
     public ValueTask CloseAsync() => view.CloseAsync();
     internal void CloseOnUi() => view.CloseOnUi();
     public ValueTask ReloadAsync() => view.ReloadAsync();

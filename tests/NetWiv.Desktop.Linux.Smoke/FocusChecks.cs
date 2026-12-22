@@ -53,7 +53,7 @@ internal static partial class FocusChecks
             await WaitAsync(async () => (await a.GetSnapshotAsync()).Focused, "eligible initial activation");
             var primary = await session.Dispatcher.InvokeAsync(() => Primary(a));
             Require(await session.Dispatcher.InvokeAsync(() => gtk_window_get_focus(Handle(a)) == primary), "eligible initial primary browser entry");
-            await WaitAsync(async () => await EvalAsync(a, "document.title==='Synthetic focus'&&document.readyState==='complete'&&!!document.body") == "true", "entry page loaded");
+            await LoadedAsync(a);
             await EvalAsync(a, "document.body.innerHTML='<input id=first><input id=last>';true");
             await a.WebView.FocusAsync(WebViewFocusDirection.Previous);
             await WaitAsync(async () => await EvalAsync(a, "document.activeElement.id==='last'") == "true", "backward entry reaches last input");
@@ -103,12 +103,7 @@ internal static partial class FocusChecks
                     }
                     if (!options.Focusable)
                     {
-                        for (var attempt = 0; attempt < 200; attempt++)
-                        {
-                            if (await EvalAsync(b, "document.readyState==='complete'&&!!document.body") == "true") break;
-                            if (attempt == 199) throw new TimeoutException("The DOM focus fixture did not load.");
-                            await Task.Delay(10);
-                        }
+                        await LoadedAsync(b);
                         Require((await b.GetSnapshotAsync()).Enabled, "DOM request uses an enabled nonfocusable window");
                         Require(await EvalAsync(b, "document.body.innerHTML='<input id=focus>';document.getElementById('focus').focus();String(document.activeElement.id==='focus')") == "true", "actual DOM element focus request executes");
                         await PreservedAsync(a, observer);
@@ -167,6 +162,12 @@ internal static partial class FocusChecks
     }
 
     private static readonly WebViewOptions Page = new() { ResourceHandler = (_, _) => ValueTask.FromResult(new ResourceResponse(200, "text/html", "<!doctype html><title>Synthetic focus</title><body>owned focus fixture"u8.ToArray())) };
+    // The initial blank document is also complete. A script that meets the change of documents is canceled.
+    private static Task LoadedAsync(DesktopWindow window) => WaitAsync(async () =>
+    {
+        try { return await EvalAsync(window, "document.title==='Synthetic focus'&&document.readyState==='complete'&&!!document.body") == "true"; }
+        catch (OperationCanceledException) { return false; }
+    }, "page loaded");
     private static async Task<string> EvalAsync(DesktopWindow window, string script) =>
         await await window.Dispatcher.InvokeAsync(() => ((LinuxWindow)window.Host).EvaluateOnUi(script));
     private static nint Handle(DesktopWindow window) => ((INativeWindowHandle)window.Host).Handle;
@@ -187,7 +188,7 @@ internal static partial class FocusChecks
     }
     private static async Task WaitAsync(Func<Task<bool>> condition, string label)
     {
-        for (var attempt = 0; attempt < 200; attempt++) { if (await condition()) return; await Task.Delay(10); }
+        for (var waited = System.Diagnostics.Stopwatch.StartNew(); waited.Elapsed < Observation.Limit;) { if (await condition()) return; await Task.Delay(10); }
         throw new TimeoutException("GTK focus condition: " + label);
     }
     private static async Task Unsupported(Func<Task> action)

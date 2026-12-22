@@ -237,7 +237,7 @@ internal static class Program
                 var prefix = new byte[4]; BinaryPrimitives.WriteInt32LittleEndian(prefix, int.MaxValue);
                 await invalid.WriteAsync(prefix);
             }
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            using var timeout = new CancellationTokenSource(Observation.Limit);
             await using var reader = primary.Activations(timeout.Token).GetAsyncEnumerator();
             var next = reader.MoveNextAsync().AsTask();
             Assert(await RunChild(identifier, state, root) == 0);
@@ -255,6 +255,7 @@ internal static class Program
         var replacement = await SingleInstanceSession.StartOrForwardAsync(identity, new([], root), state);
         Assert(replacement.Primary is not null); await replacement.Primary!.DisposeAsync();
         await DelayedLockRelease(root);
+        if (OperatingSystem.IsWindows()) await DelayedPipeRelease(root);
         await CrashRecovery(root);
     }
 
@@ -279,6 +280,32 @@ internal static class Program
         await replacement.Primary!.DisposeAsync();
     }
 
+    private static async Task DelayedPipeRelease(string root)
+    {
+        var identity = Identity(root, "org.netwiv.delayed" + Guid.NewGuid().ToString("N"));
+        var state = Path.Combine(root, "delayed-pipe");
+        var first = await SingleInstanceSession.StartOrForwardAsync(identity, new([], root), state);
+        var name = first.Primary!.PipeName;
+        await first.Primary.DisposeAsync();
+
+        // Model a dead primary whose pipe handle outlives its file locks.
+        using var canceled = new CancellationTokenSource();
+        Task<InstanceAdmission> pending;
+        using (new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly))
+        {
+            var abandoned = SingleInstanceSession.StartOrForwardAsync(identity, new([], root), state, canceled.Token);
+            Assert(!abandoned.IsCompleted);
+            canceled.Cancel();
+            await ThrowsAsync<OperationCanceledException>(() => abandoned);
+            pending = SingleInstanceSession.StartOrForwardAsync(identity, new([], root), state);
+            Assert(!pending.IsCompleted);
+        }
+        var replacement = await pending;
+        Assert(replacement.Primary is not null && !replacement.Forwarded);
+        await replacement.Primary!.DisposeAsync();
+    }
+
     private static async Task CrashRecovery(string root)
     {
         var identifier = "org.netwiv.crashed" + Guid.NewGuid().ToString("N");
@@ -286,7 +313,7 @@ internal static class Program
         var start = ChildStartInfo(["--hold-primary", identifier, state, root]);
         start.RedirectStandardOutput = true;
         using var child = Process.Start(start)!;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var timeout = new CancellationTokenSource(Observation.Limit);
         try
         {
             Assert(await child.StandardOutput.ReadLineAsync(timeout.Token) == "primary-ready");
@@ -323,7 +350,7 @@ internal static class Program
 
     private static async Task<int> RunProcess(string[] arguments)
     {
-        using var process = Process.Start(ChildStartInfo(arguments))!; using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var process = Process.Start(ChildStartInfo(arguments))!; using var timeout = new CancellationTokenSource(Observation.Limit);
         await process.WaitForExitAsync(timeout.Token); return process.ExitCode;
     }
 
@@ -361,7 +388,7 @@ internal static class Program
         Throws<ArgumentException>(() => handler.Restart(new DesktopRestartPlan(Path.Combine(root, "another-application"), [])));
         Throws<ArgumentException>(() => handler.CreatePlan(["invalid\0argument"]));
         Assert(!reply.IsConnected);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(Observation.Limit);
         var connected = reply.WaitForConnectionAsync(timeout.Token);
         handler.Restart(plan);
         await connected;

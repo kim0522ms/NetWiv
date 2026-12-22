@@ -269,11 +269,11 @@ internal static class UpdaterTests
                 running = session;
                 if (automatic)
                 {
-                    await firstError.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                    await firstError.Task.Observed();
                     if (ready.Task.IsCompleted || server.Downloads != 0) throw new Exception("Retried before a timer tick.");
                     clock.Fire();
                 }
-                await ready.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                await ready.Task.Observed();
                 if (automatic) session.RequestStop();
                 else updater.QuitAndInstall(session);
             });

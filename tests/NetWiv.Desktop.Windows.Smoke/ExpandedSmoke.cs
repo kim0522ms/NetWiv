@@ -61,7 +61,7 @@ internal static partial class Program
                     DesktopWindow main = await session.CreateWindowAsync(new WindowOptions { Id = "feature-main", Visible = false }, FeatureOptions("primary.html", context));
                     string token = await ReadFeatureReport(reports.Reader, "token:");
                     await ReadFeatureReport(reports.Reader, "primary-ready");
-                    await leaseStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    await leaseStarted.Task.Observed();
                     IReadOnlyList<DesktopMonitor> monitors = await session.GetMonitorsAsync();
                     if (monitors.Count == 0 || !monitors.Any(monitor => monitor.Primary) || monitors.Any(monitor => monitor.Size.Width <= 0 || monitor.ScaleFactor <= 0))
                         throw new InvalidOperationException("Native monitor snapshot was invalid.");
@@ -94,7 +94,7 @@ internal static partial class Program
                     await main.NavigateAsync(new Uri(session.LocalAssetBase, "after.html"));
                     await ReadFeatureReport(reports.Reader, "old-resource-denied");
                     releaseLease.TrySetResult();
-                    await leaseRejected.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    await leaseRejected.Task.Observed();
                     if (await main.WebView.GetSupportedBrowsingDataAsync() != BrowsingDataKinds.All) throw new InvalidOperationException("WebView2 profile clearing was unavailable.");
                     await main.WebView.ClearBrowsingDataAsync(BrowsingDataKinds.All);
                     await main.WebView.EvaluateAsync(FeatureReportScript("if(localStorage.getItem('marker')!==null || document.cookie.includes('netwiv-smoke=')) throw 'data remained'; const dbs=await indexedDB.databases(); if(dbs.some(db=>db.name==='netwiv-smoke')) throw 'IndexedDB remained'; await report('data-cleared');"));
@@ -108,10 +108,11 @@ internal static partial class Program
                     await VerifyBlockingResourceCancellation(session);
                     await VerifyGrantedHtmlSandbox(session, reports.Reader);
                     await VerifyOpaqueMainFrame(session, () => Volatile.Read(ref opaqueCalls));
+                    await SlowReparentChecks.RunAsync(session);
                     await VerifyUnresponsiveReparentClose(session, reports.Reader);
                     WeakReference retired = await CreateRetiredHostAsync(session, context);
                     // Close completion and release of WebView2 callbacks are separate UI turns.
-                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                    using var deadline = new CancellationTokenSource(Observation.Limit);
                     while (retired.IsAlive)
                     {
                         if (deadline.IsCancellationRequested)
@@ -135,7 +136,7 @@ internal static partial class Program
 
     private static async Task<string> ReadFeatureReport(ChannelReader<string> reader, string expected)
     {
-        string value = await reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30));
+        string value = await reader.ReadAsync().AsTask().Observed();
         if (!value.StartsWith(expected, StringComparison.Ordinal)) throw new InvalidOperationException("Native feature guest assertion: " + value + " (expected " + expected + ")");
         return value[expected.Length..];
     }
@@ -191,10 +192,10 @@ internal static partial class Program
         });
         try
         {
-            await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            await window.CloseAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
-            await cancellationStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            await session.Dispatcher.InvokeAsync(() => true).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            await started.Task.Observed();
+            await window.CloseAsync().AsTask().Observed();
+            await cancellationStarted.Task.Observed();
+            await session.Dispatcher.InvokeAsync(() => true).AsTask().Observed();
         }
         finally { releaseCancellation.Set(); }
     }
@@ -241,7 +242,7 @@ internal static partial class Program
                     [new("Content-Security-Policy", "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; connect-src https://netwiv.localhost")]));
             }
         });
-        await attested.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await attested.Task.Observed();
         await session.Dispatcher.InvokeSystemAsync(() => true);
         if (calls() != 0 || !window.WebView.DocumentLifetime.IsCancellationRequested) throw new InvalidOperationException("An opaque main frame activated or invoked an explicitly AllowLocal endpoint.");
         await window.CloseAsync();
@@ -257,12 +258,12 @@ internal static partial class Program
         await child.EvaluateAsync("globalThis.__NETWIV_DESKTOP__.postMessage(JSON.stringify({type:'invoke',version:1,id:'busy',endpoint:'feature-report',args:'renderer-busy'}));while(true){}");
         await ReadFeatureReport(reports, "renderer-busy");
         Task moving = child.ReparentAsync(destination, new LogicalRect(0, 0, 100, 100)).AsTask();
-        using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+        using (var deadline = new CancellationTokenSource(Observation.Limit))
             while (!ReferenceEquals(child.Parent, destination) && !moving.IsCompleted) await Task.Delay(10, deadline.Token);
         if (!ReferenceEquals(child.Parent, destination)) throw new InvalidOperationException("The renderer fixture did not reach document refresh.");
-        await destination.CloseAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(8));
+        await destination.CloseAsync().AsTask().Observed();
         try { await moving; throw new InvalidOperationException("An unresponsive renderer completed document refresh."); }
-        catch (TimeoutException) { }
+        catch (ObjectDisposedException) { }
         if (!child.IsClosed) throw new InvalidOperationException("An unresponsive child prevented native close.");
         await source.CloseAsync();
     }

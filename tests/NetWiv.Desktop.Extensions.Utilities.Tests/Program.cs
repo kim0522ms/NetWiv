@@ -158,10 +158,10 @@ static async Task AssetTransport()
         throw new Exception("Unreachable");
     }, new Uri("netwiv://app/"), maximumClients: 1);
     var waiting = client.GetAsync(draining.BaseUri);
-    await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    await entered.Task.Observed();
     // The server closes a saturated connection at once. HttpClient can then report the raw socket error.
     var refused = false;
-    try { using var rejected = await client.GetAsync(draining.BaseUri).WaitAsync(TimeSpan.FromSeconds(5)); }
+    try { using var rejected = await client.GetAsync(draining.BaseUri).Observed(); }
     catch (Exception exception) when (exception is HttpRequestException or SocketException) { refused = true; }
     Check(refused, "A saturated server refuses another client.");
     Check(activeHandlers == 1, "Saturated clients must not start unbounded handler work.");
@@ -181,7 +181,7 @@ static async Task<string> RawRequest(int port, string request)
     await client.ConnectAsync(IPAddress.Loopback, port);
     await client.GetStream().WriteAsync(Encoding.ASCII.GetBytes(request));
     using var reader = new StreamReader(client.GetStream(), Encoding.ASCII);
-    return await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)) ?? "";
+    return await reader.ReadLineAsync().Observed() ?? "";
 }
 static DesktopMonitor Monitor() => new("synthetic", new(-1000, 0), new(1000, 1000), new(-1000, 100), new(1000, 800), 1, true);
 static WindowSnapshot Snapshot() => new(new(-900, 150), new(520, 440), new(500, 400), 1, WindowState.Normal, true, true, true, true, false, true);
@@ -209,7 +209,7 @@ sealed class UtilityBackend : IDesktopBackend, IWindowHost, IWebViewHost, IWindo
         context.Start(dispatcher, new Uri("https://netwiv.localhost/"));
         while (!stop)
         {
-            if (!wake.WaitOne(TimeSpan.FromSeconds(30))) throw new TimeoutException("No UI wake or stop request.");
+            if (!wake.WaitOne(Observation.Limit)) throw new TimeoutException("No UI wake or stop request.");
             dispatcher.Drain();
         }
         context.Stopping();

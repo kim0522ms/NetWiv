@@ -4,6 +4,8 @@ internal static class ActivationTests
 {
     internal static readonly (string Name, Action Run)[] Cases =
     [
+        ("a startup failure after its own stop still fails the run", FailureAfterStop),
+        ("an unrelated stop does not wait for a pending startup", StopDuringStartup),
         ("host activation waits until lifecycle and application startup return", StartupReadiness),
         ("host activation copies ordered URL batches rejects document ingress and uses ordinary admission", HostBoundary),
         ("stopping before startup readiness cancels activation without notifying application subscribers", StopBeforeReadiness),
@@ -11,6 +13,42 @@ internal static class ActivationTests
         ("native activation bounds admission and drains queued batches on shutdown", NativeBounds),
         ("native activation subscriber failures remain observable during shutdown", NativeFailure)
     ];
+
+    private static void FailureAfterStop()
+    {
+        foreach (var request in new[] { false, true })
+        {
+            using var backend = new PumpBackend();
+            using var application = DesktopApplication.CreateBuilder(backend).Build();
+            var expected = new InvalidOperationException("synthetic startup failure");
+            Exception? reported = null;
+            try
+            {
+                application.Run(async session =>
+                {
+                    if (request) session.RequestStop(); else await session.StopAsync();
+                    // The native loop is over. Give an early return from Run every chance to miss the failure.
+                    await backend.Exited.Task.Observed();
+                    await Task.Delay(100);
+                    throw expected;
+                });
+            }
+            catch (InvalidOperationException error) { reported = error.InnerException; }
+            ExpandedTests.Check(ReferenceEquals(reported, expected), "Run returned success although its startup callback failed.");
+        }
+    }
+
+    private static void StopDuringStartup()
+    {
+        using var backend = new PumpBackend();
+        using var application = DesktopApplication.CreateBuilder(backend).Build();
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        application.Run(async _ => { backend.RequestStop(); await pending.Task; });
+        ExpandedTests.Check(!pending.Task.IsCompleted && elapsed.Elapsed < TimeSpan.FromSeconds(20),
+            "Closing the application must not wait for an unfinished startup callback.");
+        pending.SetResult();
+    }
 
     private static void StartupReadiness()
     {
@@ -32,7 +70,8 @@ internal static class ActivationTests
             };
             var activation = session.DispatchActivationAsync(Array.Empty<Uri>()).AsTask();
             ExpandedTests.Check(!activation.IsCompleted && !delivered, "Activation cannot race application handler registration during startup.");
-            observer = FinishAsync(session, activation);
+            // Both waiters observe readiness through separate continuations. Stopping cancels one that has not run yet.
+            observer = FinishAsync(session, Task.WhenAll(activation, lifecycle.Wait!));
             return ValueTask.CompletedTask;
         });
         observer!.GetAwaiter().GetResult();

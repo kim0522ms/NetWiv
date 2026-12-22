@@ -10,7 +10,7 @@ internal static partial class WindowsExtendedTests
         Exception? failure = null;
         var thread = new Thread(() => { try { AboutOnSta(); } catch (Exception error) { failure = error; } }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA); thread.Start();
-        Check.That(thread.Join(TimeSpan.FromSeconds(15)), "The owned About scenarios must finish within their deadline.");
+        Check.That(thread.Join(Observation.Limit * 3), "The owned About scenarios must finish within their deadline.");
         if (failure is not null) throw new InvalidOperationException("Native About scenario failed.", failure);
     }
 
@@ -63,7 +63,7 @@ internal static partial class WindowsExtendedTests
         using (var activeParent = new DialogParent())
         {
             var manager = new WindowsDialogManager(dispatcher, activeParent.Handle);
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var deadline = new CancellationTokenSource(Observation.Limit);
             using var automation = new DialogAutomation("About " + name, 1, true);
             var operation = manager.ShowAbout(metadata, activeParent, token: deadline.Token).AsTask();
             dispatcher.Until(operation); automation.ThrowIfFailed();
@@ -86,7 +86,7 @@ internal static partial class WindowsExtendedTests
             {
                 using var started = new ManualResetEventSlim();
                 terminal = Task.Run(async () => { var completion = stopping.DisposeAsync(); started.Set(); await completion; });
-                Check.That(started.Wait(TimeSpan.FromSeconds(2)), "The pending-only fixture must close service admission before pumping its queued About.");
+                Check.That(started.Wait(Observation.Limit), "The pending-only fixture must close service admission before pumping its queued About.");
             }
             else dispatcher.Until(dispatcher.InvokeAsync(() => true).AsTask()); // Runs the owned modal request until native cancellation returns.
             Check.That(terminal is not null, "The native About must reach the owned service shutdown fixture.");
@@ -100,7 +100,7 @@ internal static partial class WindowsExtendedTests
     private static void SpinAboutCleanup(ModalDispatcher dispatcher, DesktopMenus menus, MenuRoot root)
     {
         var timeout = System.Diagnostics.Stopwatch.StartNew();
-        while (menus.GetRetainedImages(root).Count != 0 && timeout.Elapsed < TimeSpan.FromSeconds(5))
+        while (menus.GetRetainedImages(root).Count != 0 && timeout.Elapsed < Observation.Limit)
         { dispatcher.Until(dispatcher.InvokeAsync(() => true).AsTask()); Thread.Yield(); }
         Check.That(menus.GetRetainedImages(root).Count == 0, "Completed About must release its exact retained pixels on the owning UI thread.");
     }

@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.IO.Pipes;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -83,7 +84,17 @@ public sealed partial class SingleInstanceSession : IAsyncDisposable, IDesktopLi
             {
                 foreach (var server in servers) server?.Dispose();
                 foreach (var file in handles) file?.Dispose();
-                if (error is not IOException || index == locks.Length) throw;
+                if (error is not IOException) throw;
+                if (index == locks.Length)
+                {
+                    // Windows can close the pipes of an exited primary after its file locks. Wait for that instead of
+                    // failing the launch; a pipe that stays busy is still reported as such.
+                    const int pipeBusy = 231;
+                    if (!OperatingSystem.IsWindows() || (error.HResult & 0xffff) != pipeBusy) throw;
+                    try { await Task.Delay(20, timeout.Token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { ExceptionDispatchInfo.Throw(error); }
+                    continue;
+                }
             }
 
             using var client = new NamedPipeClientStream(".", names[index], PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);

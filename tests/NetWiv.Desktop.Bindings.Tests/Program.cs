@@ -205,13 +205,13 @@ Run(true, false, async (backend, _) =>
     var main = backend.Hosts["main"];
     const string endpoint = "desktop.window.cursorConfinement";
     var denied = await backend.OpenEvents(main, "{}", waitReady: false, endpoint: endpoint);
-    Check(!(await denied.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(5))).GetProperty("ok").GetBoolean() && main.Confinement is null,
+    Check(!(await denied.Terminal.Task.Observed()).GetProperty("ok").GetBoolean() && main.Confinement is null,
         "A window without the capability acquired a pointer constraint.");
     main.InteractionCapabilities |= WindowInteractionCapabilities.CursorConfinementRequest;
     var other = backend.Hosts["other"];
     other.InteractionCapabilities |= WindowInteractionCapabilities.CursorConfinementRequest;
     var forged = await backend.OpenEvents(main, "{\"windowId\":\"other\"}", waitReady: false, endpoint: endpoint);
-    Check(!(await forged.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(5))).GetProperty("ok").GetBoolean() && other.Confinement is null,
+    Check(!(await forged.Terminal.Task.Observed()).GetProperty("ok").GetBoolean() && other.Confinement is null,
         "A confinement request escaped document scope.");
     var request = await backend.OpenEvents(main, "{}", credits: 4, waitReady: false, endpoint: endpoint);
     Check((await request.Read()).GetString() == "Pending", "Missing pending state.");
@@ -220,19 +220,19 @@ Run(true, false, async (backend, _) =>
     Check((await request.Read()).GetString() == "Active", "Missing active state.");
     constraint.Release();
     Check((await request.Read()).GetString() == "Released", "Missing released state.");
-    Check((await request.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(5))).GetProperty("ok").GetBoolean() && constraint.Disposed,
+    Check((await request.Terminal.Task.Observed()).GetProperty("ok").GetBoolean() && constraint.Disposed,
         "Completion retained the constraint.");
     var pending = await backend.OpenEvents(main, "{}", credits: 1, waitReady: false, endpoint: endpoint);
     await pending.Read();
     await backend.CancelEvents(pending);
-    await main.Confinement!.Completion.WaitAsync(TimeSpan.FromSeconds(30));
+    await main.Confinement!.Completion.Observed();
     Check(main.Confinement.Disposed, "The constraint was not disposed.");
     var revoked = await backend.OpenEvents(main, "{}", waitReady: false, endpoint: endpoint);
     await revoked.Read();
     main.Confinement!.Activate();
     await revoked.Read();
     await backend.Activate("main");
-    await main.Confinement!.Completion.WaitAsync(TimeSpan.FromSeconds(30));
+    await main.Confinement!.Completion.Observed();
     Check(main.Confinement.Disposed, "The constraint was not disposed.");
 });
 Run(false, false, async (backend, _) =>
@@ -240,7 +240,7 @@ Run(false, false, async (backend, _) =>
     var main = backend.Hosts["main"];
     main.InteractionCapabilities |= WindowInteractionCapabilities.CursorConfinementRequest;
     var denied = await backend.OpenEvents(main, "{}", waitReady: false, endpoint: "desktop.window.cursorConfinement");
-    Check(!(await denied.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(5))).GetProperty("ok").GetBoolean() && main.Confinement is null,
+    Check(!(await denied.Terminal.Task.Observed()).GetProperty("ok").GetBoolean() && main.Confinement is null,
         "A document without permission acquired a pointer constraint.");
 });
 Passed("window confinement permissions, activation, release and revocation");
@@ -390,7 +390,7 @@ Run(true, false, async (backend, _) =>
     var mixed = await backend.Invoke("main", "desktop.events.emit", EventArgs("route", "{\"kind\":\"Window\",\"webViewId\":\"events-child\"}"));
     Check(!mixed.GetProperty("ok").GetBoolean(), "An inconsistent event target union was accepted.");
     var invalid = await backend.OpenEvents(child, "{\"name\":\"route\",\"scope\":999}", waitReady: false);
-    Check(!(await invalid.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(5))).GetProperty("ok").GetBoolean() && !invalid.Ready.Task.IsCompleted,
+    Check(!(await invalid.Terminal.Task.Observed()).GetProperty("ok").GetBoolean() && !invalid.Ready.Task.IsCompleted,
         "Invalid subscription scope reported readiness.");
 });
 Passed("event readiness, Window/WebView routing and target-union authorization");
@@ -442,14 +442,14 @@ Run(true, false, async (backend, _) =>
         Check(Delivered(await backend.Invoke("main", "desktop.events.emit", EventArgs("once"))) == 0, "Once was not retired before later emissions.");
     Check(once.IsEmpty, "An event bypassed exhausted consumer credit.");
     await backend.Acknowledge(once, 0); await once.Read(); await backend.Acknowledge(once, 1);
-    Check((await once.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(5))).GetProperty("ok").GetBoolean(), "Once did not complete after exactly one event.");
+    Check((await once.Terminal.Task.Observed()).GetProperty("ok").GetBoolean(), "Once did not complete after exactly one event.");
     var bounded = await backend.OpenEvents(backend.Hosts["main"], "{\"name\":\"bounded\"}", credits: 1);
     for (var index = 0; index < 32; index++)
         Check(Delivered(await backend.Invoke("main", "desktop.events.emit", EventArgs("bounded"))) == 1, "A bounded event queue rejected an in-bound item.");
     Check(Delivered(await backend.Invoke("main", "desktop.events.emit", EventArgs("bounded"))) == 0
         && Delivered(await backend.Invoke("main", "desktop.events.emit", EventArgs("bounded"))) == 0,
         "An overflowing listener remained registered or accumulated unbounded items.");
-    await backend.CancelEvents(bounded); await bounded.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    await backend.CancelEvents(bounded); await bounded.Terminal.Task.Observed();
     var oversized = await backend.Invoke("main", "desktop.events.emit", "{\"name\":\"bounded\",\"payload\":\"" + new string('x', 16 * 1024) + "\"}");
     Check(!oversized.GetProperty("ok").GetBoolean(), "The 16 KiB serialized event payload limit was bypassed.");
 });
@@ -488,7 +488,7 @@ Run(true, false, async (backend, _) =>
     {
         Check(await last.MoveNextAsync() && last.Current.Kind == EventFrameKind.Ready, "Missing final subscription.");
         var excess = await backend.OpenEvents(host, request, credits: 1, waitReady: false);
-        var denied = await excess.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        var denied = await excess.Terminal.Task.Observed();
         Check(!excess.Ready.Task.IsCompleted && !denied.GetProperty("ok").GetBoolean()
             && denied.GetProperty("error").GetProperty("code").GetString() == "endpoint_failed",
             "The 33rd subscription must fail before readiness.");
@@ -501,21 +501,21 @@ Run(true, false, async (backend, _) =>
     var waiting = await backend.OpenEvents(host, request, credits: 1, waitReady: false);
     Check(!waiting.Ready.Task.IsCompleted && !waiting.Terminal.Task.IsCompleted, "An event stream bypassed document credit.");
     await backend.CancelEvents(once);
-    await once.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(30));
-    await waiting.Ready.Task.WaitAsync(TimeSpan.FromSeconds(30));
+    await once.Terminal.Task.Observed();
+    await waiting.Ready.Task.Observed();
     active.Add(waiting);
     foreach (var stream in active)
     {
         await backend.Acknowledge(stream, 0);
         await backend.CancelEvents(stream);
-        await stream.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await stream.Terminal.Task.Observed();
     }
     var before = await backend.OpenEvents(backend.Hosts["main"], "{\"name\":\"navigation\"}", credits: 1);
     await backend.Activate("main");
     var after = await backend.OpenEvents(backend.Hosts["main"], "{\"name\":\"navigation\"}", credits: 1);
     Check(Delivered(await backend.Invoke("main", "desktop.events.emit", EventArgs("navigation"))) == 1 && before.IsEmpty,
         "Navigation retained an old event subscription or inherited readiness.");
-    await backend.CancelEvents(after); await after.Terminal.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    await backend.CancelEvents(after); await after.Terminal.Task.Observed();
     Check(Delivered(await backend.Invoke("main", "desktop.events.emit", EventArgs("navigation"))) == 0, "Explicit cancellation retained a subscription.");
     var abandoned = await backend.OpenEventsThenNavigate(backend.Hosts["main"], "{\"name\":\"pending\"}");
     var current = await backend.OpenEvents(backend.Hosts["main"], "{\"name\":\"pending\"}");
@@ -602,7 +602,7 @@ Run(true, false, async (backend, _) =>
         Check((await backend.Invoke("main", "desktop.webview.create", ChildArgs("limit-" + index))).GetProperty("ok").GetBoolean(), "An in-bound child was rejected.");
     parent.ChildCreationGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
     var pending = backend.Invoke("main", "desktop.webview.create", ChildArgs("pending-child"));
-    await parent.ChildCreationStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+    await parent.ChildCreationStarted.Task.Observed();
     Check(backend.Session.GetWindow("main").WebViews.Count == 33, "Pending child was not reserved.");
     Check(!(await backend.Invoke("main", "desktop.webview.create", ChildArgs("excess"))).GetProperty("ok").GetBoolean(), "Pending creation bypassed the parent limit.");
     parent.ChildCreationGate.SetResult();
@@ -631,7 +631,7 @@ Run(true, false, async (backend, _) =>
     await backend.ActivateView(child);
     child.MutationGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
     var pending = backend.Invoke("main", "desktop.webview.bounds", "{\"webViewId\":\"queued-selection\",\"bounds\":{\"x\":1,\"y\":2,\"width\":30,\"height\":40}}");
-    await child.MutationQueued.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    await child.MutationQueued.Task.Observed();
     await backend.Session.GetWebView("queued-selection").ReparentAsync(backend.Session.GetWindow("other"), new(0, 0, 20, 20));
     child.MutationGate.SetResult();
     Check(!(await pending).GetProperty("ok").GetBoolean() && child.Bounds == default,
@@ -644,7 +644,7 @@ Run(true, false, async (backend, _) =>
     await backend.ActivateView(child);
     child.MutationGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
     var pending = backend.Invoke("main", "desktop.webview.visible", "{\"webViewId\":\"queued-epoch\",\"value\":false}");
-    await child.MutationQueued.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    await child.MutationQueued.Task.Observed();
     await backend.ActivateView(child);
     child.MutationGate.SetResult();
     Check((await pending).GetProperty("ok").GetBoolean() && !child.Visible,
@@ -669,11 +669,11 @@ Run(true, false, async (backend, _) =>
     var child = backend.LastChild!;
     child.MutationGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
     var pending = backend.Invoke("main", "desktop.webview.bounds", "{\"webViewId\":\"transitioning\",\"bounds\":{\"x\":1,\"y\":2,\"width\":30,\"height\":40}}");
-    await child.MutationQueued.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    await child.MutationQueued.Task.Observed();
     child.ReparentGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
     var view = backend.Session.GetWebView("transitioning");
     var moving = view.ReparentAsync(backend.Session.GetWindow("other"), new(0, 0, 20, 20)).AsTask();
-    await child.ReparentEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    await child.ReparentEntered.Task.Observed();
     Check(view.Parent.Id == "main" && ReferenceEquals(child.Parent, backend.Hosts["other"]), "The fake did not hold the native/logical parent publication boundary.");
     child.MutationGate.SetResult();
     Check(!(await pending).GetProperty("ok").GetBoolean() && child.Bounds == default,
@@ -689,7 +689,7 @@ Run(true, false, async (backend, _) =>
     var child = backend.LastChild!;
     child.MutationGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
     var pending = backend.Invoke("main", "desktop.webview.bounds", "{\"webViewId\":\"aba\",\"bounds\":{\"x\":1,\"y\":2,\"width\":30,\"height\":40}}");
-    await child.MutationQueued.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    await child.MutationQueued.Task.Observed();
     var view = backend.Session.GetWebView("aba");
     await view.ReparentAsync(backend.Session.GetWindow("other"), new(0, 0, 20, 20));
     await view.ReparentAsync(backend.Session.GetWindow("main"), new(0, 0, 20, 20));
@@ -763,7 +763,7 @@ Run(true, false, async (backend, services) =>
     await backend.OpenStream("main", "desktop.shortcuts.events", Resource(second.GetProperty("value").GetProperty("token").GetString()!));
     await backend.AfterUiTurn(() => next.RegisteredShortcut!.HandlerCount == 1);
     await backend.Activate("main");
-    await next.DisposalFinished.WaitAsync(TimeSpan.FromSeconds(30));
+    await next.DisposalFinished.Observed();
     Check(next.Disposed && next.RegisteredShortcut!.HandlerCount == 0, "Navigation retained shortcut handlers.");
 }, serviceFeatures: true);
 Passed("owned shortcut registration, bounded event subscription and revocation cleanup use semantic keys");
@@ -775,7 +775,7 @@ Run(true, false, async (backend, services) =>
     var owner = services.Last();
     await backend.Activate("main");
     backend.ShortcutRegistrationGate.SetResult();
-    await owner.DisposalFinished.WaitAsync(TimeSpan.FromSeconds(30));
+    await owner.DisposalFinished.Observed();
     Check(owner.Disposed && owner.RegisteredShortcut!.Disposed, "Rejected registration retained a shortcut.");
 }, serviceFeatures: true);
 Run(true, false, async (backend, services) =>
@@ -833,7 +833,7 @@ Run(true, false, async (backend, services) =>
     await backend.OnUi(() => owner.Driver.Activate!(owner.Tray.Menu!.Items.Single().Id));
     Check((await backend.NextItem()).GetProperty("itemId").GetString() == "chosen", "Wrong tray menu activation.");
     await backend.Activate("main");
-    await owner.DisposalFinished.WaitAsync(TimeSpan.FromSeconds(5));
+    await owner.DisposalFinished.Observed();
     Check(owner.Disposed && owner.Tray.PointerHandlers == 0, "Navigation retained a tray pointer handler.");
 }, serviceFeatures: true);
 Run(true, false, async (backend, services) =>
@@ -895,7 +895,7 @@ Run(true, false, async (backend, services) =>
     var registered = await backend.Invoke("main", "desktop.shortcuts.register", "{\"key\":\"A\",\"modifiers\":\"Control\"}");
     var owner = services.Single();
     var close = backend.Invoke("main", "desktop.resource.close", Resource(registered.GetProperty("value").GetProperty("token").GetString()!));
-    await owner.DisposalStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+    await owner.DisposalStarted.Task.Observed();
     Check(!close.IsCompleted && !owner.AsyncDisposalFinished && owner.RegisteredShortcut!.Disposed,
         "Resource close completed before native asynchronous cleanup.");
     backend.ServiceDisposalGate.SetResult();
@@ -911,9 +911,9 @@ Run(true, false, async (backend, services) =>
     await backend.Invoke("main", "desktop.tray.create", "{\"tooltip\":\"Tray\"}");
     var registered = await backend.Invoke("main", "desktop.shortcuts.register", "{\"key\":\"A\",\"modifiers\":\"Control\"}");
     await backend.FireInvoke("main", "desktop.resource.close", Resource(registered.GetProperty("value").GetProperty("token").GetString()!));
-    await services.Last().DisposalStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+    await services.Last().DisposalStarted.Task.Observed();
     await backend.Activate("main");
-    await Task.WhenAll(services.Select(service => service.DisposalStarted.Task)).WaitAsync(TimeSpan.FromSeconds(30));
+    await Task.WhenAll(services.Select(service => service.DisposalStarted.Task)).Observed();
     stopRelease = ReleaseWhenStopping(backend, backend.ServiceDisposalGate, services);
 }, serviceFeatures: true, afterStop: (backend, services) => Check(backend.StopWasRequested && services.All(service => service.AsyncDisposalFinished),
     "Backend stop overtook removed/revoked native service cleanup."));
@@ -932,7 +932,7 @@ try
         var registered = await backend.Invoke("main", "desktop.shortcuts.register", "{\"key\":\"A\",\"modifiers\":\"Control\"}");
         failedOwner = services.Single();
         await backend.FireInvoke("main", "desktop.resource.close", Resource(registered.GetProperty("value").GetProperty("token").GetString()!));
-        await failedOwner.DisposalStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await failedOwner.DisposalStarted.Task.Observed();
         await backend.Activate("main");
         failureRelease = ReleaseWhenStopping(backend, backend.ServiceDisposalGate, services);
     }, serviceFeatures: true);
@@ -954,7 +954,7 @@ Run(true, false, async (backend, services) =>
         var registered = await backend.Invoke("main", "desktop.shortcuts.register", "{\"key\":\"" + key + "\",\"modifiers\":\"" + modifier + "\"}");
         Check(registered.GetProperty("ok").GetBoolean(), "An in-bound native service owner was rejected.");
         closing.Add(backend.Invoke("main", "desktop.resource.close", Resource(registered.GetProperty("value").GetProperty("token").GetString()!)));
-        await services.Last().DisposalStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await services.Last().DisposalStarted.Task.Observed();
     }
     var excess = await backend.Invoke("main", "desktop.shortcuts.register", "{\"key\":\"A\",\"modifiers\":\"Control\"}");
     Check(!excess.GetProperty("ok").GetBoolean() && services.Count == 128 && closing.All(task => !task.IsCompleted),
@@ -976,7 +976,7 @@ try
         var registered = await backend.Invoke("main", "desktop.shortcuts.register", "{\"key\":\"A\",\"modifiers\":\"Control\"}");
         var owner = services.Single();
         var close = backend.Invoke("main", "desktop.resource.close", Resource(registered.GetProperty("value").GetProperty("token").GetString()!));
-        await owner.DisposalStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await owner.DisposalStarted.Task.Observed();
         Check(!close.IsCompleted, "A synchronous native detach failure bypassed asynchronous resource cleanup.");
         backend.ServiceDisposalGate.SetResult();
         Check(!(await close).GetProperty("ok").GetBoolean() && owner.AsyncDisposalFinished,
@@ -1005,7 +1005,7 @@ try
         rejectedOwner = services.Single();
         await backend.Activate("main");
         backend.ShortcutRegistrationGate.SetResult();
-        await rejectedOwner.DisposalStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await rejectedOwner.DisposalStarted.Task.Observed();
         Check(!rejectedOwner.AsyncDisposalFinished && rejectedOwner.RegisteredShortcut!.Disposed,
             "Rejected registration skipped native detach or deferred cleanup.");
         rejectedRelease = ReleaseWhenStopping(backend, backend.ServiceDisposalGate, services);
@@ -1089,7 +1089,7 @@ Run(true, false, async (backend, services) =>
         && owner.Driver.Attachments.Single().Placement == MenuPlacement.Application, "A configured application menu did not reach native placement.");
     Check(!(await backend.Invoke("other", "desktop.menu.attachApplication", Resource(token))).GetProperty("ok").GetBoolean(), "An application menu source grant or opaque owner crossed documents.");
     await backend.Activate("main");
-    await owner.DisposalFinished.WaitAsync(TimeSpan.FromSeconds(5));
+    await owner.DisposalFinished.Observed();
     Check(owner.Disposed && owner.Driver.Attachments.Count == 0, "Navigation retained a document-owned application menu.");
 }, applicationMenu: true);
 Passed("application menu placement requires explicit source authority and detaches on navigation");
@@ -1117,7 +1117,7 @@ Run(true, false, async (backend, services) =>
         Check((await backend.Invoke("main", "desktop.menu.setItems", prefix + "\"items\":[{\"id\":\"reused\",\"text\":\"Current\"}]}")).GetProperty("ok").GetBoolean()
             && owner.Menus.RetainedNodeCount == 1, "Repeated menu replacement accumulated retired nodes or a lifetime mutation cap.");
     await backend.Activate("main");
-    await owner.DisposalFinished.WaitAsync(TimeSpan.FromSeconds(5));
+    await owner.DisposalFinished.Observed();
     Check(owner.Disposed && owner.Menus.RetainedNodeCount == 0, "Navigation retained structural menu owners.");
 });
 Passed("menu insert/remove/reorder/replacement enforce ownership, native rollback and bounded live graphs");
@@ -1151,7 +1151,7 @@ Run(true, false, async (backend, services) =>
     Check((await backend.NextItem()).GetProperty("itemId").GetString() == "sentinel", "A stale popup activation matched a reused logical guest ID.");
     await backend.Invoke("main", "desktop.menu.popup", Resource(token));
     await backend.Activate("main");
-    await owner.DisposalFinished.WaitAsync(TimeSpan.FromSeconds(5));
+    await owner.DisposalFinished.Observed();
     Check(driver.PopupClosed && owner.Menus.RetainedNodeCount == 0 && owner.Menus.NativeReferenceCount == 0, "Navigation failed to close native popup pins and both graphs.");
 });
 Passed("popup-pinned retirement stays bounded and stale native identities cannot activate replacement IDs");
@@ -1178,7 +1178,7 @@ Run(true, false, async (backend, services) =>
         && owner.Tray.Menu is null && owner.Menus.RetainedNodeCount == 0 && owner.Menus.NativeReferenceCount == 0, "Removing a tray menu retained a native graph pin.");
     Check((await backend.Invoke("main", "desktop.tray.setMenu", replacement)).GetProperty("ok").GetBoolean(), "An empty tray could not receive a new graph.");
     await backend.Activate("main");
-    await owner.DisposalFinished.WaitAsync(TimeSpan.FromSeconds(5));
+    await owner.DisposalFinished.Observed();
     Check(owner.Disposed && owner.Menus.RetainedNodeCount == 0 && owner.Menus.NativeReferenceCount == 0, "Navigation retained a replaced tray graph.");
 }, serviceFeatures: true);
 Passed("tray graphs replace, detach and recover transactionally without lifetime node accumulation");
@@ -1216,7 +1216,7 @@ Run(true, false, async (backend, services) =>
     await backend.Invoke("main", "desktop.resource.close", Resource(first));
     Check((await backend.Invoke("main", "desktop.menu.attachApplication", Resource(second))).GetProperty("ok").GetBoolean(), "Closing a menu retained its global attachment claim.");
     await backend.Activate("main");
-    await Task.WhenAll(services.Select(service => service.DisposalFinished)).WaitAsync(TimeSpan.FromSeconds(5));
+    await Task.WhenAll(services.Select(service => service.DisposalFinished)).Observed();
     Check(services.All(service => service.Disposed), "Navigation retained a menu service.");
     var third = (await backend.Invoke("main", "desktop.menu.create", "{\"items\":[{\"id\":\"third\"}]}" )).GetProperty("value").GetProperty("token").GetString()!;
     Check((await backend.Invoke("main", "desktop.menu.attachApplication", Resource(third))).GetProperty("ok").GetBoolean(), "Navigation retained a stale application attachment claim.");
@@ -1359,10 +1359,10 @@ Run(true, false, async (backend, _) =>
     var host = backend.Hosts["main"];
     host.MutationGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
     await backend.FireInvoke("main", "desktop.window.focusable", "{\"value\":false}");
-    await host.MutationQueued.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    await host.MutationQueued.Task.Observed();
     await backend.Activate("main");
     host.MutationGate.SetResult();
-    await host.MutationFinished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    await host.MutationFinished.Task.Observed();
     Check(host.FocusableMutations == 0 && host.ObservedFocusable == true, "A retired caller document changed focusability on a later native turn.");
 });
 Passed("queued focusability rechecks the exact caller document at final native admission");
@@ -1372,7 +1372,7 @@ Run(true, true, async (backend, _) =>
     var captured = backend.Hosts["other"];
     captured.MutationGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
     var pending = backend.Invoke("main", "desktop.window.focusable", "{\"windowId\":\"other\",\"value\":false}");
-    await captured.MutationQueued.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    await captured.MutationQueued.Task.Observed();
     await backend.Session.GetWindow("other").CloseAsync();
     await backend.Session.CreateWindowAsync(new() { Id = "other" });
     var replacement = backend.Hosts["other"];
@@ -1486,7 +1486,7 @@ Run(true, false, async (backend, services) =>
     var closing = await backend.StartInvoke("main", "desktop.resource.close", Resource(token));
     try
     {
-        await owner.DisposalStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await owner.DisposalStarted.Task.Observed();
         await backend.Cancel("main", closing.Id);
         Check(!owner.Disposed && owner.Driver.PresentedAbout?.Icon is not null, "The deferred native cleanup fixture discarded its payload before terminal completion.");
         Check(!(await backend.Invoke("main", "desktop.resource.close", Resource(token))).GetProperty("ok").GetBoolean(), "A duplicate close succeeded while its native payload was pending.");
@@ -1495,8 +1495,8 @@ Run(true, false, async (backend, services) =>
         Check(!(await backend.Invoke("main", "desktop.menu.update", "{\"token\":\"" + second + "\",\"itemId\":\"item\",\"text\":\"Item\",\"imageToken\":\"" + secondIcon + "\"}")).GetProperty("ok").GetBoolean(), "Resize ignored pixels retained by asynchronous removal.");
     }
     finally { nativeCleanup.TrySetResult(); }
-    await closing.Completion.WaitAsync(TimeSpan.FromSeconds(5));
-    await owner.DisposalFinished.WaitAsync(TimeSpan.FromSeconds(5));
+    await closing.Completion.Observed();
+    await owner.DisposalFinished.Observed();
     Check(owner.Disposed && owner.Driver.PresentedAbout is null && owner.Menus.NativeReferenceCount == 0, "Cleanup completion preceded actual native About payload release.");
     await AllocateImage(backend, 4);
     Check(!(await backend.Invoke("main", "desktop.resource.close", Resource(token))).GetProperty("ok").GetBoolean()
@@ -1521,7 +1521,7 @@ try
         var close = backend.Invoke("main", "desktop.resource.close", Resource(token));
         try
         {
-            await owner.DisposalStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await owner.DisposalStarted.Task.Observed();
             Check(!(await backend.Invoke("main", "desktop.image.create", ImageArgs(4))).GetProperty("ok").GetBoolean(), "A pending cleanup failure released its payload charge before native termination.");
         }
         finally { nativeCleanup.TrySetResult(); }
@@ -1569,7 +1569,7 @@ static async Task ReleaseWhenStopping(TestBackend backend, TaskCompletionSource 
     {
         var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var registration = backend.Session.StoppingToken.Register(() => stopping.TrySetResult());
-        await stopping.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await stopping.Task.Observed();
         Check(backend.Session.State == DesktopSessionState.Stopping, "Cleanup must still be pending during shutdown.");
         Check(!backend.StopWasRequested && services.All(service => !service.AsyncDisposalFinished), "Native pump stop preceded pending cleanup completion.");
     }
@@ -1659,7 +1659,7 @@ sealed class TestBackend : IDesktopBackend, IDesktopEnvironmentHost, IDisposable
     public WindowOptions? LastWindowOptions { get; private set; }
     public WebViewOptions? LastWindowWebOptions { get; private set; }
     private readonly System.Threading.Channels.Channel<JsonElement> events = System.Threading.Channels.Channel.CreateUnbounded<JsonElement>();
-    public Task<JsonElement> NextItem() => events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30));
+    public Task<JsonElement> NextItem() => events.Reader.ReadAsync().AsTask().Observed();
 
     // Observe fake state on its owner thread, once at registration and after each UI turn.
     private readonly List<(Func<bool> Condition, TaskCompletionSource Ready)> observers = [];
@@ -1671,7 +1671,7 @@ sealed class TestBackend : IDesktopBackend, IDesktopEnvironmentHost, IDisposable
             if (condition()) ready.SetResult();
             else observers.Add((condition, ready));
         });
-        await ready.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await ready.Task.Observed();
     }
     public bool Visible { get; private set; } = true;
     public DesktopCapabilities EnvironmentCapabilities { get; set; } = DesktopCapabilities.Monitors | DesktopCapabilities.ApplicationVisibility
@@ -1695,7 +1695,7 @@ sealed class TestBackend : IDesktopBackend, IDesktopEnvironmentHost, IDisposable
         context.Start(dispatcher, new Uri("https://netwiv.localhost/"));
         while (!stopped)
         {
-            if (!wake.WaitOne(TimeSpan.FromSeconds(30))) throw new TimeoutException("No UI wake or stop request.");
+            if (!wake.WaitOne(Observation.Limit)) throw new TimeoutException("No UI wake or stop request.");
             dispatcher.Drain();
             for (var i = observers.Count - 1; i >= 0; i--)
             {
@@ -1740,7 +1740,7 @@ sealed class TestBackend : IDesktopBackend, IDesktopEnvironmentHost, IDisposable
         var result = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
         pending[id] = result;
         await OnUi(() => Send(host, id, endpoint, args, "invoke"));
-        return await result.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        return await result.Task.Observed();
     }
     public async ValueTask SendThenNavigate(string window, string endpoint, string args) => await OnUi(() =>
     {
@@ -1757,7 +1757,7 @@ sealed class TestBackend : IDesktopBackend, IDesktopEnvironmentHost, IDisposable
         var result = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
         pending[id] = result; binary[id] = [];
         await OnUi(() => Send(window, id, endpoint, args, "stream"));
-        var terminal = await result.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var terminal = await result.Task.Observed();
         if (!terminal.GetProperty("ok").GetBoolean()) throw new InvalidOperationException("Binary stream failed.");
         binary.TryRemove(id, out var bytes); return bytes!.ToArray();
     }
@@ -1771,7 +1771,7 @@ sealed class TestBackend : IDesktopBackend, IDesktopEnvironmentHost, IDisposable
         var id = Interlocked.Increment(ref nextId).ToString();
         var state = new TestEventStream(id, host); eventStreams[id] = state;
         await OnUi(() => Send(host, id, endpoint, args, "stream", credits));
-        if (waitReady) await state.Ready.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        if (waitReady) await state.Ready.Task.Observed();
         return state;
     }
     public async Task<TestEventStream> OpenEventsThenNavigate(TestWindow host, string args)
@@ -1843,7 +1843,7 @@ sealed class TestEventStream(string id, TestWindow host)
     private readonly System.Threading.Channels.Channel<JsonElement> items = System.Threading.Channels.Channel.CreateUnbounded<JsonElement>();
     public bool IsEmpty => !items.Reader.TryPeek(out _);
     public void Publish(JsonElement item) => items.Writer.TryWrite(item);
-    public Task<JsonElement> Read() => items.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30));
+    public Task<JsonElement> Read() => items.Reader.ReadAsync().AsTask().Observed();
 }
 
 sealed class TestConfinement : ICursorConfinement

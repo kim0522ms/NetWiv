@@ -30,7 +30,7 @@ public sealed partial class WindowsDesktopBackend : IDesktopBackend
     private readonly List<Task> _profileCleanup = [];
     private static readonly object ProfileGate = new();
     private static readonly Dictionary<string, (string OptionsKey, int Owners, SemaphoreSlim PolicyGate)> Profiles = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentQueue<(SendOrPostCallback Callback, object? State)> _continuations = new();
+    private readonly ConcurrentQueue<(SendOrPostCallback Callback, object? State, bool Native)> _continuations = new();
     private readonly object _wakeGate = new();
     private QueuedUiDispatcher? _dispatcher;
     private DesktopBackendContext? _context;
@@ -49,7 +49,7 @@ public sealed partial class WindowsDesktopBackend : IDesktopBackend
         lock (_wakeGate)
         {
             if (!_wakeOpen) throw new InvalidOperationException("The native UI pump has stopped.");
-            _continuations.Enqueue((static state => ((Action)state!)(), operation));
+            _continuations.Enqueue((static state => ((Action)state!)(), operation, true));
             NativeMethods.Check(NativeMethods.PostMessage(_wakeWindow, WakeMessage, 0, 0));
         }
     }
@@ -65,6 +65,7 @@ public sealed partial class WindowsDesktopBackend : IDesktopBackend
         if (Interlocked.Exchange(ref _running, 1) != 0) throw new InvalidOperationException("A backend cannot be restarted.");
         _context = context;
         bool comInitialized = false;
+        string? pumpClass = null;
         nint oldDpi = 0;
         SynchronizationContext? previousContext = SynchronizationContext.Current;
         try
@@ -74,7 +75,7 @@ public sealed partial class WindowsDesktopBackend : IDesktopBackend
             oldDpi = NativeMethods.SetThreadDpiAwarenessContext(new nint(-4));
             WindowClassName = "NetWiv.Window." + Guid.NewGuid().ToString("N");
             RegisterClass(WindowClassName, &WindowsWindow.WindowProcedure);
-            string pumpClass = "NetWiv.Pump." + Guid.NewGuid().ToString("N");
+            pumpClass = "NetWiv.Pump." + Guid.NewGuid().ToString("N");
             RegisterClass(pumpClass, &PumpProcedure);
             _wakeWindow = NativeMethods.CreateWindow(0, pumpClass, "", 0, 0, 0, 0, 0, new nint(-3), 0, NativeMethods.GetModuleHandle(null), 0);
             if (_wakeWindow == 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
@@ -110,7 +111,14 @@ public sealed partial class WindowsDesktopBackend : IDesktopBackend
             try { UninstallFocusHook(); } catch (Exception error) { _failure ??= error; }
             _dispatcher?.Stop(_failure);
             lock (_wakeGate) _wakeOpen = false;
+            // Application code that awaited shutdown still has to finish, and to report its failure.
+            // Native completions belong to destroyed owners and to this thread; they end with the loop.
+            while (_continuations.TryDequeue(out var continuation))
+                if (!continuation.Native) ContinueWithoutPump(continuation.Callback, continuation.State);
             if (_wakeWindow != 0) { Pumps.TryRemove(_wakeWindow, out _); NativeMethods.DestroyWindow(_wakeWindow); _wakeWindow = 0; }
+            // Class names are unique per run and occupy a table that every program of the logon session shares.
+            foreach (string? name in new[] { pumpClass, WindowClassName })
+                if (!string.IsNullOrEmpty(name)) NativeMethods.UnregisterClass(name, NativeMethods.GetModuleHandle(null));
             SynchronizationContext.SetSynchronizationContext(previousContext);
             if (oldDpi != 0) NativeMethods.SetThreadDpiAwarenessContext(oldDpi);
             if (comInitialized) NativeMethods.OleUninitialize();
@@ -260,14 +268,21 @@ public sealed partial class WindowsDesktopBackend : IDesktopBackend
         return NativeMethods.DefWindowProc(window, message, wParam, lParam);
     }
 
+    // The UI thread no longer runs work. A continuation neither disappears nor fails its awaiter.
+    private void ContinueWithoutPump(SendOrPostCallback callback, object? state) => ThreadPool.QueueUserWorkItem(_ =>
+    {
+        try { callback(state); }
+        catch (Exception error) { _context?.Fail(error); }
+    });
+
     private sealed class UiContext(WindowsDesktopBackend backend) : SynchronizationContext
     {
         public override void Post(SendOrPostCallback callback, object? state)
         {
             lock (backend._wakeGate)
             {
-                if (!backend._wakeOpen) throw new InvalidOperationException("The native UI pump has stopped.");
-                backend._continuations.Enqueue((callback, state));
+                if (!backend._wakeOpen) { backend.ContinueWithoutPump(callback, state); return; }
+                backend._continuations.Enqueue((callback, state, false));
                 NativeMethods.Check(NativeMethods.PostMessage(backend._wakeWindow, WakeMessage, 0, 0));
             }
         }

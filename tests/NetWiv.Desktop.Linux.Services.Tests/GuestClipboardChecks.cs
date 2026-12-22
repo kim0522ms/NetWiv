@@ -87,7 +87,7 @@ internal static partial class GuestClipboardChecks
 
         async Task Phase(string expected)
         {
-            var actual = await phases.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+            var actual = await phases.Reader.ReadAsync().AsTask().Observed();
             if (actual != expected) throw new InvalidOperationException("Unexpected guest clipboard phase: " + actual);
         }
     }
@@ -99,7 +99,7 @@ internal static partial class GuestClipboardChecks
         if (Path.GetFileNameWithoutExtension(executable) == "dotnet") start.ArgumentList.Add(Path.GetFullPath(Environment.GetCommandLineArgs()[0]));
         start.ArgumentList.Add("--synthetic-guest-clipboard"); start.Environment.Remove("NETWIV_TEST_PRIVATE_DBUS_CHILD");
         using var child = Process.Start(start) ?? throw new InvalidOperationException("The guest clipboard child did not start.");
-        try { await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30)); }
+        try { await child.WaitForExitAsync().Observed(); }
         catch { if (!child.HasExited) child.Kill(); throw; }
         if (child.ExitCode != 0) throw new InvalidOperationException("The native guest clipboard lifecycle child failed.");
     }

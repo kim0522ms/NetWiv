@@ -19,7 +19,7 @@ internal static partial class InputChecks
             // X11 activation is asynchronous even when the window manager is not the test fixture.
             if (((await parent.GetCapabilitiesAsync()) & WindowCapabilities.Focusable) != 0)
             {
-                for (var attempt = 0; attempt < 200 && !(await parent.GetSnapshotAsync()).Focused; attempt++) await Task.Delay(10);
+                for (var waited = System.Diagnostics.Stopwatch.StartNew(); waited.Elapsed < Observation.Limit && !(await parent.GetSnapshotAsync()).Focused;) await Task.Delay(10);
                 if (!(await parent.GetSnapshotAsync()).Focused) throw new TimeoutException("The X11 window manager did not activate the parent.");
             }
             await view.FocusAsync();
@@ -29,7 +29,7 @@ internal static partial class InputChecks
                 throw new InvalidOperationException("The native GTK keyboard target is not the requested WebView.");
             if (Environment.GetEnvironmentVariable("NETWIV_TEST_OWNED_X11") == "1")
             {
-                await focused.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await focused.Task.Observed();
                 await VerifyDragAsync(session, view, widget, evaluate);
                 Console.WriteLine("PASS: native GTK focus events and owned X11 Browser/Disabled/NativeFiles drag routing, ordered host paths and revocation");
             }
@@ -57,7 +57,7 @@ internal static partial class InputChecks
             if (await evaluate("String(this.entered||this.over||this.syntheticDrops!==0)") != "false") throw new InvalidOperationException("A disabled external drop reached WebKit.");
             await view.SetExternalDropModeAsync(ExternalDropMode.Browser);
             await source.DragAsync(session, target, browserOver: async () => await evaluate("String(this.entered&&this.over)") == "true");
-            for (var attempt = 0; attempt < 100; attempt++)
+            for (var waited = System.Diagnostics.Stopwatch.StartNew(); waited.Elapsed < Observation.Limit;)
             {
                 if (await evaluate("String(this.syntheticDrops)") == "1") break;
                 await Task.Delay(25);
@@ -112,7 +112,7 @@ internal static partial class InputChecks
                     await WaitFor(FileDragKind.Entered);
                     await view.NavigateAsync(originalSource);
                     var replaced = false;
-                    for (var attempt = 0; attempt < 100; attempt++)
+                    for (var waited = System.Diagnostics.Stopwatch.StartNew(); waited.Elapsed < Observation.Limit;)
                     {
                         try
                         {
@@ -132,7 +132,7 @@ internal static partial class InputChecks
 
             async Task WaitFor(FileDragKind kind)
             {
-                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                using var deadline = new CancellationTokenSource(Observation.Limit);
                 try
                 {
                     while (!events.Any(item => item.Kind == kind)) await changed.WaitAsync(deadline.Token);
@@ -187,7 +187,7 @@ internal static partial class InputChecks
         internal async Task DragAsync(DesktopSession session, nint target, Func<Task<bool>>? browserOver = null, Func<Task>? hovering = null, Func<Task>? leaving = null)
         {
             await session.Dispatcher.InvokeAsync(() => { gtk_window_present(gtk_widget_get_toplevel(target)); gtk_window_present(window); return true; });
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var deadline = new CancellationTokenSource(Observation.Limit);
             while (!await session.Dispatcher.InvokeAsync(() => gtk_widget_get_mapped(widget) != 0 && gtk_widget_get_mapped(target) != 0))
                 await Task.Delay(10, deadline.Token);
             var completion = ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -206,7 +206,7 @@ internal static partial class InputChecks
                 var foundSource = false;
                 // The window manager can place the source after it is mapped. Wait for a stable
                 // position and for native hit testing to expose the source before the next press.
-                for (var attempt = 0; attempt < 100 && !foundSource; attempt++)
+                for (var waited = System.Diagnostics.Stopwatch.StartNew(); waited.Elapsed < Observation.Limit && !foundSource;)
                 {
                     var previous = positions;
                     positions = await Measure();
@@ -251,7 +251,7 @@ internal static partial class InputChecks
                     await leaving();
                 }
                 XTestFakeButtonEvent(display, 1, 0, 0); XSync(display, 0);
-                await completion.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await completion.Task.Observed();
                 if (failure is { } error) throw new InvalidOperationException("The synthetic drag source failed.", error);
             }
             finally { XTestFakeButtonEvent(display, 1, 0, 0); XSync(display, 0); XCloseDisplay(display); }

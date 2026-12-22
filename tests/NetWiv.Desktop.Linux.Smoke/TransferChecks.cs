@@ -43,20 +43,20 @@ internal sealed class TransferChecks
             switch (value)
             {
                 case "paused":
-                    await creditFull.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    await creditFull.Task.Observed();
                     if (Volatile.Read(ref produced) != 2) throw new InvalidOperationException("An unconsumed native stream exceeded two credits.");
                     break;
                 case "items-closed":
-                    await creditClosed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    await creditClosed.Task.Observed();
                     if (Volatile.Read(ref produced) > 3) throw new InvalidOperationException("The producer exceeded two initial credits and one consumed item.");
                     break;
                 case "binary-closed":
-                    await binaryClosed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    await binaryClosed.Task.Observed();
                     if (Volatile.Read(ref cancelledBinaryRead) is <= 0 or > 2 * 48 * 1024) throw new InvalidOperationException("A cancelled binary stream exceeded its available credits.");
                     break;
-                case "upload-paused": await uploadPaused.Task.WaitAsync(TimeSpan.FromSeconds(5)); break;
+                case "upload-paused": await uploadPaused.Task.Observed(); break;
                 case "upload-closed":
-                    await uploadClosed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    await uploadClosed.Task.Observed();
                     if (!uploadToken.IsCancellationRequested) throw new InvalidOperationException("A browser upload abort did not cancel its native producer.");
                     break;
                 default: throw new InvalidOperationException("Unknown transfer assertion.");
@@ -90,7 +90,7 @@ internal sealed class TransferChecks
     }
     internal async Task VerifyNavigationAsync()
     {
-        await navigationClosed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await navigationClosed.Task.Observed();
         if (!navigationToken.IsCancellationRequested) throw new InvalidOperationException("Navigation retained a native stream's document lifetime.");
         Console.WriteLine("PASS: actual SDK stream credits/order/cancel, empty/large binary/upload bytes and navigation revocation");
     }

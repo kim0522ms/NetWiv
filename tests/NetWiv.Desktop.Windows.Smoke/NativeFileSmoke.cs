@@ -81,7 +81,7 @@ internal static partial class Program
                     }
                     window.WebView.FileDrag += RevokeMode;
                     await NativeDragFixture.OnSourceThread(() => NativeDragFixture.Drag(handle, paths, expectedEffect: 0, beforeDrop: revoked.Task));
-                    await revoked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    await revoked.Task.Observed();
                     window.WebView.FileDrag -= RevokeMode;
                     while (events.Reader.TryRead(out FileDragEvent? change))
                         if (change.Kind == FileDragKind.Dropped) throw new InvalidOperationException("Revoked native drag reached the replacement mode.");
@@ -99,7 +99,7 @@ internal static partial class Program
                     }
                     window.WebView.FileDrag += RevokeNavigation;
                     await NativeDragFixture.OnSourceThread(() => NativeDragFixture.Drag(handle, paths, expectedEffect: 0, beforeDrop: navigated.Task));
-                    await navigated.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    await navigated.Task.Observed();
                     window.WebView.FileDrag -= RevokeNavigation;
                     await ReadInputReport(reports.Reader, "ready:/next.html");
                     while (events.Reader.TryRead(out FileDragEvent? change))
@@ -177,7 +177,7 @@ internal static partial class Program
                         if (result != 0) throw new InvalidOperationException("Native callback teardown guard failed.");
                         return native.NativeClosed;
                     });
-                    await closed.WaitAsync(TimeSpan.FromSeconds(5));
+                    await closed.Observed();
                     if (!child.IsClosed) throw new InvalidOperationException("Composition child outlived its parent.");
                     await window.CloseAsync();
                 }
@@ -217,7 +217,7 @@ internal static partial class Program
         bool entered = false, over = false;
         while (true)
         {
-            FileDragEvent change = await events.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            FileDragEvent change = await events.ReadAsync().AsTask().Observed();
             if (!change.Paths.SequenceEqual(paths)) throw new InvalidOperationException("Native Unicode paths lost order.");
             if (change.Kind == FileDragKind.Entered) { if (entered) throw new InvalidOperationException("Duplicate native Enter."); entered = true; }
             if (change.Kind == FileDragKind.Over) { if (!entered) throw new InvalidOperationException("Native Over preceded Enter."); over = true; }
@@ -322,7 +322,7 @@ internal static partial class NativeDragFixture
 
     private static Task DrivePointer(DragSource source, Point start, Point destination, bool leave, uint expectedEffect, Task? beforeDrop) => Task.Run(async () =>
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var deadline = new CancellationTokenSource(Observation.Limit);
         async Task MoveUntilFeedback(Point point, uint expected)
         {
             // Require two matching OLE callbacks after moving, so DragEnter alone
@@ -394,7 +394,7 @@ internal static partial class NativeDragFixture
         internal volatile uint Effect;
         internal readonly TaskCompletionSource Feedback = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Stopwatch timeout = Stopwatch.StartNew();
-        public int QueryContinueDrag(int escape, uint keys) => escape != 0 || timeout.Elapsed > TimeSpan.FromSeconds(20) ? CancelResult
+        public int QueryContinueDrag(int escape, uint keys) => escape != 0 || timeout.Elapsed > Observation.Limit ? CancelResult
             : Volatile.Read(ref Finished) != 0 ? Cancel ? CancelResult : DropResult : 0;
         public int GiveFeedback(uint effect)
         {

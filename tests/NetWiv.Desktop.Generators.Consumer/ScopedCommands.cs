@@ -76,7 +76,7 @@ internal sealed class ScopedCommands : IAsyncDisposable
         catch (InvalidOperationException ex) when (ex.Message == "scope failure") { }
         using var cancellation = new CancellationTokenSource();
         var pending = session.InvokeAsync(relay, "scoped.wait", Parse("{}"), cancellation.Token);
-        await Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Started.Task.Observed();
         cancellation.Cancel();
         try { await pending; throw new Exception("Expected cancellation."); }
         catch (OperationCanceledException) { }

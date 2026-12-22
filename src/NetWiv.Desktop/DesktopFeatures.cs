@@ -110,6 +110,9 @@ public interface IChildWebViewHost : IWebViewHost
     ValueTask ReparentAsync(IWindowHost parent, LogicalRect bounds);
     /// <summary>Repeat the native current-document handshake after managed ownership commits.</summary>
     ValueTask RefreshDocumentAsync();
+    /// <summary>Repeat the handshake and wait for a slow document. Cancellation means that the view is closing:
+    /// revoke the pending document and return, even if its renderer never answers.</summary>
+    ValueTask RefreshDocumentAsync(CancellationToken closing) => RefreshDocumentAsync();
     ValueTask CloseAsync();
 }
 

@@ -87,7 +87,7 @@ internal static partial class Program
                 DesktopWebView first = await active.CreateWebViewAsync("focus-default-child", InputOptions("first"), new(10, 10, 250, 180));
                 await ReadInputReport(reports.Reader, "first:ready");
                 await active.WebView.EvaluateAsync(InputReportScript("active"));
-                string afterChildReport = await reports.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15));
+                string afterChildReport = await reports.Reader.ReadAsync().AsTask().Observed();
                 var native = await session.Dispatcher.InvokeAsync(() =>
                 {
                     nint focus = NativeMethods.GetFocus();
@@ -235,7 +235,7 @@ internal static partial class Program
 
     private static async Task ReadRendererFocus(ChannelReader<string> reports, string name)
     {
-        string actual = await reports.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15));
+        string actual = await reports.ReadAsync().AsTask().Observed();
         if (actual != name + ":focus:true" && actual != name + ":focus:false")
             throw new InvalidOperationException("Unexpected renderer focus observation: " + actual);
         // Keep the engine observation visible; the separate OS/routing assertions must

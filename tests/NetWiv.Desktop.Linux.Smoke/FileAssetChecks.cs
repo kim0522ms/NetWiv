@@ -64,7 +64,7 @@ internal static class FileAssetChecks
                     catch (InvalidOperationException error) when (error.Message == "The file capability budget is exhausted.") { }
 
                     await Execute(window.WebView, "ranges", selected.Uri, childSelected.Uri, large.Uri, html.Uri);
-                    Require(await main.ForeignStatus.Task.WaitAsync(TimeSpan.FromSeconds(10)) == 403,
+                    Require(await main.ForeignStatus.Task.Observed() == 403,
                         "A foreign-origin native file request was not denied before reading the selected file.");
                     await Execute(view, "own", childSelected.Uri, selected.Uri);
                     File.Move(dataPath, Path.Combine(directory, "moved.bin"));
@@ -81,15 +81,15 @@ internal static class FileAssetChecks
                     // Hold this view's actual scheme request before the file reader.
                     // Navigation must cancel the handler and revoke its document grants.
                     await window.WebView.EvaluateAsync("void fetch(" + Quote(replacement.Uri) + ",{headers:{'X-Synthetic-Hold':'1'}}).catch(()=>{});");
-                    await main.HeldStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    await main.HeldStarted.Task.Observed();
                     await window.WebView.EvaluateAsync("void fetch('/stalled').then(r=>r.arrayBuffer()).catch(()=>{});");
-                    await main.Stalled.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    await main.Stalled.Started.Task.Observed();
                     await window.NavigateAsync(new Uri(session.LocalAssetBase, "after.html"));
                     await Report(window.WebView, "ready");
-                    await main.HeldCancelled.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                    await Task.WhenAll(main.Stalled.Cancelled.Task, main.Stalled.Closed.Task).WaitAsync(TimeSpan.FromSeconds(10));
+                    await main.HeldCancelled.Task.Observed();
+                    await Task.WhenAll(main.Stalled.Cancelled.Task, main.Stalled.Closed.Task).Observed();
                     main.ReleaseHeld.TrySetResult();
-                    await main.HeldReturned.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    await main.HeldReturned.Task.Observed();
                     using var fresh = main.Files.Grant(dataPath, window.WebView.DocumentLifetime);
                     Require(fresh.Uri != replacement.Uri, "Navigation reused the old document capability.");
                     await Execute(window.WebView, "renewed", replacement.Uri, fresh.Uri);
@@ -118,7 +118,7 @@ internal static class FileAssetChecks
             }
             async Task Report(DesktopWebView view, string expected)
             {
-                var report = await reports.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15));
+                var report = await reports.Reader.ReadAsync().AsTask().Observed();
                 Require(report == (view.Id, expected), "Unexpected file asset browser assertion: " + report.Value);
             }
         }

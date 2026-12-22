@@ -147,7 +147,7 @@ internal static class MacFocusEntryChecks
                             if (selection) AssertSelection(selectedProbe!);
                             return;
                         }
-                        Require(elapsed.Elapsed < TimeSpan.FromSeconds(5), "WK document focus did not settle: " + string.Join("; ", mismatches));
+                        Require(elapsed.Elapsed < Observation.Limit, "WK document focus did not settle: " + string.Join("; ", mismatches));
                         await Task.Delay(20);
                     }
                 }
@@ -165,7 +165,7 @@ internal static class MacFocusEntryChecks
         }
         async Task<FocusEntryProbe> Read(DesktopWebView view, string stage)
         {
-            var owned = await reports.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+            var owned = await reports.Reader.ReadAsync().AsTask().Observed();
             Require(owned.View == view.Id && owned.Window == view.Parent.Id && owned.Probe.Stage == stage,
                 "Unexpected focus probe source or stage.");
             return owned.Probe;
@@ -188,7 +188,7 @@ internal static class MacFocusEntryChecks
         async Task WindowEvents(DesktopSession session, DesktopWindow previous, DesktopWindow target)
         {
             var remaining = new HashSet<(string Window, bool Focused)> { (previous.Id, false), (target.Id, true) };
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var timeout = new CancellationTokenSource(Observation.Limit);
             while (remaining.Count != 0)
             {
                 var observed = await focusEvents.Reader.ReadAsync(timeout.Token);

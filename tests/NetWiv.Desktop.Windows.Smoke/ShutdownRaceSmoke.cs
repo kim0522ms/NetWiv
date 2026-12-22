@@ -4,6 +4,22 @@ using NetWiv.Desktop.Windows;
 
 internal static partial class Program
 {
+    private static void RunStartupFailureAfterStop()
+    {
+        // Startup resumes from StopAsync while the native loop ends, sometimes on either side of its last message.
+        for (int iteration = 0; iteration < 40; iteration++)
+        {
+            var builder = DesktopApplication.CreateBuilder(new WindowsDesktopBackend());
+            builder.ExitOnLastWindowClose = false;
+            using DesktopApplication app = builder.Build();
+            var expected = new InvalidOperationException("synthetic startup failure");
+            Exception? reported = null;
+            try { app.Run(async session => { try { throw expected; } finally { await session.StopAsync(); } }); }
+            catch (InvalidOperationException error) { reported = error.InnerException; }
+            if (!ReferenceEquals(reported, expected)) throw new InvalidOperationException("A native run lost the failure of its startup callback.");
+        }
+    }
+
     private static void RunAcknowledgementStopRace()
     {
         for (int iteration = 0; iteration < 3; iteration++)

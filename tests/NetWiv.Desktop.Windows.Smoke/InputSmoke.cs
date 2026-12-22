@@ -93,7 +93,7 @@ internal static partial class Program
     private static async Task ReadInputReport(ChannelReader<string> reports, string expected)
     {
         string actual;
-        try { actual = await reports.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15)); }
+        try { actual = await reports.ReadAsync().AsTask().Observed(); }
         catch (TimeoutException) { throw new TimeoutException("Timed out waiting for input assertion: " + expected); }
         if (actual != expected) throw new InvalidOperationException("Input guest assertion: " + actual + " (expected " + expected + ")");
     }
@@ -105,7 +105,7 @@ internal static partial class Program
         var expected = new HashSet<(string, bool)> { (previous, false), (next, true) };
         for (int index = 0; index < 2; index++)
         {
-            (string actualView, bool actualFocused) = await focus.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+            (string actualView, bool actualFocused) = await focus.ReadAsync().AsTask().Observed();
             if (!expected.Remove((actualView, actualFocused)))
                 throw new InvalidOperationException("Unexpected native focus event: " + actualView + ":" + actualFocused);
         }

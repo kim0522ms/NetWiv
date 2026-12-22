@@ -80,7 +80,7 @@ internal static partial class Program
 
         async Task Verify(string tag, DesktopWebView view, string agent, string language)
         {
-            EngineOptionsReport report = await reports.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(20));
+            EngineOptionsReport report = await reports.Reader.ReadAsync().AsTask().Observed();
             if (report.View != view.Id || report.Tag != tag || report.Agent != agent || !report.Language.Equals(language, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Native document options did not match at " + tag
                     + $" (view={report.View == view.Id}, tag={report.Tag == tag}, agent={report.Agent == agent}, language={report.Language.Equals(language, StringComparison.OrdinalIgnoreCase)}).");
@@ -142,7 +142,7 @@ internal static partial class Program
             using (client)
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token))
             {
-                timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                timeout.CancelAfter(Observation.Limit);
                 try
                 {
                     NetworkStream stream = client.GetStream();

@@ -119,7 +119,7 @@ internal static partial class WindowsTrayTests
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
         Send(services, tray, 0x400, new(1, 1));
         dispatcher.Drain();
-        while (Volatile.Read(ref disposal) is not { IsCompleted: true } && !automation.ForcedCancellation && elapsed.Elapsed < TimeSpan.FromSeconds(30))
+        while (Volatile.Read(ref disposal) is not { IsCompleted: true } && !automation.ForcedCancellation && elapsed.Elapsed < Observation.Limit)
         { dispatcher.Drain(); Thread.Yield(); }
         Check.That(automation.Observed && !automation.ForcedCancellation && disposal is { IsCompletedSuccessfully: true },
             "Background DisposeAsync must cancel the exact owned native popup before dispatcher teardown, without the fixture's fallback cancellation.");

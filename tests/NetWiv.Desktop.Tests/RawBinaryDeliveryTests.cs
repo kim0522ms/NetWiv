@@ -80,7 +80,7 @@ internal static class RawBinaryDeliveryTests
         cancellation.Cancel();
         Expect<OperationCanceledException>(() => pending.GetAwaiter().GetResult());
         budget.Release();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var timeout = new CancellationTokenSource(Observation.Limit);
         credit.TakeAsync(timeout.Token).GetAwaiter().GetResult();
         Check(credit.Produced() == 0 && credit.Acknowledge(0) && budget.CurrentCount == 1,
             "A cancelled wait cannot consume stream capacity, sequence or shared budget.");

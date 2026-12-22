@@ -104,7 +104,7 @@ internal static class Utf8Checks
                     await Report(view, "held");
                     await view.NavigateAsync(new Uri(session.LocalAssetBase, "after.html"));
                     await Report(view, "ready");
-                    var cancelled = await held[view.Id].Closed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    var cancelled = await held[view.Id].Closed.Task.Observed();
                     Require(cancelled && held[view.Id].Read <= 2 * 49152,
                         "Navigation binary state: cancelled=" + cancelled + ", bytes=" + held[view.Id].Read + ", view=" + view.Id);
                 }
@@ -117,8 +117,8 @@ internal static class Utf8Checks
                 {
                     busyDelivery = ((IGuardedUtf8DocumentHost)child.Host).EvaluateDocumentAsync(busy).AsTask();
                     await Report(child, "busy");
-                    await child.CloseAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(8));
-                    try { await busyDelivery.WaitAsync(TimeSpan.FromSeconds(8)); throw new InvalidOperationException("A closed busy UTF8 evaluation succeeded."); }
+                    await child.CloseAsync().AsTask().Observed();
+                    try { await busyDelivery.Observed(); throw new InvalidOperationException("A closed busy UTF8 evaluation succeeded."); }
                     catch (OperationCanceledException) { }
                 }
                 finally { releaseRenderer.TrySetResult(); await Drain(busyDelivery, child); busy.Expire(); CryptographicOperations.ZeroMemory(busyBytes); }
@@ -128,7 +128,7 @@ internal static class Utf8Checks
         }
         async Task Report(DesktopWebView view, string expected)
         {
-            var actual = await Reports(view.Id).Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15));
+            var actual = await Reports(view.Id).Reader.ReadAsync().AsTask().Observed();
             Require(actual == expected, "Unexpected native UTF8 browser assertion: " + actual);
         }
     }

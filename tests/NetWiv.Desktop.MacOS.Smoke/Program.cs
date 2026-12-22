@@ -79,7 +79,7 @@ builder.Permissions.DenyLocal("forbidden");
 using var app = builder.Build();
 app.Run(async session =>
 {
-    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+    using var timeout = new CancellationTokenSource(Observation.Limit);
     var window = await session.CreateWindowAsync(new WindowOptions { Title = "NetWiv synthetic WK smoke", Width = 640, Height = 480 },
         new WebViewOptions { ResourceHandler = Resource }, timeout.Token);
     var nativeHost = (MacOSWindowHost)window.Host;
@@ -103,6 +103,7 @@ app.Run(async session =>
         await window.CloseAsync();
         if (nativeHost.PendingResourceCount != 0 || nativeHost.HasCallbackRoot || nativeHost.StoppedResourceCount == 0)
             throw new InvalidOperationException("WK scheme stop or callback ownership assertions failed.");
+        await SlowReparentChecks.RunAsync(session);
         await VerifyBusyRenderer(session, timeout.Token);
         completed = true;
     }
@@ -141,9 +142,9 @@ async Task VerifyBusyRenderer(DesktopSession session, CancellationToken token)
     var moving = child.ReparentAsync(destination, new LogicalRect(0, 0, 100, 100)).AsTask();
     while (!ReferenceEquals(child.Parent, destination) && !moving.IsCompleted) await Task.Delay(10, token);
     if (!ReferenceEquals(child.Parent, destination)) throw new InvalidOperationException("The busy-renderer fixture did not reach refresh.");
-    await destination.CloseAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(8), token);
+    await destination.CloseAsync().AsTask().WaitAsync(Observation.Limit, token);
     try { await moving; throw new InvalidOperationException("A busy renderer unexpectedly completed refresh."); }
-    catch (TimeoutException) { }
+    catch (ObjectDisposedException) { }
     if (!child.IsClosed) throw new InvalidOperationException("A busy child renderer prevented close.");
     await source.CloseAsync();
 }

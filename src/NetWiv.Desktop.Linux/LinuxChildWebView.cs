@@ -7,7 +7,7 @@ internal sealed partial class LinuxWindow
     public ValueTask<IChildWebViewHost> CreateWebViewAsync(WebViewOptions options, LogicalRect bounds, WebViewCallbacks callbacks, CancellationToken beforeAdmission = default) =>
         CreateWebViewAsync(options, bounds, callbacks, false, beforeAdmission);
     public ValueTask<IChildWebViewHost> CreateWebViewAsync(WebViewOptions options, LogicalRect bounds, WebViewCallbacks callbacks, bool initiallyFocused, CancellationToken beforeAdmission = default) =>
-        _owner.Dispatcher.InvokeAsync<IChildWebViewHost>(() =>
+        _owner.CreateViewAsync<IChildWebViewHost>(options, () =>
         {
             EnsureLive();
             if (_parent is not null) throw new NotSupportedException("Child WebViews require a top-level window parent.");
@@ -79,7 +79,8 @@ internal sealed partial class LinuxWindow
             }
             finally { state._focusAdmissionSuspended = false; }
         });
-        public async ValueTask RefreshDocumentAsync()
+        public ValueTask RefreshDocumentAsync() => RefreshDocumentAsync(CancellationToken.None);
+        public async ValueTask RefreshDocumentAsync(CancellationToken closing)
         {
             var refresh = await state._owner.Dispatcher.InvokeAsync(() =>
             {
@@ -87,8 +88,8 @@ internal sealed partial class LinuxWindow
                 var generation = ++state._activationGeneration;
                 return (generation, navigation: state._navigation, operation: state._committed is { } uri ? state.ActivateAsync(state._navigation, uri) : Task.CompletedTask);
             });
-            try { await refresh.operation.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
-            catch (TimeoutException)
+            try { await refresh.operation.WaitAsync(closing).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (closing.IsCancellationRequested && !refresh.operation.IsCompleted)
             {
                 await state._owner.Dispatcher.InvokeSystemAsync(() =>
                 {
@@ -100,7 +101,7 @@ internal sealed partial class LinuxWindow
                     }
                     return true;
                 }).ConfigureAwait(false);
-                throw new TimeoutException("The reparented WebView did not refresh its document identity within five seconds.");
+                throw;
             }
         }
         public ValueTask CloseAsync() => state.CloseAsync();

@@ -219,7 +219,7 @@ internal static partial class Program
                     revoke = mutation; revocationView = view.Id; revoked = new(TaskCreationOptions.RunContinuationsAsynchronously);
                     await Arm(view, stage, "document.addEventListener('dragenter',()=>void call('hosting-revoke','revoke').catch(()=>{}),{once:true});");
                     await NativeDragFixture.OnSourceThread(() => NativeDragFixture.Drag(((INativeWindowHandle)view.Host).Handle, paths, expectedEffect: 0, beforeDrop: revoked!.Task));
-                    await revoked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    await revoked.Task.Observed();
                     revoke = null; revocationView = null;
                 }
                 async Task Cursor(DesktopWindow window, DesktopWebView view, CursorIcon icon, string stage)
@@ -233,7 +233,7 @@ internal static partial class Program
                     });
                     // Require the correct native state on two independently acknowledged
                     // pointer moves. Repeated samples of one move cannot prove persistence.
-                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                    using var deadline = new CancellationTokenSource(Observation.Limit);
                     foreach (string probe in new[] { stage, stage + "-again" })
                     {
                         await Arm(view, probe, "document.addEventListener('pointermove',e=>void report('hover:" + probe + ":'+e.isTrusted),{once:true});");
@@ -302,10 +302,10 @@ internal static partial class NativeDragFixture
         MoveHosting(root, view, start, state); HostingButton(root, view, true);
         try
         {
-            textDown.WaitAsync(TimeSpan.FromSeconds(15)).GetAwaiter().GetResult();
+            textDown.Observed().GetAwaiter().GetResult();
             // OLE may start its nested drag loop after the first move. Keep sending
             // owned motion until the renderer accepts the drag, then release.
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            using var deadline = new CancellationTokenSource(Observation.Limit);
             for (int step = 1; !host.BrowserDragAccepted; step++)
             {
                 var point = step < 12

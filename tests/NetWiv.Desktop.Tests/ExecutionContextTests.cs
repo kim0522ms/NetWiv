@@ -17,20 +17,27 @@ internal static class ExecutionContextTests
     {
         using (UiExecutionContext.Suppress())
         {
-            SuppressMany();
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            SuppressMany();
-            Check(GC.GetAllocatedBytesForCurrentThread() - before == 0, "An unchanged ordinary scope allocated per-call state.");
+            Check(AllocatesNothing(SuppressMany), "An unchanged ordinary scope allocated per-call state.");
         }
         using (UiExecutionContext.System())
         {
-            SystemMany();
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            SystemMany();
-            Check(GC.GetAllocatedBytesForCurrentThread() - before == 0, "An unchanged cleanup scope allocated per-call state.");
+            Check(AllocatesNothing(SystemMany), "An unchanged cleanup scope allocated per-call state.");
         }
         Check(!UiExecutionContext.IsSystem && UiExecutionContext.Current is null, "The allocation check leaked cleanup authority.");
 
+        // A collection on another thread can charge the unused rest of this thread's allocation
+        // buffer to one sample. Per-call state would show in every sample.
+        static bool AllocatesNothing(Action scopes)
+        {
+            scopes();
+            for (var sample = 0; sample < 100; sample++)
+            {
+                var before = GC.GetAllocatedBytesForCurrentThread();
+                scopes();
+                if (GC.GetAllocatedBytesForCurrentThread() == before) return true;
+            }
+            return false;
+        }
         static void SuppressMany() { for (var index = 0; index < 4096; index++) { using var scope = UiExecutionContext.Suppress(); } }
         static void SystemMany() { for (var index = 0; index < 4096; index++) { using var scope = UiExecutionContext.System(); } }
     }

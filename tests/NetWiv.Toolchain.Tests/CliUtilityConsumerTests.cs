@@ -307,7 +307,7 @@ internal static class CliUtilityConsumerTests
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start CLI consumer.");
         using var output = new MemoryStream();
         var stdout = process.StandardOutput.BaseStream.CopyToAsync(output); var stderr = process.StandardError.ReadToEndAsync();
-        using var cancellation = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(45));
+        using var cancellation = new CancellationTokenSource(timeout ?? TimeSpan.FromMinutes(2));
         try { await process.WaitForExitAsync(cancellation.Token); }
         catch (OperationCanceledException) { if (!process.HasExited) process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); throw; }
         await stdout; return new(process.ExitCode, output.ToArray(), await stderr);

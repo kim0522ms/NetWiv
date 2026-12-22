@@ -110,13 +110,13 @@ internal static class MacPolicySmoke
             try
             {
                 await Report("initial:passed");
-                await heldEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await heldEntered.Task.Observed();
                 await window.NavigateAsync(new Uri("netwiv://app/after.html"));
                 await Report("replacement:ready");
-                await heldCancelled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await heldCancelled.Task.Observed();
                 Require(heldEpoch is not null && !window.IsDocumentCurrent(heldEpoch));
                 releasePolicy.TrySetResult();
-                await heldFinished.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await heldFinished.Task.Observed();
                 await window.WebView.EvaluateAsync("void this.policyFixture.checkReplacement();");
                 await Report("replacement:clean");
             }
@@ -129,7 +129,7 @@ internal static class MacPolicySmoke
         }
         async Task Report(string expected)
         {
-            var actual = await reports.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+            var actual = await reports.Reader.ReadAsync().AsTask().Observed();
             if (actual != expected) throw new InvalidOperationException("The policy guest assertion failed: " + actual);
         }
     }

@@ -35,7 +35,7 @@ internal static partial class RestartChecks
         string nonce = Guid.NewGuid().ToString("N"), pipe = "netwiv-restart-" + nonce;
         string state = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "netwiv-owned-restart-" + nonce));
         if (OperatingSystem.IsLinux()) Directory.CreateDirectory(state, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var deadline = new CancellationTokenSource(Observation.Limit * 4);
         using var server = new NamedPipeServerStream(pipe, PipeDirection.InOut, 2, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
@@ -101,7 +101,7 @@ internal static partial class RestartChecks
             process.Kill(); // Only this fixture's exact Process object, never a process-tree/name sweep.
         }
         catch (InvalidOperationException) when (process.HasExited) { }
-        process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+        process.WaitForExitAsync().Observed().GetAwaiter().GetResult();
     }
 
     private static void ReadRestartProof(BinaryReader reader, string stage, string nonce, int process, string owner, CancellationToken deadline)
@@ -133,7 +133,7 @@ internal static partial class RestartChecks
         if (!restarting && !arguments[5..].SequenceEqual(RestartArguments()))
             throw new InvalidOperationException("Restart changed literal empty, quoted, Unicode or trailing-slash arguments.");
         // A broken launch cannot recurse indefinitely or outlive this owned test.
-        using var watchdog = new Timer(_ => Environment.Exit(124), null, TimeSpan.FromSeconds(45), Timeout.InfiniteTimeSpan);
+        using var watchdog = new Timer(_ => Environment.Exit(124), null, Observation.Limit * 3, Timeout.InfiniteTimeSpan);
         using var client = new NamedPipeClientStream(".", pipe, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         client.Connect(15000);
         using var writer = new BinaryWriter(client, Encoding.UTF8, leaveOpen: true);
@@ -176,7 +176,7 @@ internal static partial class RestartChecks
         builder.Permissions.AllowLocal("restart-ready");
         var restarter = new CheckedRestarter(handler, () =>
         {
-            (startupWork ?? throw new InvalidOperationException("The restart startup did not run.")).WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            (startupWork ?? throw new InvalidOperationException("The restart startup did not run.")).Observed().GetAwaiter().GetResult();
             AssertRestartNativeStopped(backend, running!, native!, handle, lifecycle);
             WriteRestartProof(writer, "old-native-stopped", nonce, identity.Owner);
         });
@@ -193,7 +193,7 @@ internal static partial class RestartChecks
                     DesktopWindow window = await session.CreateWindowAsync(new WindowOptions { Id = "restart", Visible = false }, RestartPage(nonce));
                     native = (LinuxWindow)window.Host;
                     handle = ((INativeWindowHandle)window.Host).Handle;
-                    await ready.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                    await ready.Task.Observed();
                     await window.SetTitleAsync("Owned native restart ready");
                     if (restarting) await session.RequestRestartAsync(plan);
                     else await session.StopAsync();
@@ -255,7 +255,7 @@ internal static partial class RestartChecks
             throw;
         }
         replacement.Kill();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var timeout = new CancellationTokenSource(Observation.Limit);
         ReapReplacement(replacement.Id, timeout.Token);
     }
 

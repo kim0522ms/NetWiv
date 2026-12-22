@@ -85,7 +85,7 @@ public sealed partial class LinuxDesktopBackend : IDesktopBackend
 
     public ValueTask<IWindowHost> CreateWindowAsync(WindowOptions window, WebViewOptions webView,
         WebViewCallbacks callbacks, CancellationToken beforeAdmission = default) =>
-        Dispatcher.InvokeAsync<IWindowHost>(() =>
+        CreateViewAsync<IWindowHost>(webView, () =>
         {
             var host = new LinuxWindow(this, window, webView, callbacks);
             _windows.Add(host);
@@ -96,6 +96,22 @@ public sealed partial class LinuxDesktopBackend : IDesktopBackend
         }, beforeAdmission);
 
     internal void Remove(LinuxWindow window) { Dispatcher.TopLevels!.Remove(window); _windows.Remove(window); hiddenByApplication.Remove(window); }
+    /// <summary>Creates a view on the UI thread. A closed persistent profile is opened after its engine has released it.
+    /// The wait does not block the UI thread. An engine that never ends delays the view for ten seconds at most.</summary>
+    internal ValueTask<T> CreateViewAsync<T>(WebViewOptions options, Func<T> create, CancellationToken beforeAdmission) where T : class =>
+        LinuxProfile.Existing(options) is { } profile ? CreateAfterReleaseAsync(profile, create, beforeAdmission) : Dispatcher.InvokeAsync(create, beforeAdmission);
+    private async ValueTask<T> CreateAfterReleaseAsync<T>(string profile, Func<T> create, CancellationToken beforeAdmission) where T : class
+    {
+        for (var waited = System.Diagnostics.Stopwatch.StartNew(); ;)
+        {
+            var busy = waited.Elapsed < TimeSpan.FromSeconds(10) && await Task.Run(() => LinuxProfile.IsBeingReleased(profile), beforeAdmission).ConfigureAwait(false);
+            var view = await Dispatcher.InvokeAsync(() => busy && !IsOpen(profile) ? null : create(), beforeAdmission).ConfigureAwait(false);
+            if (view is not null) return view;
+            await Task.Delay(20, beforeAdmission).ConfigureAwait(false);
+        }
+    }
+    private bool IsOpen(string profile) => _contexts.Keys.Any(key => !key.Ephemeral && Path.Combine(key.Directory!, key.ProfileId) == profile);
+
     internal LinuxBrowserContext AcquireContext(WebViewOptions options)
     {
         if (options.Context is { BrowserExtensionsEnabled: true } or { FluentScrollbars: true })

@@ -98,10 +98,10 @@ internal static class BackendInvocationTests
         f.Activate(Fixture.Local);
         ExpandedTests.Check(!pending.IsCompleted && f.Calls == 1, "Navigation affected the backend call.");
         caller.Cancel();
-        Expect<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult());
+        Expect<OperationCanceledException>(() => pending.Observed().GetAwaiter().GetResult());
         var shutdown = f.Session.InvokeAsync(grant, "echo", Json("value")).AsTask();
         f.Session.BeginStopping();
-        Expect<OperationCanceledException>(() => shutdown.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult());
+        Expect<OperationCanceledException>(() => shutdown.Observed().GetAwaiter().GetResult());
         Expect<OperationCanceledException>(() => Invoke(f.Session, grant));
         ExpandedTests.Check(f.Calls == 2, "Dispatch continued after shutdown.");
     }
@@ -158,7 +158,7 @@ internal static class BackendInvocationTests
         var grant = dispatcher.CreateInvokeAuthorization("relay");
         var pending = dispatcher.InvokeAsync(grant, "wait", Json("input")).AsTask();
         dispatcher.Dispose();
-        Expect<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult());
+        Expect<OperationCanceledException>(() => pending.Observed().GetAwaiter().GetResult());
         Expect<OperationCanceledException>(() => dispatcher.CreateInvokeAuthorization("relay"));
         ExpandedTests.Check(resource.Disposals == 1, "Standalone shutdown lost a pending resource.");
     }

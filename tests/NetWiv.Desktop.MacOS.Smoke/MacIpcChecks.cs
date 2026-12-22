@@ -69,9 +69,9 @@ internal static class MacIpcChecks
                 await ReadReports("main:disposed");
                 await main.NavigateAsync(new Uri(session.LocalAssetBase, "transfer.html"));
                 await ReadReports("transfer:ready");
-                await transfers.NavigationStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                await cancellation.Started("navigation").WaitAsync(TimeSpan.FromSeconds(10));
-                await cancellation.Started("late").WaitAsync(TimeSpan.FromSeconds(10));
+                await transfers.NavigationStarted.Task.Observed();
+                await cancellation.Started("navigation").Observed();
+                await cancellation.Started("late").Observed();
                 await main.NavigateAsync(new Uri(session.LocalAssetBase, "replacement.html"));
                 await ReadReports("replacement:ready");
                 await transfers.VerifyNavigationAsync();
@@ -80,7 +80,7 @@ internal static class MacIpcChecks
                 await main.WebView.EvaluateAsync("void this.ipcFixture.checkReplacement();");
                 await ReadReports("replacement:clean");
                 await main.WebView.EvaluateAsync("void this.ipcFixture.startClose();");
-                await cancellation.Started("close").WaitAsync(TimeSpan.FromSeconds(10));
+                await cancellation.Started("close").Observed();
                 await main.CloseAsync();
                 if (!child.IsClosed) throw new InvalidOperationException("The IPC fixture retained a child after its parent closed.");
                 await cancellation.VerifyClosed("close");
@@ -96,7 +96,7 @@ internal static class MacIpcChecks
             var remaining = expected.ToHashSet(StringComparer.Ordinal);
             for (var index = 0; index < expected.Length; index++)
             {
-                var actual = await reports.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15));
+                var actual = await reports.Reader.ReadAsync().AsTask().Observed();
                 if (!remaining.Remove(actual)) throw new InvalidOperationException("Guest event assertion: " + actual);
             }
         }
@@ -232,9 +232,9 @@ internal sealed class MacIpcCancellation
         { Interlocked.Increment(ref deniedCalls); return ValueTask.FromResult(value); });
         builder.Endpoints.Add("ipc-check", MacIpcJson.Default.String, MacIpcJson.Default.String, async (mode, _, _) =>
         {
-            if (mode == "abort-started") await Started("abort").WaitAsync(TimeSpan.FromSeconds(10));
+            if (mode == "abort-started") await Started("abort").Observed();
             else if (mode == "abort-closed") await VerifyClosed("abort");
-            else if (mode == "replacement") { await lateFinished.Task.WaitAsync(TimeSpan.FromSeconds(10)); VerifySecurity(expectedWaitCalls: 2); }
+            else if (mode == "replacement") { await lateFinished.Task.Observed(); VerifySecurity(expectedWaitCalls: 2); }
             else throw new InvalidOperationException("Unknown cancellation assertion.");
             return "ok";
         });
@@ -242,8 +242,8 @@ internal sealed class MacIpcCancellation
         builder.Permissions.DenyLocal("ipc-denied");
     }
     internal Task Started(string mode) => started[mode].Task;
-    internal Task VerifyClosed(string mode) => closed[mode].Task.WaitAsync(TimeSpan.FromSeconds(10));
-    internal async Task ReleaseLate() { releaseLate.TrySetResult(); await lateFinished.Task.WaitAsync(TimeSpan.FromSeconds(10)); }
+    internal Task VerifyClosed(string mode) => closed[mode].Task.Observed();
+    internal async Task ReleaseLate() { releaseLate.TrySetResult(); await lateFinished.Task.Observed(); }
     internal void VerifySecurity(int expectedWaitCalls = 3)
     {
         if (Volatile.Read(ref waitCalls) != expectedWaitCalls || Volatile.Read(ref protectedCalls) != 1 || Volatile.Read(ref deniedCalls) != 0)
@@ -395,20 +395,20 @@ internal sealed class MacIpcTransfers
             switch (value)
             {
                 case "paused":
-                    await creditFull.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    await creditFull.Task.Observed();
                     if (Volatile.Read(ref produced) != 2) throw new InvalidOperationException("An unconsumed native stream exceeded two credits.");
                     break;
                 case "items-closed":
-                    await creditClosed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    await creditClosed.Task.Observed();
                     if (Volatile.Read(ref produced) > 3) throw new InvalidOperationException("The producer exceeded two initial credits and one consumed item.");
                     break;
                 case "binary-closed":
-                    await binaryClosed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    await binaryClosed.Task.Observed();
                     if (Volatile.Read(ref cancelledBinaryRead) is <= 0 or > 2 * 48 * 1024) throw new InvalidOperationException("A cancelled binary stream exceeded its available credits.");
                     break;
-                case "upload-paused": await uploadPaused.Task.WaitAsync(TimeSpan.FromSeconds(5)); break;
+                case "upload-paused": await uploadPaused.Task.Observed(); break;
                 case "upload-closed":
-                    await uploadClosed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    await uploadClosed.Task.Observed();
                     if (!uploadToken.IsCancellationRequested) throw new InvalidOperationException("A browser upload abort did not cancel its native producer.");
                     break;
                 default: throw new InvalidOperationException("Unknown transfer assertion.");
@@ -443,7 +443,7 @@ internal sealed class MacIpcTransfers
     }
     internal async Task VerifyNavigationAsync()
     {
-        await navigationClosed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await navigationClosed.Task.Observed();
         if (!navigationToken.IsCancellationRequested) throw new InvalidOperationException("Navigation retained a native stream's document lifetime.");
         Console.WriteLine("PASS: actual WK SDK stream credits/order/cancel, empty/large binary/upload bytes and navigation revocation");
     }

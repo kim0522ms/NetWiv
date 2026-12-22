@@ -87,6 +87,7 @@ public sealed class DesktopApplication : IDisposable
         finally
         {
             context.Stopped();
+            context.ObserveStartup();
             updates.Cancel();
             polling.GetAwaiter().GetResult();
         }
@@ -137,14 +138,23 @@ public sealed class DesktopBackendContext
         session.Start(dispatcher, localAssetBase);
         dispatcher.Faulted += session.Fail;
         activationConsumer = ConsumeActivationsAsync();
-        dispatcher.PostSystem(() => _ = StartAsync());
+        dispatcher.PostSystem(() => starting = StartAsync());
     }
 
+    /// <summary>A startup callback that stops the session resumes while the native loop ends. Its later
+    /// failure belongs to this run. Any other stop leaves an unfinished callback behind, as before.</summary>
+    internal void ObserveStartup()
+    {
+        if (session.StoppedByStartup && Volatile.Read(ref starting) is { } pending) pending.Wait(TimeSpan.FromSeconds(30));
+    }
+
+    private Task? starting;
     private async Task StartAsync()
     {
         try
         {
             await session.StartLifecyclesAsync().ConfigureAwait(false);
+            session.EnterStartup();
             // Backends keep this context for the full native loop. Transfer the
             // single-use callback before awaiting it so its captures can be collected.
             if (session.State == DesktopSessionState.Running)
@@ -301,8 +311,14 @@ public sealed partial class DesktopSession
         }
     }
 
+    private static readonly AsyncLocal<DesktopSession?> startupFlow = new();
+    private volatile bool stoppedByStartup;
+    internal bool StoppedByStartup => stoppedByStartup;
+    internal void EnterStartup() => startupFlow.Value = this;
+
     public ValueTask StopAsync()
     {
+        if (ReferenceEquals(startupFlow.Value, this)) stoppedByStartup = true;
         if (LifecycleCallback.Value is { Active: true } current && ReferenceEquals(current.Session, this))
             throw new InvalidOperationException("A lifecycle callback cannot await its own shutdown. Use RequestStop instead.");
         lock (gate)

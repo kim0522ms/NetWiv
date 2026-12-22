@@ -128,7 +128,7 @@ app.Run(async session =>
             TestNative.gtk_widget_show(hiddenContent);
             return true;
         });
-        await activated.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await activated.Task.Observed();
         await session.Dispatcher.InvokeAsync(() =>
         {
             Check(!leaf!.State.Checked && TestNative.gtk_check_menu_item_get_active(NativeLeaf(((INativeWindowHandle)second.Host).Handle)) == 0,
@@ -151,7 +151,7 @@ app.Run(async session =>
             catch (NotSupportedException) { }
             return true;
         });
-        await closeRole.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await closeRole.Task.Observed();
         Check(!roleWindow.IsClosed, "GTK menu close action obeys managed veto and rejects unsupported roles");
         int references = await session.Dispatcher.InvokeAsync(() =>
         {
@@ -181,7 +181,7 @@ app.Run(async session =>
                 TestNative.gtk_dialog_response(chooser, -6);
                 return true;
             });
-            await pending.WaitAsync(TimeSpan.FromSeconds(5));
+            await pending.Observed();
         }
         finally { File.Delete(openPath); }
         var message = services.ShowMessageDialogAsync(new MessageDialogOptions { Title = "Synthetic message", Message = "Synthetic content", Buttons = MessageDialogButtons.YesNoCancel, YesLabel = "Continue", NoLabel = "Stop", CancelLabel = "Leave" }, (INativeWindowHandle)first.Host).AsTask();
@@ -195,7 +195,7 @@ app.Run(async session =>
         var modalParent = await session.CreateWindowAsync(new WindowOptions { Id = "modal-parent", Width = 240, Height = 160 }, new WebViewOptions { Source = new Uri("about:blank") });
         var parentMessage = services.ShowMessageDialogAsync(new MessageDialogOptions { Title = "Synthetic parent message", Message = "Synthetic active modal", Buttons = MessageDialogButtons.OkCancel }, (INativeWindowHandle)modalParent.Host).AsTask();
         await FindDialog(session, "Synthetic parent message"); await modalParent.CloseAsync();
-        Check(await parentMessage.WaitAsync(TimeSpan.FromSeconds(5)) == MessageDialogResult.Cancel, "active GTK message dialog cancels on parent destruction");
+        Check(await parentMessage.Observed() == MessageDialogResult.Cancel, "active GTK message dialog cancels on parent destruction");
         modalParent = await session.CreateWindowAsync(new WindowOptions { Id = "modal-folder-parent", Width = 240, Height = 160 }, new WebViewOptions { Source = new Uri("about:blank") });
         var parentFolders = services.ShowFileDialogAsync(new FileDialogOptions { Title = "Synthetic parent folders", Kind = FileDialogKind.OpenFolders, InitialDirectory = Path.GetTempPath() }, (INativeWindowHandle)modalParent.Host).AsTask();
         dialog = await FindDialog(session, "Synthetic parent folders");
@@ -206,7 +206,7 @@ app.Run(async session =>
             return true;
         });
         await modalParent.CloseAsync();
-        Check((await parentFolders.WaitAsync(TimeSpan.FromSeconds(5))).Outcome == DialogOutcome.CancelledByUser, "active GTK file dialog cancels on parent destruction");
+        Check((await parentFolders.Observed()).Outcome == DialogOutcome.CancelledByUser, "active GTK file dialog cancels on parent destruction");
         using (var cancellation = new CancellationTokenSource())
         {
             var waiting = services.ShowFileDialogAsync(new FileDialogOptions { Title = "Synthetic cancellation", Kind = FileDialogKind.OpenFiles, InitialDirectory = Path.GetTempPath() }, (INativeWindowHandle)first.Host, cancellation.Token).AsTask();
@@ -231,7 +231,7 @@ app.Run(async session =>
                 var hotkey = NewSignal(); var released = NewSignal();
                 leases[0].Activated += () => { ProbePublicCallback(); hotkey.TrySetResult(); };
                 leases[0].Released += () => { ProbePublicCallback(); released.TrySetResult(); };
-                TestNative.InjectShortcut(); await hotkey.Task.WaitAsync(TimeSpan.FromSeconds(10)); await released.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                TestNative.InjectShortcut(); await hotkey.Task.Observed(); await released.Task.Observed();
                 Check(true, "XCB native shortcut activation and release on owned display");
                 if (clipboardEnabled)
                 {
@@ -242,7 +242,7 @@ app.Run(async session =>
                         // The FIFO dispatcher executes StartRead before this inspection.
                         Check(await session.Dispatcher.InvokeAsync(() => reader.PendingClipboardReadCount) == 1, "native clipboard read waits for owned unresponsive selection");
                         await reader.DisposeAsync();
-                        try { await pending.WaitAsync(TimeSpan.FromSeconds(5)); throw new InvalidOperationException("A disposed clipboard read remained active."); } catch (OperationCanceledException) { }
+                        try { await pending.Observed(); throw new InvalidOperationException("A disposed clipboard read remained active."); } catch (OperationCanceledException) { }
                         Check(await session.Dispatcher.InvokeAsync(() => reader.PendingClipboardReadCount) == 0, "service disposal terminates pending clipboard read ownership");
                     }
                     await services.WriteClipboardTextAsync("Synthetic replacement selection");
@@ -294,7 +294,7 @@ app.Run(async session =>
             releaseCallbacks.TrySetResult();
             foreach (var probe in callbackProbes)
             {
-                try { await probe.WaitAsync(TimeSpan.FromSeconds(5)); throw new InvalidOperationException("A public shortcut callback inherited system cleanup admission."); }
+                try { await probe.Observed(); throw new InvalidOperationException("A public shortcut callback inherited system cleanup admission."); }
                 catch (InvalidOperationException error) when (!error.Message.StartsWith("A public", StringComparison.Ordinal)) { }
             }
             Check(true, "portal/XCB public callbacks cannot retain system admission in awaited continuations");
@@ -348,7 +348,7 @@ static nint FindChooser(nint widget)
 }
 static async Task<nint> FindDialog(DesktopSession session, string title)
 {
-    for (var attempt = 0; attempt < 200; attempt++)
+    for (var waited = System.Diagnostics.Stopwatch.StartNew(); waited.Elapsed < Observation.Limit;)
     {
         var found = await session.Dispatcher.InvokeAsync(() =>
         {

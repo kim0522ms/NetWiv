@@ -31,7 +31,7 @@ internal static partial class Program
                     AssertRestartExecutable(child);
                     if (child.Id == Environment.ProcessId)
                         throw new InvalidOperationException("Window-state restore did not use a distinct process.");
-                    child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(90)).GetAwaiter().GetResult();
+                    child.WaitForExitAsync().WaitAsync(Observation.Limit * 4).GetAwaiter().GetResult();
                     if (child.ExitCode != 0)
                     {
                         Console.Error.Write(errors.GetAwaiter().GetResult());
@@ -50,7 +50,7 @@ internal static partial class Program
         if (phase is not ("save" or "restore") || !Guid.TryParseExact(nonce, "N", out _) ||
             Path.GetFileName(root) != "netwiv-window-state-" + nonce || !Path.IsPathFullyQualified(root))
             throw new ArgumentException("Invalid owned window-state phase.");
-        using var watchdog = new Timer(_ => Environment.Exit(124), null, TimeSpan.FromSeconds(80), Timeout.InfiniteTimeSpan);
+        using var watchdog = new Timer(_ => Environment.Exit(124), null, Observation.Limit * 3, Timeout.InfiniteTimeSpan);
         using var files = new ScopedFileSystem(root, FilePermissions.Read | FilePermissions.Write);
         var store = new WindowStateStore(files);
         var backend = new WindowsDesktopBackend();
@@ -217,7 +217,7 @@ internal static partial class Program
                 DpiCoordinates.ToPhysical(snapshot.ClientSize, snapshot.ScaleFactor) == DpiCoordinates.ToPhysical(size.Value, snapshot.ScaleFactor)) &&
                 (position is null || snapshot.Position == position)) return snapshot;
             await Task.Delay(25);
-        } while (deadline.Elapsed < TimeSpan.FromSeconds(5));
+        } while (deadline.Elapsed < Observation.Limit);
         throw new InvalidOperationException("The owned window did not reach its expected persisted geometry/state.");
     }
 

@@ -159,7 +159,11 @@ static async Task AssetTransport()
     }, new Uri("netwiv://app/"), maximumClients: 1);
     var waiting = client.GetAsync(draining.BaseUri);
     await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-    await ThrowsAsync<HttpRequestException>(async () => { using var rejected = await client.GetAsync(draining.BaseUri).WaitAsync(TimeSpan.FromSeconds(5)); });
+    // The server closes a saturated connection at once. HttpClient can then report the raw socket error.
+    var refused = false;
+    try { using var rejected = await client.GetAsync(draining.BaseUri).WaitAsync(TimeSpan.FromSeconds(5)); }
+    catch (Exception exception) when (exception is HttpRequestException or SocketException) { refused = true; }
+    Check(refused, "A saturated server refuses another client.");
     Check(activeHandlers == 1, "Saturated clients must not start unbounded handler work.");
     await draining.DisposeAsync();
     try { await waiting; } catch (HttpRequestException) { }

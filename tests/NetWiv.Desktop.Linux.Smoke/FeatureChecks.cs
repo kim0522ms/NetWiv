@@ -166,19 +166,15 @@ internal static partial class FeatureChecks
                 await Task.Delay(25);
             }
             await peer.CloseAsync();
+            // Hold the engine at the end of its work. The next view must wait for the final values instead of missing them.
+            var engines = LinuxProfile.Engines(Path.Combine(directory, "synthetic"));
+            Require(engines.Count == 1, "one network process owns the persistent profile");
+            foreach (var engine in engines) if (kill(engine, 19) != 0) throw new InvalidOperationException("The network process could not be paused.");
+            var resumed = Task.Run(async () => { await Task.Delay(1500); foreach (var engine in engines) _ = kill(engine, 18); });
             await p.CloseAsync();
-            // WebKit releases the persistent profile on final context destruction.
-            var lockPath = Path.Combine(directory, "synthetic", ".netwiv.lock");
-            using (var deadline = new CancellationTokenSource(Observation.Limit))
-            {
-                while (true)
-                {
-                    try { using var lease = File.Open(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None); break; }
-                    catch (IOException) when (File.Exists(lockPath)) { await Task.Delay(20, deadline.Token); }
-                }
-            }
             var reopened = await Create("persistent-reopened", profile); await Ready(reopened.WebView);
             Require(await Eval(reopened.WebView, persisted) == "true", "persistent cookie/storage profile reopen");
+            await resumed;
             await reopened.CloseAsync();
         }
         finally
@@ -191,6 +187,7 @@ internal static partial class FeatureChecks
             }
         }
     }
+    [System.Runtime.InteropServices.LibraryImport("libc")] private static partial int kill(int process, int signal);
     private static void Require(bool value, string name) { if (!value) throw new InvalidOperationException(name); Console.WriteLine("PASS: " + name); }
     private static async Task GrabAfterRemap(DesktopWindow window)
     {

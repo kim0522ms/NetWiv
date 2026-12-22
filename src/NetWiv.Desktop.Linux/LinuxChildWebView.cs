@@ -7,7 +7,7 @@ internal sealed partial class LinuxWindow
     public ValueTask<IChildWebViewHost> CreateWebViewAsync(WebViewOptions options, LogicalRect bounds, WebViewCallbacks callbacks, CancellationToken beforeAdmission = default) =>
         CreateWebViewAsync(options, bounds, callbacks, false, beforeAdmission);
     public ValueTask<IChildWebViewHost> CreateWebViewAsync(WebViewOptions options, LogicalRect bounds, WebViewCallbacks callbacks, bool initiallyFocused, CancellationToken beforeAdmission = default) =>
-        _owner.Dispatcher.InvokeAsync<IChildWebViewHost>(() =>
+        _owner.CreateViewAsync<IChildWebViewHost>(options, () =>
         {
             EnsureLive();
             if (_parent is not null) throw new NotSupportedException("Child WebViews require a top-level window parent.");

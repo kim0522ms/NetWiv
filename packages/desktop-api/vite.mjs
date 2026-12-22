@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import ts from 'typescript'
 import { projectSymbols } from './vite-project.mjs'
-import { keyTransform } from './vite-keys.mjs'
+import { keyTransform, parametersOf } from './vite-keys.mjs'
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const pathOf = id => id.split('?')[0].replaceAll('\\', '/')
@@ -174,7 +174,7 @@ export function netwivIpc({ contract: input, sharedClient }) {
         }
         for (const key of helpers) {
           const [name, fn] = functions.get(key) ?? []
-          const parameter = fn?.parameters[0]
+          const parameter = fn && parametersOf(fn)[0]
           if (!parameter || !ts.isIdentifier(parameter.name) || key === sharedClient.name)
             this.error('Invalid shared client event export: ' + key)
           bindings.set(symbol(name), { key: 'event' })

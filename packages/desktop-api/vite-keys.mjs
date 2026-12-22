@@ -1,5 +1,8 @@
 import ts from 'typescript'
 
+// A TypeScript this parameter is erased and takes no argument.
+export const parametersOf = fn => fn.parameters.filter(p => !ts.isIdentifier(p.name) || p.name.text !== 'this')
+
 // This module runs only in the build process. Flow starts at a resolved IPC
 // call or subscription, never at a property spelling or a structurally similar type.
 export function keyTransform({ contract, schema, symbol, change, error, uses = new Map(), sources, builtin, explicit }) {
@@ -216,7 +219,7 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
     for (const use of uses.get(symbol(name)) ?? []) output(use, shape, mode)
   }
   const active = new Set(), consumers = new Map(), requestUses = new Set()
-  const forwarded = new Map(), origins = new Map()
+  const forwarded = new Map(), origins = new Map(), delivered = new Set()
   const returns = new Map()
   function returnValues(fn) {
     if (returns.has(fn)) return returns.get(fn)
@@ -276,8 +279,6 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
     if (ts.isVariableDeclaration(d) && d.parent.flags & ts.NodeFlags.Const && d.initializer &&
         (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer) && !d.initializer.asteriskToken)) return d.initializer
   }
-  // A TypeScript this parameter is erased and takes no argument.
-  const parametersOf = fn => fn.parameters.filter(p => !ts.isIdentifier(p.name) || p.name.text !== 'this')
   function hasArguments(fn) {
     function visit(n) {
       if (ts.isFunctionLike(n) && !ts.isArrowFunction(n)) return false
@@ -314,6 +315,37 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
       if (before !== decisions.size || consumers.has(fn)) incoming(fn, 0, node)
     }
   }
+  const tested = (p, node) => ts.isIfStatement(p) && p.expression === node || ts.isConditionalExpression(p) && p.condition === node ||
+    ts.isBinaryExpression(p) && p.left === node && p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+    ts.isPrefixUnaryExpression(p) && p.operator === ts.SyntaxKind.ExclamationToken ||
+    ts.isBinaryExpression(p) && [ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.EqualsEqualsEqualsToken,
+      ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(p.operatorToken.kind)
+  // The subscriber is rewritten for the payload. Other calls or escapes of the
+  // same handler inside the shared helper would hand it untransformed data.
+  function handlerUses({ fn, handler, passed }) {
+    if (hasArguments(fn)) fail(fn, 'untracked arguments object')
+    for (const ref of uses.get(handler) ?? []) {
+      const p = ref.parent, call = ts.isCallExpression(p) && p.expression === ref ? p : undefined
+      if (tested(p, ref) || ts.isTypeOfExpression(p)) continue
+      if (call && (!call.arguments.length || absent(call.arguments[0]) || delivered.has(call))) continue
+      const indirect = ts.isPropertyAccessExpression(p) && ['call', 'apply'].includes(p.name.text) && ts.isCallExpression(p.parent)
+      const value = call ? call.arguments[0] : indirect ? p.parent.arguments[1] : undefined
+      if (passed ? passed.has(ref) : !value || !local(value, fn)) continue
+      fail(ref, 'event handler also used outside this IPC flow')
+    }
+  }
+  // The helper that calls the transport is the trust boundary. Reject only data
+  // that it builds itself without any value the transport delivered.
+  function local(node, fn) {
+    while (unwrap(node)) node = node.expression
+    if (!ts.isObjectLiteralExpression(node) && !ts.isArrayLiteralExpression(node)) return false
+    const received = n => {
+      const d = ts.isIdentifier(n) ? symbol(n)?.valueDeclaration : undefined
+      const owner = d && ts.findAncestor(d, ts.isParameter)?.parent
+      return owner && owner !== fn || ts.forEachChild(n, received)
+    }
+    return !received(node)
+  }
   function output(node, shape, mode) {
     if (!contains(shape)) return
     const p = node.parent
@@ -341,7 +373,10 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
     if (ts.isCallExpression(p) && p.expression === node) fail(node, 'DTO invoked as a function')
     if (ts.isCallExpression(p) && p.arguments.includes(node)) {
       const target = ts.isIdentifier(p.expression) && forwarded.get(symbol(p.expression))
-      if (target && p.arguments[0] === node) return callback(target, shape)
+      if (target && p.arguments[0] === node) {
+        delivered.add(p)
+        return callback(target, shape)
+      }
       const fn = functionOf(p.expression)
       if (fn) {
         if (p.arguments.some(ts.isSpreadElement)) fail(node, 'spread call arguments')
@@ -483,11 +518,7 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
     const s = resolve(shape)
     if (s.items && ts.isForOfStatement(p) && p.expression === node && ts.isVariableDeclarationList(p.initializer))
       return bind(p.initializer.declarations[0].name, s.items)
-    if (ts.isIfStatement(p) && p.expression === node || ts.isConditionalExpression(p) && p.condition === node ||
-        ts.isBinaryExpression(p) && p.left === node && p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
-        ts.isPrefixUnaryExpression(p) && p.operator === ts.SyntaxKind.ExclamationToken ||
-        ts.isBinaryExpression(p) && [ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.EqualsEqualsEqualsToken,
-          ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(p.operatorToken.kind)) return
+    if (tested(p, node)) return
     if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.InKeyword &&
         p.right === node && ts.isStringLiteralLike(p.left)) {
       const [wire] = member(shape, p.left.text, p.left)
@@ -551,8 +582,12 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
       for (const { call, e, descriptor, payload, wrapper } of calls.splice(0)) {
         origin = call
         if (wrapper) {
-          forwarded.set(wrapper.handler, call.arguments[1])
-          try { callback(wrapper.callback, payload) } finally { forwarded.delete(wrapper.handler) }
+          delivered.clear()
+          if (wrapper.callback) {
+            forwarded.set(wrapper.handler, call.arguments[1])
+            try { callback(wrapper.callback, payload) } finally { forwarded.delete(wrapper.handler) }
+          } else callback(call.arguments[1], payload)
+          if (delivered.size || !wrapper.callback) handlerUses(wrapper)
         } else if (payload) callback(call.arguments[1], payload)
         else {
           // Resolve the two sides independently so a bad request doesn't

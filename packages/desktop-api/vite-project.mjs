@@ -1,6 +1,6 @@
 import ts from 'typescript'
 import { dirname } from 'node:path'
-import { keyTransform } from './vite-keys.mjs'
+import { keyTransform, parametersOf } from './vite-keys.mjs'
 
 // A solution-style tsconfig lists no files and delegates to its references.
 // Prefer a project that includes the client directly over one that only imports it.
@@ -95,7 +95,7 @@ export function projectSymbols(shared, client, contract, schema) {
     const name = memberName(access)
     if (name && Object.hasOwn(contract.fields, name)) flow.field(access, contract.fields[name])
   }
-  const wrappers = new Map(), forwards = new Set()
+  const wrappers = new Map(), passes = new Map(), forwards = new Set()
   // A helper may forward the event name but project the inner payload.
   // Follow the actual handler argument rather than assuming frame === payload.
   for (const [node, sym] of entries) {
@@ -103,18 +103,29 @@ export function projectSymbols(shared, client, contract, schema) {
     if (!events.has(sym) || !ts.isCallExpression(call) || call.expression !== node ||
         !call.arguments.length || !ts.isIdentifier(call.arguments[0])) continue
     const d = symbol(call.arguments[0])?.valueDeclaration
-    if (!d || !ts.isParameter(d) || d.parent.parameters[0] !== d) continue
-    const fn = d.parent
+    if (!d || !ts.isParameter(d) || parametersOf(d.parent)[0] !== d) continue
+    const fn = d.parent, target = parametersOf(fn)[1]
     const name = ts.isVariableDeclaration(fn.parent) ? fn.parent.name : fn.name
     if (!name || !events.has(symbol(name))) continue
     const helper = symbol(name)
     forwards.add(call)
-    if (call.arguments[1] && ts.isIdentifier(call.arguments[1]) && fn.parameters[1] &&
-        symbol(call.arguments[1]) === symbol(fn.parameters[1].name)) continue
-    if (wrappers.has(helper) || !fn.parameters[1] || !ts.isIdentifier(fn.parameters[1].name) ||
+    if (call.arguments[1] && ts.isIdentifier(call.arguments[1]) && target &&
+        symbol(call.arguments[1]) === symbol(target.name)) {
+      if (!passes.has(helper)) passes.set(helper, { fn, handler: symbol(target.name), passed: new Set() })
+      passes.get(helper).passed.add(call.arguments[1])
+      continue
+    }
+    if (wrappers.has(helper) || !target || !ts.isIdentifier(target.name) ||
         !call.arguments[1] || !ts.isArrowFunction(call.arguments[1]) && !ts.isFunctionExpression(call.arguments[1]))
       throw new Error('Unresolved IPC payload (ambiguous event forwarding)')
-    wrappers.set(helper, { callback: call.arguments[1], handler: symbol(fn.parameters[1].name) })
+    wrappers.set(helper, { fn, callback: call.arguments[1], handler: symbol(target.name), passed: new Set() })
+  }
+  for (const [helper, pass] of passes) if (!wrappers.has(helper)) wrappers.set(helper, pass)
+  for (const helper of events.keys()) {
+    const d = helper.valueDeclaration, fn = d && ts.isVariableDeclaration(d) ? d.initializer : d
+    if (wrappers.has(helper) || !fn || !ts.isFunctionLike(fn) || !fn.body) continue
+    const target = parametersOf(fn)[1]
+    if (target && ts.isIdentifier(target.name)) wrappers.set(helper, { fn, handler: symbol(target.name) })
   }
   const origins = new Map(), participants = new Set()
   for (const [node, sym] of entries) {

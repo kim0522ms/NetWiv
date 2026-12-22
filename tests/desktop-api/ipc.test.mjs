@@ -288,6 +288,57 @@ test('v2 project follows module aliases, helper functions, shared requests and n
     start(entry + '\n' + leak)
     await assert.rejects(run('entry'), /dynamic or escaping value/, leak)
   }
+  // A shared event helper may only call the handler with the traced payload.
+  const backendSource = sources.backend
+  const helper = (on, request) => `import {createCommands} from './endpoints'
+      export const api=createCommands(client)
+      export const on=${on}
+      export const request=${request}`
+  const listen = '(event,handle)=>client.listen(event,handle)'
+  const project = 'on(event, frame=>handle(frame.payload, frame.requestId))'
+  const direct = entry.replace('(data, id)=>sink(data.title, id)', 'data=>sink(data.payload.title)')
+  assert.notEqual(direct, entry)
+  for (const [request, consumer] of [
+    [`(event,handle)=>{if(!handle||typeof handle!=='function')return;return ${project}}`, entry],
+    [`(event,handle)=>{handle(null);return ${project}}`, entry],
+    [`function(this: void,event,handle){return ${project}}`, entry],
+    ['(event,handle)=>{if(handle)return on(event,handle)}', direct]]) {
+    sources.backend = helper(listen, request)
+    start(consumer)
+    assert.match((await run('entry')).code, /sink\(data(\["wire-frame"\])?\["wire-name"\]/, request)
+    await run('backend')
+  }
+  for (const [request, consumer] of [
+    ["(event,handle)=>on(event, frame=>{handle({title:'local'});handle(frame.payload)})", entry],
+    ['(event,handle)=>on(event, frame=>{handle(cache);handle(frame.payload)})', entry],
+    [`(event,handle)=>{handle({title:'local'});return ${project}}`, entry],
+    [`(event,handle)=>{save(handle);return ${project}}`, entry],
+    [`(event,handle)=>{save({handle});return ${project}}`, entry],
+    [`(event,handle)=>{handle.call(null,{title:'local'});return ${project}}`, entry],
+    [`(event,handle)=>{const h=handle;h({title:'local'});return ${project}}`, entry],
+    [`(event,handle)=>{const h=handle||noop;h({title:'local'});return ${project}}`, entry],
+    [`(event,handle)=>{handle=noop;return ${project}}`, entry],
+    [`function(event,handle){arguments[1]({title:'local'});return ${project}}`, entry],
+    [`(event,handle)=>{on(event,handle);return ${project}}`, entry],
+    ["(event,handle)=>{handle({payload:{title:'local'}});return on(event,handle)}", direct],
+    ['(event,handle)=>{save(handle);return on(event,handle)}', direct]]) {
+    sources.backend = helper(listen, request)
+    start(consumer)
+    await assert.rejects(run('entry'), /event handler also used outside|untracked arguments/, request)
+  }
+  // The base helper receives its data from the transport, never from a literal.
+  const base = direct.replace("request('updated'", "on('updated'").replace('{api,request}', '{api,on}')
+  sources.backend = helper('(event,handle)=>client.listen(event,message=>handle(message.data))', listen)
+  start(base)
+  assert.match((await run('entry')).code, /on\("e", data=>sink\(data\["wire-frame"\]\["wire-name"\]\)\)/)
+  for (const on of ["(event,handle)=>{handle({payload:{title:'local'}});return client.listen(event,handle)}",
+    "(event,handle)=>{handle.call(null,{payload:{title:'local'}});return client.listen(event,handle)}",
+    "function(event,handle){arguments[1]({payload:{title:'local'}});return client.listen(event,handle)}"]) {
+    sources.backend = helper(on, listen)
+    start(base)
+    await assert.rejects(run('entry'), /event handler also used outside|untracked arguments/, on)
+  }
+  sources.backend = backendSource
   // Property names and the arguments object of a nested function are unrelated.
   start(entry + '\nfunction keep(x){save({arguments:1}, local.arguments, function(){return arguments});return x.title} keep(first)')
   assert.match((await run('entry')).code, /return x\["wire-name"\]/)

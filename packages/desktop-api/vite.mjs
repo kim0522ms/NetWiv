@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import ts from 'typescript'
+import { projectSymbols } from './vite-project.mjs'
 import { keyTransform } from './vite-keys.mjs'
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -50,6 +51,18 @@ export function readIpcContract(input) {
   return { contract, schema }
 }
 
+// Reject literal mapping tables before fingerprinting. A logical name alone
+// (for instance a storage key) is not a leak. The CLI also checks final assets.
+function hasKeyMap(source, keys) {
+  const text = typeof source === 'string' ? source : new TextDecoder().decode(source)
+  const pair = /(?:^|[,{\[])\s*(?:["'\x60]([^"'\x60\n]+)["'\x60]|([\w$-]+))\s*[:,]\s*["'\x60]([^"'\x60\n]+)["'\x60]/g
+  for (const [, quoted, bare, right] of text.matchAll(pair)) {
+    const left = quoted ?? bare
+    if (keys[left] === right || keys[right] === left) return true
+  }
+  return false
+}
+
 export function netwivIpc({ contract: input, sharedClient }) {
   const shared = sharedClient && pathOf(resolve(sharedClient.module))
   const helpers = new Set(sharedClient?.events ?? [])
@@ -57,7 +70,7 @@ export function netwivIpc({ contract: input, sharedClient }) {
   const file = resolve(input)
   const module = pathOf(resolve(dirname(file), 'endpoints.ts'))
   const schemaPath = resolve(dirname(file), 'endpoints.schema.json')
-  let contract, schema, seen, sharedSeen
+  let contract, schema, seen, sharedSeen, project
   return {
     name: 'netwiv-ipc', enforce: 'pre', apply: 'build',
     buildStart() {
@@ -68,6 +81,7 @@ export function netwivIpc({ contract: input, sharedClient }) {
       const inputs = readIpcContract(file)
       contract = inputs.contract
       schema = inputs.schema
+      project = contract.version === 2 && shared ? projectSymbols(shared, sharedClient, contract, schema) : null
     },
     shouldTransformCachedModule() { return true },
     async transform(code, id) {
@@ -78,9 +92,11 @@ export function netwivIpc({ contract: input, sharedClient }) {
       }
       // Do not recursively resolve third-party modules through Rollup's
       // CommonJS loader. It can wait for its own transform in cyclic packages.
-      if (!contract.opaque || pathOf(id).includes('/node_modules/') || !/\.[cm]?[jt]sx?$/.test(pathOf(id)) || !code.includes('import') && !code.includes('export')) return
+      if (!contract.opaque || pathOf(id).includes('/node_modules/') || !/\.[cm]?[jt]sx?$/.test(pathOf(id))) return
       const owner = isShared(id)
-      const source = ts.createSourceFile(pathOf(id), code, ts.ScriptTarget.Latest, true)
+      const unit = project?.unit(pathOf(id), code)
+      if (!unit?.edits && !unit?.error && !code.includes('import') && !code.includes('export')) return
+      const source = unit?.source ?? ts.createSourceFile(pathOf(id), code, ts.ScriptTarget.Latest, true)
       const fail = node => this.error('Unresolved IPC reference ' + node.getText(source).slice(0, 80) +
         '. Use a named import and a static generated IPC member. Dynamic access, forwarding and enumeration are unsupported.', node.getStart(source))
       const dynamic = []
@@ -105,20 +121,22 @@ export function netwivIpc({ contract: input, sharedClient }) {
         if (isShared(target.id)) sharedImports.push(node)
         else imports.push(node)
       }
-      if (!imports.length && !sharedImports.length && !owner) return
+      if (unit?.error) this.error(unit.error.message, unit.error.node.getStart(source))
+      if (!imports.length && !sharedImports.length && !owner && !unit?.edits && !unit?.explicit.length) return
       // Use lexical symbols, not spelling. A shadowing parameter with an
       // identical name must never be rewritten.
       const opts = { noLib: true, noResolve: true, allowJs: true, target: ts.ScriptTarget.Latest }
       const host = ts.createCompilerHost(opts)
       host.getSourceFile = name => name === source.fileName ? source : undefined
-      const checker = ts.createProgram([source.fileName], opts, host).getTypeChecker()
+      const checker = unit?.checker ?? ts.createProgram([source.fileName], opts, host).getTypeChecker()
       const symbol = node => ts.isShorthandPropertyAssignment(node.parent)
         ? checker.getShorthandAssignmentValueSymbol(node.parent)
         : ts.isExportSpecifier(node.parent) ? checker.getExportSpecifierLocalTargetSymbol(node.parent)
         : checker.getSymbolAtLocation(node)
       const bindings = new Map(), changes = [], needed = new Map()
       const change = (node, text) => changes.push([node.getStart(source), node.end, text])
-      const payload = contract.version !== 2 ? null : keyTransform({ contract, schema, symbol, change,
+      if (unit?.edits) for (const [node, value] of unit.edits) change(node, value)
+      const payload = contract.version !== 2 ? null : keyTransform({ contract, schema, symbol, change, builtin: unit?.builtin,
         error: (message, node) => this.error(message, node.getStart(source)) })
       for (const node of imports) {
         const keep = []
@@ -136,6 +154,10 @@ export function netwivIpc({ contract: input, sharedClient }) {
           if (key === sharedClient.name) bindings.set(symbol(spec.name), { key: 'createCommands', client: spec.name.text })
           if (helpers.has(key)) bindings.set(symbol(spec.name), { key: 'event' })
         }
+      }
+      if (unit) {
+        for (const access of unit.explicit)
+          if (bindings.get(symbol(access.expression))?.key !== 'fieldIds') fail(access)
       }
       const exported = node => node.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)
       let clientFound = false
@@ -166,7 +188,7 @@ export function netwivIpc({ contract: input, sharedClient }) {
         if (client && ts.isCallExpression(access) && access.arguments[0] === node && access.arguments.length === 2 &&
             ts.isPropertyAccessExpression(access.expression) && access.expression.name.text === 'hasOwn' &&
             ts.isIdentifier(access.expression.expression) && access.expression.expression.text === 'Object' &&
-            !symbol(access.expression.expression) && ts.isStringLiteralLike(access.arguments[1])) {
+            (!symbol(access.expression.expression) || unit?.builtin(access.expression.expression, 'ObjectConstructor')) && ts.isStringLiteralLike(access.arguments[1])) {
           change(access, String(Object.hasOwn(contract.commands, access.arguments[1].text)))
           return
         }
@@ -177,10 +199,10 @@ export function netwivIpc({ contract: input, sharedClient }) {
         if (!name || !Object.hasOwn(table, name)) fail(access)
         const wire = table[name]
         if (key === 'fieldIds') payload?.field(access, wire)
-        if (key === 'eventIds' && ts.isCallExpression(access.parent) && access.parent.arguments[0] === access)
+        if (key === 'eventIds' && ts.isCallExpression(access.parent) && access.parent.arguments[0] === access && !unit?.origins.has(access.parent))
           payload?.event(access.parent, wire)
         if (key.endsWith('Ids')) return change(access, JSON.stringify(wire))
-        payload?.command(access, wire, !client)
+        if (!unit?.origins.has(access)) payload?.command(access, wire, !client)
         const token = (client ? 'c' : 'd') + wire.replaceAll('-', '$')
         needed.set(token, prefix + token)
         change(access, prefix + token + (client ? '(' + client + ')' : ''))
@@ -228,18 +250,22 @@ export function netwivIpc({ contract: input, sharedClient }) {
           if (!ts.isCallExpression(call) || call.expression !== node || call.questionDotToken) fail(node)
           const name = call.arguments[0]
           if (!name) fail(node)
-          if (ts.isIdentifier(name) && forwardedEvents.has(symbol(name))) return
+          if (ts.isIdentifier(name) && forwardedEvents.has(symbol(name))) {
+            if (payload && !unit?.forwards.has(call)) fail(name)
+            return
+          }
           if ((ts.isPropertyAccessExpression(name) || ts.isElementAccessExpression(name)) &&
               ts.isIdentifier(name.expression) && bindings.get(symbol(name.expression))?.key === 'eventIds') return
           const declaration = ts.isIdentifier(name) && symbol(name)?.valueDeclaration
           const value = declaration && ts.isVariableDeclaration(declaration) && declaration.parent.flags & ts.NodeFlags.Const
             ? declaration.initializer : name
           if (!value || !ts.isStringLiteralLike(value) || !Object.hasOwn(contract.events, value.text)) fail(name)
-          payload?.event(call, contract.events[value.text])
+          if (!unit?.origins.has(call)) payload?.event(call, contract.events[value.text])
           change(name, JSON.stringify(contract.events[value.text]))
         } else if (binding && (binding.key !== 'createCommands' || binding.client)) member(node, binding.key, binding.client)
       })
       payload?.finish(visit)
+      payload?.verify()
       let last = code.length
       for (const [start, end, value] of changes.sort((a, b) => b[0] - a[0])) {
         if (end > last) this.error('Nested IPC references require separate declarations', start)
@@ -264,6 +290,9 @@ export function netwivIpc({ contract: input, sharedClient }) {
             return id && (pathOf(id) === module || isShared(id))
           }))
             this.error('Dynamic IPC imports are unsupported')
+          if (contract.version === 2 && (item.type === 'chunk' || /\.(?:html?|[cm]?js|json)$/i.test(item.fileName)) &&
+              hasKeyMap(item.type === 'chunk' ? item.code : item.source, contract.logicalKeys))
+            this.error('IPC key map in output: ' + item.fileName)
           if (item.type === 'chunk' || /\.(?:html?|[cm]?js)$/i.test(item.fileName))
             files[item.fileName] = sha(item.type === 'chunk' ? item.code : item.source)
         }

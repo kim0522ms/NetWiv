@@ -2,13 +2,25 @@ import ts from 'typescript'
 
 // This module runs only in the build process. Flow starts at a resolved IPC
 // call or subscription, never at a property spelling or a structurally similar type.
-export function keyTransform({ contract, schema, symbol, change, error }) {
+export function keyTransform({ contract, schema, symbol, change, error, uses = new Map(), sources, builtin, explicit }) {
   const keys = contract.logicalKeys
   const endpoints = new Map(schema.endpoints.map(e => [e.id, e]))
-  const calls = [], rewritten = new Map(), uses = new Map(), fields = new Map()
-  const fail = (node, reason = 'dynamic or escaping value') => error(
-    'Unresolved IPC payload (' + reason + '). Use a static property, a literal request or an explicit wire transport.', node)
+  const calls = [], rewritten = new Map(), fields = new Map()
+  let origin
+  const affected = new Map(), decisions = new Map()
+  const note = key => {
+    if (!affected.has(key)) affected.set(key, new Set())
+    affected.get(key).add(origin)
+  }
+  function fail(node, reason = 'dynamic or escaping value', report = error) {
+    const path = node.getSourceFile()
+    const at = path.getLineAndCharacterOfPosition(node.getStart())
+    report('Unresolved IPC payload (' + reason + '). ' + path.fileName.split('/').pop() +
+      ':' + (at.line + 1) + ':' + (at.character + 1) + '. Use a static property, a literal request or an explicit wire transport.',
+      node, new Set([...(affected.get(node) ?? []), origin].filter(Boolean)))
+  }
   const set = (node, value) => {
+    note(node)
     if (rewritten.has(node)) {
       if (rewritten.get(node) !== value) fail(node, 'conflicting wire keys')
       return
@@ -29,14 +41,22 @@ export function keyTransform({ contract, schema, symbol, change, error }) {
       contains(s.additionalProperties, seen) ||
       Object.entries(s.properties ?? {}).some(([k, v]) => Object.hasOwn(keys, k) || contains(v, seen))
   }
+  function field(node) {
+    if (fields.has(node)) explicit?.add(node)
+    return fields.get(node)
+  }
   function key(node) {
     if (ts.isComputedPropertyName(node)) node = node.expression
-    if (fields.has(node)) return fields.get(node)
+    if (fields.has(node)) return field(node)
     if (ts.isIdentifier(node) && !ts.isComputedPropertyName(node.parent) || ts.isStringLiteralLike(node) || ts.isNumericLiteral(node)) return node.text
     fail(node, 'dynamic property')
   }
   function member(shape, name, node) {
     const s = resolve(shape)
+    if (s.carrier) {
+      if (!Object.hasOwn(s.properties, name)) fail(node, 'unknown carrier property')
+      return [name, s.properties[name]]
+    }
     const matches = (s.oneOf ?? [s]).flatMap(t => Object.entries(t.properties ?? {})
       .filter(([wire]) => wire === name || Object.hasOwn(keys, wire) && keys[wire] === name))
     if (!matches.length) {
@@ -46,29 +66,82 @@ export function keyTransform({ contract, schema, symbol, change, error }) {
     const [wire, value] = matches[0]
     if (matches.some(([k, v]) => k !== wire || JSON.stringify(v) !== JSON.stringify(value) && (contains(v) || contains(value))))
       fail(node, 'ambiguous union member')
+    note(node)
+    if (decisions.has(node) && decisions.get(node) !== wire) fail(node, 'conflicting wire keys')
+    decisions.set(node, wire)
     return [wire, value]
   }
   const unwrap = n => ts.isParenthesizedExpression(n) || ts.isAsExpression(n) ||
     ts.isNonNullExpression(n) || ts.isSatisfiesExpression(n) || ts.isTypeAssertionExpression(n)
-  function input(node, shape) {
+  const absent = node => node.kind === ts.SyntaxKind.NullKeyword ||
+    ts.isIdentifier(node) && node.text === 'undefined' && !symbol(node)?.declarations?.length
+  function alternatives(values, shape, seen) {
+    const combined = new Set()
+    for (const value of values) {
+      const branch = new Set(seen)
+      input(value, shape, branch)
+      for (const name of branch) combined.add(name)
+    }
+    for (const name of combined) seen.add(name)
+  }
+  function input(node, shape, seen = new Set()) {
     if (!contains(shape)) return
-    if (!node) throw new Error('Missing IPC request')
-    if (unwrap(node)) return input(node.expression, shape)
-    if (node.kind === ts.SyntaxKind.NullKeyword || ts.isIdentifier(node) && node.text === 'undefined' && !symbol(node)) return
-    if (ts.isConditionalExpression(node)) {
-      input(node.whenTrue, shape)
-      return input(node.whenFalse, shape)
+    if (!node) fail(origin, 'missing IPC request')
+    if (unwrap(node)) return input(node.expression, shape, seen)
+    if (absent(node)) return
+    if (ts.isConditionalExpression(node)) return alternatives([node.whenTrue, node.whenFalse], shape, seen)
+    if (ts.isCallExpression(node)) {
+      const fn = functionOf(node.expression)
+      if (fn) {
+        if (active.has(fn)) fail(node, 'recursive request factory')
+        const result = returnValues(fn)
+        if (!result.length) fail(node, 'missing request factory result')
+        if (fn !== node.expression) incoming(fn, -1, node.expression)
+        active.add(fn)
+        try {
+          alternatives(result, shape, seen)
+        } finally { active.delete(fn) }
+        return
+      }
     }
     if (ts.isIdentifier(node)) {
       const sym = symbol(node), d = sym?.valueDeclaration
+      if (d && ts.isParameter(d) && ts.isIdentifier(d.name) && !d.initializer && !d.dotDotDotToken) {
+        if (active.has(d)) fail(node, 'recursive request')
+        if (!ts.isArrowFunction(d.parent) && hasArguments(d.parent)) fail(d, 'untracked arguments object')
+        active.add(d)
+        requestUses.add(node)
+        note(node)
+        try {
+          const refs = references(d.parent)
+          if (!refs.length) fail(node, 'unobserved request source')
+          const args = refs.map(ref => {
+            const call = ref.parent
+            if (!ts.isCallExpression(call) || call.expression !== ref || call.arguments.some(ts.isSpreadElement))
+              fail(ref, 'indirect request source')
+            const arg = call.arguments[d.parent.parameters.indexOf(d)]
+            if (!arg) fail(ref, 'missing request source')
+            return arg
+          })
+          alternatives(args, shape, seen)
+        } finally { active.delete(d) }
+        return
+      }
       if (!d || !ts.isVariableDeclaration(d) || !(d.parent.flags & ts.NodeFlags.Const) || !d.initializer ||
-          uses.get(sym)?.length !== 1 || ts.isVariableStatement(d.parent.parent) && d.parent.parent.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword))
+          exported(d))
         fail(node, 'request shared with non-IPC code')
-      return input(d.initializer, shape)
+      if (active.has(d)) fail(node, 'recursive request')
+      requestUses.add(node)
+      note(node)
+      active.add(d)
+      try { return input(d.initializer, shape, seen) } finally { active.delete(d) }
     }
     const s = resolve(shape)
+    if (s.items && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+        builtin?.(node.expression.expression, 'Array') && node.expression.name.text === 'map' && node.arguments[0] && ts.isArrowFunction(node.arguments[0]) &&
+        !ts.isBlock(node.arguments[0].body)) return input(node.arguments[0].body, s.items)
     if (s.items && ts.isArrayLiteralExpression(node)) {
-      for (const item of node.elements) input(item, s.items)
+      for (const item of node.elements) ts.isSpreadElement(item) ? input(item.expression, shape) : input(item, s.items)
       return
     }
     if (!ts.isObjectLiteralExpression(node) || s.items) fail(node, 'non-literal request')
@@ -84,10 +157,13 @@ export function keyTransform({ contract, schema, symbol, change, error }) {
           ts.isNumericLiteral(init.operand) && -Number(init.operand.text) === v.const
       }))
       if (variants.length !== 1) fail(node, 'unknown discriminator')
-      return input(node, variants[0])
+      return input(node, variants[0], seen)
     }
-    const seen = new Set()
     for (const p of node.properties) {
+      if (ts.isSpreadAssignment(p)) {
+        input(p.expression, shape, seen)
+        continue
+      }
       if (!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) fail(p, 'spread or accessor')
       if (!s.properties && s.additionalProperties) {
         input(p.initializer ?? p.name, s.additionalProperties)
@@ -103,26 +179,127 @@ export function keyTransform({ contract, schema, symbol, change, error }) {
   }
   function bind(name, shape, mode) {
     if (!contains(shape)) return
-    if (ts.isObjectBindingPattern(name) && !mode) {
+    if (!mode && ts.isArrayBindingPattern(name) && resolve(shape).items) {
       for (const p of name.elements) {
-        if (p.dotDotDotToken) fail(p, 'rest binding')
+        if (ts.isOmittedExpression(p)) continue
+        if (p.initializer) fail(p, 'default DTO')
+        bind(p.name, p.dotDotDotToken ? shape : resolve(shape).items)
+      }
+      return
+    }
+    if (ts.isObjectBindingPattern(name) && !mode) {
+      const removed = new Set()
+      for (const p of name.elements) {
+        if (p.dotDotDotToken) {
+          const s = resolve(shape)
+          if (!s.properties || s.oneOf) fail(p, 'ambiguous rest binding')
+          bind(p.name, { carrier: s.carrier, properties: Object.fromEntries(Object.entries(s.properties).filter(([k]) => !removed.has(k))) })
+          continue
+        }
         const prop = p.propertyName ?? p.name
         const logical = key(prop)
         const [wire, child] = member(shape, logical, prop)
+        removed.add(wire)
         if (logical !== wire) set(prop, JSON.stringify(wire) + (p.propertyName ? '' : ': ' + logical))
         if (p.initializer && contains(child)) fail(p, 'default DTO')
         bind(p.name, child)
       }
       return
     }
-    if (!ts.isIdentifier(name)) fail(name)
+    if (!ts.isIdentifier(name) || !symbol(name)) fail(name)
     for (const use of uses.get(symbol(name)) ?? []) output(use, shape, mode)
   }
-  function callback(fn, shape) {
-    if (!fn || !ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) fail(fn ?? calls[0].call, 'indirect callback')
+  const active = new Set(), consumers = new Map(), requestUses = new Set()
+  const forwarded = new Map(), origins = new Map()
+  const returns = new Map()
+  function returnValues(fn) {
+    if (returns.has(fn)) return returns.get(fn)
+    const result = []
+    function visit(n) {
+      if (ts.isFunctionLike(n)) return
+      if (ts.isReturnStatement(n)) { if (n.expression) result.push(n.expression) }
+      else ts.forEachChild(n, visit)
+    }
+    if (ts.isBlock(fn.body)) visit(fn.body)
+    else result.push(fn.body)
+    returns.set(fn, result)
+    return result
+  }
+  const exported = d => d.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) ||
+    ts.isVariableDeclaration(d) && d.parent.parent.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)
+  function references(fn) {
+    const d = ts.isVariableDeclaration(fn.parent) ? fn.parent : fn
+    if (!d.name || !ts.isIdentifier(d.name) || !ts.isVariableDeclaration(d) && !ts.isFunctionDeclaration(d)) fail(fn, 'untracked callback')
+    if (!sources && exported(d)) fail(fn, 'untracked function export')
+    return uses.get(symbol(d.name)) ?? []
+  }
+  function incoming(fn, index, site) {
+    if (!site || site === fn) return
+    if (!consumers.has(fn)) consumers.set(fn, new Map())
+    const params = consumers.get(fn)
+    if (!params.has(index)) params.set(index, new Set())
+    params.get(index).add(site)
+    note(site)
+  }
+  function verify(report = error) {
+    origin = undefined
+    for (const [fn, params] of consumers) {
+      for (const [index, sites] of params) {
+        for (const use of references(fn)) {
+          if (sites.has(use)) continue
+          const call = use.parent
+          if (index >= 0 && ts.isCallExpression(call) && call.expression === use &&
+              call.arguments[index]?.kind === ts.SyntaxKind.NullKeyword) continue
+          for (const site of sites) fail(site, 'function also used outside this IPC flow', report)
+          fail(fn, 'function also used outside this IPC flow', report)
+          break
+        }
+      }
+    }
+    for (const use of requestUses)
+      for (const ref of uses.get(symbol(use)) ?? [])
+        if (!requestUses.has(ref)) fail(use, 'request shared with non-IPC code', report)
+  }
+  function functionOf(node) {
+    if (!node) return
+    if (ts.isArrowFunction(node) || ts.isFunctionExpression(node) && !node.asteriskToken) return node
+    if (!ts.isIdentifier(node)) return
+    const d = symbol(node)?.valueDeclaration
+    if (!d || d.getSourceFile().isDeclarationFile || sources && !sources.has(d.getSourceFile())) return
+    if (ts.isFunctionDeclaration(d) && d.body && !d.asteriskToken) return d
+    if (ts.isVariableDeclaration(d) && d.parent.flags & ts.NodeFlags.Const && d.initializer &&
+        (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer) && !d.initializer.asteriskToken)) return d.initializer
+  }
+  function hasArguments(fn) {
+    function visit(n) {
+      if (ts.isFunctionLike(n) && !ts.isArrowFunction(n)) return false
+      if (ts.isIdentifier(n) && n.text === 'arguments' && n.parent.name !== n) return true
+      return ts.forEachChild(n, visit)
+    }
+    return visit(fn.body)
+  }
+  function parameter(fn, index, shape, mode, caller) {
+    const param = fn.parameters[index]
+    if (!param || param.dotDotDotToken || param.initializer) fail(fn, 'callback parameters')
+    if (active.has(param)) fail(param, 'recursive DTO flow')
+    if (!ts.isArrowFunction(fn) && hasArguments(fn)) fail(fn, 'untracked arguments object')
+    active.add(param)
+    origins.set(fn, caller)
+    try { bind(param.name, shape, mode) } finally {
+      active.delete(param)
+      origins.delete(fn)
+    }
+  }
+  function callback(node, shape) {
+    const fn = functionOf(node)
+    if (!fn) fail(node ?? origin, 'indirect callback')
     if (fn.parameters.length > 2 || fn.parameters[0]?.dotDotDotToken || fn.parameters[0]?.initializer)
       fail(fn, 'callback parameters')
-    if (fn.parameters[0]) bind(fn.parameters[0].name, shape)
+    if (fn.parameters[0]) {
+      const before = decisions.size
+      parameter(fn, 0, shape, undefined, node.parent)
+      if (before !== decisions.size || consumers.has(fn)) incoming(fn, 0, node)
+    }
   }
   function output(node, shape, mode) {
     if (!contains(shape)) return
@@ -132,14 +309,160 @@ export function keyTransform({ contract, schema, symbol, change, error }) {
       if (!(p.parent.flags & ts.NodeFlags.Const) || p.parent.parent.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) fail(p)
       return bind(p.name, shape, mode)
     }
-    if (ts.isExpressionStatement(p) || ts.isVoidExpression(p)) return
+    if (ts.isExpressionStatement(p) || ts.isVoidExpression(p) || ts.isTypeOfExpression(p)) return
+    // A static application envelope can carry a DTO without changing its own
+    // keys. Trace each value to its uses, never synthesize a DTO projection.
+    if (!mode && (ts.isPropertyAssignment(p) && p.initializer === node ||
+        ts.isShorthandPropertyAssignment(p) && p.name === node)) {
+      const properties = Object.create(null)
+      for (const prop of p.parent.properties) {
+        if (!ts.isPropertyAssignment(prop) && !ts.isShorthandPropertyAssignment(prop))
+          fail(prop, 'ambiguous carrier')
+        const name = key(prop.name)
+        if (Object.hasOwn(properties, name) || name === '__proto__') fail(prop, 'ambiguous carrier')
+        properties[name] = prop === p ? shape : {}
+      }
+      return output(p.parent, { carrier: true, properties })
+    }
+    if (ts.isSpreadAssignment(p)) fail(node, 'DTO spread into an untracked object')
+    if (ts.isCallExpression(p) && p.expression === node) fail(node, 'DTO invoked as a function')
+    if (ts.isCallExpression(p) && p.arguments.includes(node)) {
+      const target = ts.isIdentifier(p.expression) && forwarded.get(symbol(p.expression))
+      if (target && p.arguments[0] === node) return callback(target, shape)
+      const fn = functionOf(p.expression)
+      if (fn) {
+        if (p.arguments.some(ts.isSpreadElement)) fail(node, 'spread call arguments')
+        const index = p.arguments.indexOf(node), before = decisions.size
+        parameter(fn, index, shape, mode, p)
+        if (before !== decisions.size || consumers.get(fn)?.has(index)) incoming(fn, index, p.expression)
+        return
+      }
+      if (!mode && ts.isPropertyAccessExpression(p.expression) && ts.isIdentifier(p.expression.expression) &&
+          p.expression.expression.text === 'Array' && (!symbol(p.expression.expression) || builtin?.(p.expression.expression, 'ArrayConstructor')) && p.expression.name.text === 'isArray') return
+    }
+    if (ts.isConditionalExpression(p) && p.condition !== node) {
+      const other = p.whenTrue === node ? p.whenFalse : p.whenTrue
+      if (other.kind === ts.SyntaxKind.NullKeyword || resolve(shape).items &&
+          ts.isArrayLiteralExpression(other) && !other.elements.length) return output(p, shape, mode)
+      fail(node, 'mixed conditional result')
+    }
+    if (ts.isBinaryExpression(p) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(p.operatorToken.kind)) {
+      if (p.left === node && (p.right.kind === ts.SyntaxKind.NullKeyword ||
+          resolve(shape).items && ts.isArrayLiteralExpression(p.right) && !p.right.elements.length))
+        return output(p, shape, mode)
+    }
+    if (ts.isReturnStatement(p) || ts.isArrowFunction(p) && p.body === node) {
+      const fn = ts.isArrowFunction(p) ? p : ts.findAncestor(p, ts.isFunctionLike)
+      if (!fn || fn.asteriskToken) fail(node)
+      const async = fn.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword)
+      const site = origins.get(fn)
+      if (returnValues(fn).some(r => r !== node && !absent(r))) fail(node, 'mixed DTO returns')
+      if (site && ts.isCallExpression(site)) {
+        if (site.arguments[0] && functionOf(site.arguments[0]) === fn) {
+          const method = site.expression.name?.text
+          if (method === 'then') return output(site, shape, 'promise')
+          if (method === 'map' && !async && !mode) return output(site, { items: shape })
+          fail(node, 'escaping callback result')
+        }
+        if (functionOf(site.expression) === fn) return output(site, shape, async ? 'promise' : mode)
+      }
+      if (ts.isCallExpression(fn.parent) && fn.parent.arguments.includes(fn) && !fn.parent.arguments.some(ts.isSpreadElement)) {
+        const call = fn.parent, method = call.expression
+        if (ts.isPropertyAccessExpression(method) && call.arguments[0] === fn && call.arguments.length === 1) {
+          if (method.name.text === 'then' && builtin?.(method.expression, 'Promise'))
+            return output(call, shape, 'promise')
+          if (method.name.text === 'map' && builtin?.(method.expression, 'Array')) {
+            if (!mode && !async) return output(call, { items: shape })
+            const all = call.parent
+            if (ts.isCallExpression(all) && all.arguments[0] === call && ts.isPropertyAccessExpression(all.expression) &&
+                all.expression.name.text === 'all' && ts.isIdentifier(all.expression.expression) &&
+                all.expression.expression.text === 'Promise' && builtin(all.expression.expression, 'PromiseConstructor'))
+              return output(all, { items: shape }, 'promise')
+          }
+        }
+        const outer = functionOf(fn.parent.expression)
+        const runner = outer?.parameters[fn.parent.arguments.indexOf(fn)]
+        if (runner && ts.isIdentifier(runner.name) && !runner.dotDotDotToken && !runner.initializer) {
+          const calls = uses.get(symbol(runner.name)) ?? []
+          const values = returnValues(outer)
+          // Only transparent invocation wrappers. Every successful return
+          // and every use of the supplied callback must agree.
+          const invoked = values.map(r => ts.isAwaitExpression(r) ? r.expression : r)
+          if (calls.length && calls.length === values.length &&
+              calls.every(ref => ts.isCallExpression(ref.parent) && ref.parent.expression === ref && invoked.includes(ref.parent))) {
+            return output(fn.parent, shape, mode === 'promise' || async ||
+              outer.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword) ? 'promise' : mode)
+          }
+        }
+      }
+      const refs = references(fn)
+      if (!refs.length) fail(node, 'unobserved DTO return')
+      if (active.has(fn)) fail(node, 'recursive DTO return')
+      active.add(fn)
+      try {
+        for (const use of refs) {
+          if (!ts.isCallExpression(use.parent) || use.parent.expression !== use) fail(use, 'indirect DTO return')
+          output(use.parent, shape, async ? 'promise' : mode)
+        }
+      } finally { active.delete(fn) }
+      return
+    }
+    if (mode === 'promise' && ts.isArrayLiteralExpression(p) && ts.isCallExpression(p.parent) &&
+        p.parent.arguments[0] === p && !p.elements.some(ts.isSpreadElement)) {
+      const call = p.parent, method = call.expression
+      if (ts.isPropertyAccessExpression(method) && ts.isIdentifier(method.expression) &&
+          method.expression.text === 'Promise' && (!symbol(method.expression) || builtin?.(method.expression, 'PromiseConstructor')) &&
+          ['all', 'allSettled'].includes(method.name.text) && ts.isAwaitExpression(call.parent)) {
+        const decl = call.parent.parent
+        if (ts.isVariableDeclaration(decl) && ts.isArrayBindingPattern(decl.name) &&
+            decl.parent.flags & ts.NodeFlags.Const && !exported(decl) && !decl.name.elements.some(e => e.dotDotDotToken)) {
+          const el = decl.name.elements[p.elements.indexOf(node)]
+          if (!el || ts.isOmittedExpression(el)) return
+          if (el.initializer) fail(el, 'default DTO')
+          return bind(el.name, method.name.text === 'all' ? shape : { properties: { status: {}, reason: {}, value: shape } })
+        }
+      }
+    }
     if (mode === 'promise' && ts.isAwaitExpression(p)) return output(p, shape)
     if (mode === 'stream' && ts.isForOfStatement(p) && p.awaitModifier && ts.isVariableDeclarationList(p.initializer))
       return bind(p.initializer.declarations[0].name, shape)
     if (ts.isPropertyAccessExpression(p) && p.expression === node && ts.isCallExpression(p.parent) && p.parent.expression === p) {
-      if (mode === 'promise' && p.name.text === 'then') return callback(p.parent.arguments[0], shape)
+      if (mode === 'promise' && p.name.text === 'then') {
+        if (p.parent.arguments.length > 1) fail(node, 'mixed promise handlers')
+        return callback(p.parent.arguments[0], shape)
+      }
+      if (mode === 'promise' && p.name.text === 'finally') return output(p.parent, shape, mode)
+      if (mode === 'promise' && p.name.text === 'catch') {
+        const fn = functionOf(p.parent.arguments[0])
+        if (!fn || returnValues(fn).some(r => !absent(r) &&
+            !(resolve(shape).items && ts.isArrayLiteralExpression(r) && !r.elements.length)))
+          fail(node, 'mixed promise fallback')
+        return output(p.parent, shape, mode)
+      }
       if (mode === 'stream' && ['return', 'throw'].includes(p.name.text)) return
-      if (!mode && resolve(shape).items && ['map', 'forEach', 'some', 'every'].includes(p.name.text))
+      if (!mode && resolve(shape).items && p.name.text === 'entries' && ts.isForOfStatement(p.parent.parent)) {
+        const loop = p.parent.parent
+        const binding = loop.initializer.declarations?.[0]?.name
+        if (!binding || !ts.isArrayBindingPattern(binding) || binding.elements.some(e => e.dotDotDotToken || e.initializer))
+          fail(node, 'indirect array entries')
+        const item = binding.elements[1]
+        if (item && !ts.isOmittedExpression(item)) bind(item.name, resolve(shape).items)
+        return
+      }
+      if (!mode && resolve(shape).items && ['sort', 'toSorted'].includes(p.name.text)) {
+        const fn = functionOf(p.parent.arguments[0])
+        if (!fn || fn.parameters.length !== 2) fail(node, 'untracked sort comparator')
+        for (const i of [0, 1]) {
+          parameter(fn, i, resolve(shape).items, undefined, p.parent)
+          incoming(fn, i, p.parent.arguments[0])
+        }
+        return output(p.parent, shape)
+      }
+      if (!mode && resolve(shape).items && ['find', 'filter'].includes(p.name.text)) {
+        callback(p.parent.arguments[0], resolve(shape).items)
+        return output(p.parent, p.name.text === 'filter' ? shape : resolve(shape).items)
+      }
+      if (!mode && resolve(shape).items && ['map', 'forEach', 'some', 'every', 'flatMap'].includes(p.name.text))
         return callback(p.parent.arguments[0], resolve(shape).items)
     }
     if (mode) fail(node, mode + ' escapes its consumer')
@@ -151,12 +474,21 @@ export function keyTransform({ contract, schema, symbol, change, error }) {
         ts.isPrefixUnaryExpression(p) && p.operator === ts.SyntaxKind.ExclamationToken ||
         ts.isBinaryExpression(p) && [ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.EqualsEqualsEqualsToken,
           ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(p.operatorToken.kind)) return
+    if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.InKeyword &&
+        p.right === node && ts.isStringLiteralLike(p.left)) {
+      const [wire] = member(shape, p.left.text, p.left)
+      if (wire !== p.left.text) set(p.left, JSON.stringify(wire))
+      return
+    }
     if (ts.isElementAccessExpression(p) && p.expression === node) {
-      if (s.items) return output(p, s.items)
+      if (s.items) {
+        if (ts.isStringLiteralLike(p.argumentExpression) && p.argumentExpression.text === 'length') return
+        return output(p, s.items)
+      }
       if (!s.properties && s.additionalProperties) return output(p, s.additionalProperties)
       const arg = p.argumentExpression
       if (!ts.isStringLiteralLike(arg) && !fields.has(arg)) fail(arg, 'dynamic property')
-      const name = fields.get(arg) ?? arg.text
+      const name = field(arg) ?? arg.text
       const [wire, child] = member(s, name, arg)
       if (wire !== name) set(arg, JSON.stringify(wire))
       return output(p, child)
@@ -177,6 +509,7 @@ export function keyTransform({ contract, schema, symbol, change, error }) {
   return {
     field(access, wire) { fields.set(access, wire) },
     command(access, wire, descriptor) {
+      origin = access
       const e = endpoints.get(wire)
       if (!e) fail(access, 'missing endpoint schema')
       if (!contains(e.request) && !contains(e.result)) return
@@ -186,13 +519,14 @@ export function keyTransform({ contract, schema, symbol, change, error }) {
         fail(access, 'indirect command')
       calls.push({ call, e, descriptor })
     },
-    event(call, wire) {
+    verify,
+    event(call, wire, wrapper) {
       const payload = schema.events[wire]
-      if (contains(payload)) calls.push({ call, payload })
+      if (contains(payload)) calls.push({ call, payload, wrapper })
     },
-    finish(visit) {
+    finish(visit, analyze = fn => fn()) {
       if (!calls.length) return
-      visit(n => {
+      visit?.(n => {
         if (!ts.isIdentifier(n) || n.parent.name === n && !ts.isShorthandPropertyAssignment(n.parent) && !ts.isExportSpecifier(n.parent) ||
             ts.isBindingElement(n.parent) && n.parent.propertyName === n) return
         const sym = symbol(n)
@@ -200,11 +534,17 @@ export function keyTransform({ contract, schema, symbol, change, error }) {
         if (!uses.has(sym)) uses.set(sym, [])
         uses.get(sym).push(n)
       })
-      for (const { call, e, descriptor, payload } of calls) {
-        if (payload) callback(call.arguments[1], payload)
+      for (const { call, e, descriptor, payload, wrapper } of calls.splice(0)) {
+        origin = call
+        if (wrapper) {
+          forwarded.set(wrapper.handler, call.arguments[1])
+          try { callback(wrapper.callback, payload) } finally { forwarded.delete(wrapper.handler) }
+        } else if (payload) callback(call.arguments[1], payload)
         else {
-          input(call.arguments[descriptor ? 1 : 0], e.request)
-          output(call, e.result, ['stream', 'uploadStream'].includes(e.kind) ? 'stream' : 'promise')
+          // Resolve the two sides independently so a bad request doesn't
+          // hide a valid consumer of a shared callback in another file.
+          analyze(() => input(call.arguments[descriptor ? 1 : 0], e.request))
+          analyze(() => output(call, e.result, ['stream', 'uploadStream'].includes(e.kind) ? 'stream' : 'promise'))
         }
       }
     }

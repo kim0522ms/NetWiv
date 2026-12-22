@@ -29,7 +29,7 @@ try {
     assert.equal(packed.name, '@netwiv/desktop');
     assert.ok(packed.files.some(file => file.path === 'lib/index.js'));
     assert.ok(packed.files.some(file => file.path === 'lib/index.d.ts'));
-    for (const entry of ['vite.mjs', 'vite-keys.mjs', 'vite.d.mts'])
+    for (const entry of ['vite.mjs', 'vite-keys.mjs', 'vite-project.mjs', 'vite.d.mts'])
       assert.ok(packed.files.some(file => file.path === entry), entry);
     assert.ok(packed.files.some(file => file.path === 'LICENSE-APACHE'));
     assert.ok(!packed.files.some(file => /^(?:src|tests|node_modules)\/|\.tgz$|package-lock\.json$/.test(file.path)));

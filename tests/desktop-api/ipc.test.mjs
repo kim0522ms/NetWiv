@@ -169,3 +169,115 @@ test('v2 transforms only contract-bound payloads, including subscriptions, strea
   writeFileSync(file, JSON.stringify({ ...catalog, version: 1 }))
   assert.throws(() => readIpcContract(file), /version/)
 })
+
+test('v2 project follows module aliases, helper functions, shared requests and nested event callbacks without runtime maps', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'ipc-project-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = name => join(dir, name)
+  const write = (name, text) => writeFileSync(file(name), text)
+  const hash = text => createHash('sha256').update('ipc-v1\n' + text).digest('hex')
+  const logicalKeys = { 'wire-term': 'term', 'wire-alt': 'term', 'wire-name': 'title', 'wire-frame': 'payload', 'wire-id': 'requestId' }
+  const item = { properties: { 'wire-name': { type: 'string' } } }
+  const request = { properties: { 'wire-term': { type: 'string' } } }
+  const schema = JSON.stringify({ 'x-netwiv-key-map': hash(JSON.stringify(logicalKeys)), definitions: {},
+    endpoints: [{ id: 's', kind: 'invoke', request, result: item },
+      { id: 'l', kind: 'invoke', request, result: { items: item } },
+      { id: 'm', kind: 'invoke', request: { properties: { 'wire-alt': {} } }, result: item }],
+    events: { e: { properties: { 'wire-id': { type: 'number' }, 'wire-frame': item } } } })
+  write('tsconfig.json', JSON.stringify({ compilerOptions: { paths: { '@/*': ['./*'] } }, include: ['*.ts'] }))
+  write('endpoints.ts', 'generated')
+  write('endpoints.schema.json', schema)
+  write('ipc.contract.json', JSON.stringify({ version: 2, opaque: true, logicalKeys, arguments: {},
+    moduleHash: hash('generated'), fingerprint: hash(schema), commands: { SEARCH: 's', LIST: 'l', OTHER: 'm' },
+    events: { updated: 'e' }, fields: { label: 'wire-name' } }))
+  const module = file('backend.ts')
+  const sources = {
+    backend: `import {createCommands} from './endpoints'
+      export const api=createCommands(client)
+      export const on=(event,handle)=>client.listen(event,handle)
+      export const request=(event,handle)=>on(event, frame=>handle(frame.payload, frame.requestId))`,
+    convert: `export function title(hit){return hit.title}
+      export const saved = {title:"storage"}`,
+    data: `import {api} from './backend'
+      export async function load(input){const hit=await api.SEARCH(input);return hit}`,
+    entry: `import {api,request} from './backend'
+      import {load} from './data'
+      import {title as read} from '@/convert'
+      const search={term:'abc'}
+      const [first, list]=await Promise.all([load(search),api.LIST({...search})])
+      const [hit]=list.filter(h=>h.title)
+      const [result]=await Promise.allSettled([api.SEARCH(search)])
+      const same = x => x
+      const last=await api.SEARCH(search).then(same).then(read)
+      request('updated', (data, id)=>sink(data.title, id))
+      sink(first.title,hit.title,result.value.title,last)`
+  }
+  const context = { addWatchFile() {}, resolve(name) { return { id: file(name.split('/').pop() + '.ts') } },
+    error(message) { throw new Error(message) } }
+  const plugin = netwivIpc({ contract: file('ipc.contract.json'), sharedClient: { module, name: 'api', events: ['on', 'request'] } })
+  function start(entry) {
+    sources.entry = entry
+    for (const [key, value] of Object.entries(sources)) write(key + '.ts', value)
+    plugin.buildStart.call(context)
+  }
+  const run = key => plugin.transform.call(context, sources[key], file(key + '.ts'))
+  const entry = sources.entry
+  start(entry)
+  const convert = (await run('convert')).code
+  assert.match(convert, /hit\["wire-name"\]/)
+  assert.match(convert, /\{title:"storage"\}/)
+  const backend = (await run('backend')).code
+  assert.match(backend, /frame\["wire-frame"\], frame\["wire-id"\]/)
+  assert.doesNotMatch(backend, /\.payload|\.requestId/)
+  const output = (await run('entry')).code
+  assert.match(output, /"wire-term":'abc'/)
+  assert.doesNotMatch(output, /\.title|logicalKeys|\bterm\b:\s*["']wire/)
+  assert.match(output, /data\["wire-name"\]/)
+  assert.match(output, /result.value\["wire-name"\]/)
+  assert.match((await run('data')).code, /return hit/)
+  await plugin.transform.call(context, 'generated', file('endpoints.ts'))
+  const audit = code => plugin.generateBundle.handler.call({ ...context, emitFile() {} }, {}, {
+    'a.js': { type: 'chunk', fileName: 'a.js', code, dynamicImports: [] }
+  })
+  audit(output + convert + backend)
+  for (const leak of [`{title:'wire-name'}`, `{"wire-term":"term"}`, `new Map([['wire-id','requestId']])`])
+    assert.throws(() => audit(leak), /IPC key map/)
+  await assert.rejects(plugin.transform.call(context, sources.convert + ' ', file('convert.ts')), /source changed/)
+  for (const extra of ['read({title:"local"})', 'save(search)', 'save(first)', 'sink(first[key])',
+    'send({...first})', 'const bad=()=>bad();api.SEARCH(bad())']) {
+    start(entry + '\n' + extra)
+    await assert.rejects(run('entry'), /Unresolved IPC payload/, extra)
+  }
+  start(entry + "\nconst make=()=>({term:'test'});api.SEARCH({...make(),term:'bad'})")
+  await assert.rejects(run('entry'), /duplicate property/)
+  start(entry + '\napi.OTHER(search)')
+  await assert.rejects(run('entry'), /conflicting wire keys/)
+  start(entry + '\nfunction leak(x){save(arguments);return x.title} leak(first)')
+  await assert.rejects(run('entry'), /untracked arguments/)
+  start(entry + '\nread({title:"plain"})')
+  await assert.rejects(run('convert'), /outside this IPC flow/)
+  start(entry + `
+    const box = {row: first, title: 'plain'}
+    sink(box.title, box.row.title)
+    const later = async () => 'ready'
+    later().then(() => api.SEARCH(search)).then(read)
+    const rows = await Promise.all([1,2].map(() => api.SEARCH(search)))
+    sink(rows[0].title)`)
+  const more = (await run('entry')).code
+  assert.match(more, /box\.title, box\.row\["wire-name"\]/)
+  assert.match(more, /rows\[0\]\["wire-name"\]/)
+  start(entry + `
+    import {eventIds,fieldIds} from './endpoints'
+    request(eventIds.updated, data => sink(data[fieldIds.label]))`)
+  assert.match((await run('entry')).code, /data\["wire-name"\]/)
+  start(entry + `
+    import {eventIds} from './endpoints'
+    const handle = data => sink(data.title)
+    request(eventIds.updated, handle)
+    unknown(eventIds.updated, handle)`)
+  await assert.rejects(run('entry'), /outside this IPC flow/)
+  start(entry + '\nconst fake = {then(f){save(f())}}; fake.then(()=>api.SEARCH(search))')
+  await assert.rejects(run('entry'), /untracked callback/)
+  start(entry)
+  assert.equal((await run('entry')).code, output)
+})

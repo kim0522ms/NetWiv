@@ -255,6 +255,7 @@ internal static class Program
         var replacement = await SingleInstanceSession.StartOrForwardAsync(identity, new([], root), state);
         Assert(replacement.Primary is not null); await replacement.Primary!.DisposeAsync();
         await DelayedLockRelease(root);
+        if (OperatingSystem.IsWindows()) await DelayedPipeRelease(root);
         await CrashRecovery(root);
     }
 
@@ -271,6 +272,32 @@ internal static class Program
         Assert(aliases.Length == 2);
         using (File.Open(aliases[0], FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
+            pending = SingleInstanceSession.StartOrForwardAsync(identity, new([], root), state);
+            Assert(!pending.IsCompleted);
+        }
+        var replacement = await pending;
+        Assert(replacement.Primary is not null && !replacement.Forwarded);
+        await replacement.Primary!.DisposeAsync();
+    }
+
+    private static async Task DelayedPipeRelease(string root)
+    {
+        var identity = Identity(root, "org.netwiv.delayed" + Guid.NewGuid().ToString("N"));
+        var state = Path.Combine(root, "delayed-pipe");
+        var first = await SingleInstanceSession.StartOrForwardAsync(identity, new([], root), state);
+        var name = first.Primary!.PipeName;
+        await first.Primary.DisposeAsync();
+
+        // Model a dead primary whose pipe handle outlives its file locks.
+        using var canceled = new CancellationTokenSource();
+        Task<InstanceAdmission> pending;
+        using (new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly))
+        {
+            var abandoned = SingleInstanceSession.StartOrForwardAsync(identity, new([], root), state, canceled.Token);
+            Assert(!abandoned.IsCompleted);
+            canceled.Cancel();
+            await ThrowsAsync<OperationCanceledException>(() => abandoned);
             pending = SingleInstanceSession.StartOrForwardAsync(identity, new([], root), state);
             Assert(!pending.IsCompleted);
         }

@@ -64,7 +64,7 @@ internal static class EventChecks
             var remaining = expected.ToHashSet(StringComparer.Ordinal);
             for (var index = 0; index < expected.Length; index++)
             {
-                var actual = await reports.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15));
+                var actual = await reports.Reader.ReadAsync().AsTask().Observed();
                 if (!remaining.Remove(actual)) throw new InvalidOperationException("Guest event assertion: " + actual);
             }
         }

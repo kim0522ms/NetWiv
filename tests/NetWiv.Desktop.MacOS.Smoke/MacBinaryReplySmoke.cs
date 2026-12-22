@@ -74,13 +74,13 @@ internal static class MacBinaryReplySmoke
                 await child.EvaluateAsync("void this.binaryFixture.start('child',false,false);"); await Report("done:child");
                 await child.EvaluateAsync("void this.binaryFixture.start('child-reparent',true,false);"); await Report("blocked:child-reparent");
                 var move = child.ReparentAsync(other, new(0, 0, 100, 100)).AsTask();
-                await streams["child-reparent"].Closed.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                await streams["child-reparent"].Closed.Task.Observed();
                 gates["child-reparent"].SetResult();
-                await move.WaitAsync(TimeSpan.FromSeconds(20)); await Report("ready");
+                await move.Observed(); await Report("ready");
                 if (!ReferenceEquals(child.Parent, other)) throw new InvalidOperationException("Child binary authority retained the former parent.");
                 await child.EvaluateAsync("void this.binaryFixture.start('child-after',false,false);"); await Report("done:child-after");
                 await main.WebView.EvaluateAsync("void this.binaryFixture.start('abort',true,false,true);"); await Report("blocked:abort");
-                await streams["abort"].Closed.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                await streams["abort"].Closed.Task.Observed();
                 if (await backend.Dispatcher.InvokeAsync(() => hosts[0].PendingBinaryCount) != 0)
                     throw new InvalidOperationException("Request cancellation depended on the blocked guest ACK.");
                 gates["abort"].SetResult();
@@ -103,13 +103,13 @@ internal static class MacBinaryReplySmoke
                 await UntilAsync(async () => await backend.Dispatcher.InvokeAsync(() => hosts[0].PendingBinaryCount) == 2);
                 if (new[] { "close-a", "close-b", "close-c" }.Any(id => streams[id].Reads != 1))
                     throw new InvalidOperationException("A paused frame advanced a producer before receipt.");
-                await main.CloseAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
-                foreach (var id in new[] { "close-a", "close-b", "close-c" }) await streams[id].Closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await main.CloseAsync().AsTask().Observed();
+                foreach (var id in new[] { "close-a", "close-b", "close-c" }) await streams[id].Closed.Task.Observed();
                 if (hosts[0].PendingBinaryCount != 0) throw new InvalidOperationException("Close retained a queued or published frame.");
                 await other.WebView.EvaluateAsync("void this.binaryFixture.start('after-close',false,false);"); await Report("done:after-close");
                 await other.WebView.EvaluateAsync("void this.binaryFixture.start('stop',true,false);"); await Report("blocked:stop");
-                await session.StopAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
-                await streams["stop"].Closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await session.StopAsync().AsTask().Observed();
+                await streams["stop"].Closed.Task.Observed();
                 if (!child.IsClosed) throw new InvalidOperationException("Shutdown retained the reparented binary child.");
             }
             finally { await session.StopAsync(); }
@@ -123,7 +123,7 @@ internal static class MacBinaryReplySmoke
         }
         async Task Report(string expected)
         {
-            var value = await reports.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(20));
+            var value = await reports.Reader.ReadAsync().AsTask().Observed();
             if (value != expected) throw new InvalidOperationException("Binary guest assertion: " + value + "; expected " + expected);
         }
     }
@@ -154,9 +154,9 @@ internal static class MacBinaryReplySmoke
         var third = admission.EnterAsync(default).AsTask(); var fourth = admission.EnterAsync(default).AsTask();
         cancellation.Cancel();
         try { await cancelled; throw new InvalidOperationException("Cancelled native waiter was admitted."); } catch (OperationCanceledException) { }
-        first.Dispose(); using var granted = await third.WaitAsync(TimeSpan.FromSeconds(2));
+        first.Dispose(); using var granted = await third.Observed();
         if (fourth.IsCompleted) throw new InvalidOperationException("Native admission exceeded two slots or FIFO.");
-        second.Dispose(); using var last = await fourth.WaitAsync(TimeSpan.FromSeconds(2));
+        second.Dispose(); using var last = await fourth.Observed();
         var closed = admission.EnterAsync(default).AsTask(); admission.Close();
         try { await closed; throw new InvalidOperationException("Closed native waiter was admitted."); } catch (OperationCanceledException) { }
         Console.WriteLine("PASS: fair two-slot managed admission, queued cancellation and close");
@@ -164,7 +164,7 @@ internal static class MacBinaryReplySmoke
     private static async Task Until(Func<bool> predicate) => await UntilAsync(() => Task.FromResult(predicate()));
     private static async Task UntilAsync(Func<Task<bool>> predicate)
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var deadline = new CancellationTokenSource(Observation.Limit);
         while (!await predicate()) await Task.Delay(10, deadline.Token);
     }
     private static ResourceResponse PageResponse(ResourceRequest request)

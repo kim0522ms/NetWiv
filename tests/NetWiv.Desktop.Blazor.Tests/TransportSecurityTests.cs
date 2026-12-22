@@ -83,7 +83,7 @@ internal static class TransportSecurityTests
                     using var otherDocument = new CancellationTokenSource();
                     await RejectAsync(async () => await host.ReceiveAsync(attach, main with { DocumentLifetime = otherDocument.Token }, CancellationToken.None));
                     await host.ReceiveAsync(attach, main, CancellationToken.None);
-                    var oldRoot = await services.GetRequiredService<ProbeState>().Root.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                    var oldRoot = await services.GetRequiredService<ProbeState>().Root.Task.Observed();
                     using var releaseCancellation = new ManualResetEventSlim();
                     var cancellationEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     // Callbacks execute in reverse registration order. Hold CancelAsync before
@@ -91,24 +91,24 @@ internal static class TransportSecurityTests
                     using var blocker = cancellation.Token.Register(() =>
                     {
                         cancellationEntered.TrySetResult();
-                        if (!releaseCancellation.Wait(TimeSpan.FromSeconds(10)))
+                        if (!releaseCancellation.Wait(Observation.Limit))
                             throw new TimeoutException("The delayed cancellation callback was not released.");
                     });
                     Task cancelWork = cancellation.CancelAsync();
                     try
                     {
-                        await cancellationEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                        await cancellationEntered.Task.Observed();
                         var nextActivation = await session.Dispatcher.InvokeAsync(() => mainCallbacks.CommitDocument(ModelBackend.Origin, "next-nonce"));
                         var next = main with { DocumentEpoch = nextActivation.Epoch, DocumentLifetime = window.DocumentLifetime };
                         using var nextCancellation = new CancellationTokenSource();
                         await using var nextStream = host.Messages("", next, nextCancellation.Token).GetAsyncEnumerator();
                         if (!await nextStream.MoveNextAsync() || nextStream.Current != "netwiv:blazor-ready")
                             throw new InvalidOperationException("Delayed old cancellation blocked the new document stream.");
-                        await oldRoot.Lifetime.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+                        await oldRoot.Lifetime.Disposed.Task.Observed();
                         await using (var duplicate = host.Messages("", next, CancellationToken.None).GetAsyncEnumerator())
                             await RejectAsync(async () => await duplicate.MoveNextAsync());
                         releaseCancellation.Set();
-                        await cancelWork.WaitAsync(TimeSpan.FromSeconds(3));
+                        await cancelWork.Observed();
                         await stream.DisposeAsync();
                         await RejectAsync(async () => await host.ReceiveAsync(attach, main, CancellationToken.None));
                         // The retired iterator's finally must not detach the replacement renderer.
@@ -118,7 +118,7 @@ internal static class TransportSecurityTests
                     finally
                     {
                         releaseCancellation.Set();
-                        await cancelWork.WaitAsync(TimeSpan.FromSeconds(3));
+                        await cancelWork.Observed();
                     }
                 }
                 await window.CloseAsync();
@@ -151,7 +151,7 @@ internal static class TransportSecurityTests
                 if (host.Failure.IsCompleted) throw new InvalidOperationException("Navigation failed before its asynchronous result.");
                 pending.SetException(expected);
             }
-            if (!ReferenceEquals(expected, await host.Failure.WaitAsync(TimeSpan.FromSeconds(3))))
+            if (!ReferenceEquals(expected, await host.Failure.Observed()))
                 throw new InvalidOperationException("The host lost the original navigation failure.");
             try { await host.DisposeAsync(); throw new InvalidOperationException("The host did not surface its navigation failure during disposal."); }
             catch (InvalidOperationException error) when (ReferenceEquals(error.InnerException, expected)) { }
@@ -169,7 +169,7 @@ internal static class TransportSecurityTests
         stale.Navigate("index.html");
         current = false;
         navigation.SetCanceled();
-        await checkedRetirement.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await checkedRetirement.Task.Observed();
         if (cancellationHost.Failure.IsCompleted) throw new InvalidOperationException("Expected stale navigation cancellation faulted the host.");
     }
 
@@ -195,7 +195,7 @@ internal static class TransportSecurityTests
             while (!stopped)
             {
                 dispatcher.Drain();
-                if (!stopped && !wake.WaitOne(TimeSpan.FromSeconds(30)))
+                if (!stopped && !wake.WaitOne(Observation.Limit))
                     throw new TimeoutException("Missing dispatcher wake or stop.");
             }
         }

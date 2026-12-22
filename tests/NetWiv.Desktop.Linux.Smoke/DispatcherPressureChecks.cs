@@ -25,9 +25,9 @@ internal static partial class DispatcherPressureChecks
         try
         {
             await session.Dispatcher.InvokeAsync(() => { fixture.Initialize(); return true; });
-            await fixture.FirstPaint.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await fixture.FirstPaint.Task.Observed();
             var pressure = await session.Dispatcher.InvokeAsync(fixture.StartPressure);
-            var result = await pressure.WaitAsync(TimeSpan.FromSeconds(30));
+            var result = await pressure.Observed();
             Console.WriteLine($"GTK pressure: work={result.Work}, in-pressure draws={result.Draws}, last draw={result.LastDrawMilliseconds:F0}ms, elapsed={result.Milliseconds:F0}ms");
             if (result.Work < 64 || result.Draws < 2)
                 throw new InvalidOperationException("GTK did not sustain painting before dispatcher pressure ended.");

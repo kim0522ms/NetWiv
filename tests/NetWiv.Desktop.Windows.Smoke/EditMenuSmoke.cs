@@ -9,7 +9,7 @@ internal static partial class EditMenuSmoke
     internal static void Run()
     {
         using var app = DesktopApplication.CreateBuilder(new WindowsDesktopBackend()).Build();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(Observation.Limit);
         app.Run(async session =>
         {
             var assets = AssetBundle.FromFiles([new("index.html", "<!doctype html><title>edit</title><input value=hello>"u8.ToArray())]);

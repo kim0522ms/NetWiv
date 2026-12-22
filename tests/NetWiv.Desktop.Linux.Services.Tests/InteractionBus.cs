@@ -10,7 +10,7 @@ internal static partial class InteractionBus
     {
         return await Task.Run(() =>
         {
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var deadline = new CancellationTokenSource(Observation.Limit);
             using var bus = new LinuxBus(deadline.Token);
             var reply = bus.Call(destination, path, iface, method, args);
             try { return read(reply); } finally { LinuxNative.g_variant_unref(reply); }

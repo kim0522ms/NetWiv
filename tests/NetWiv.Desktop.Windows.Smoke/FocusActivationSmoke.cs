@@ -61,7 +61,7 @@ internal static partial class NativeDragFixture
             var timeout = Stopwatch.StartNew();
             // SendInput queues delivery. An already-active window is not an acknowledgement:
             // restoring the cursor before the owned button-up can click an unrelated window.
-            while (Volatile.Read(ref activationReleased) == 0 && timeout.Elapsed < TimeSpan.FromSeconds(3)) Thread.Sleep(10);
+            while (Volatile.Read(ref activationReleased) == 0 && timeout.Elapsed < Observation.Limit) Thread.Sleep(10);
             if (Volatile.Read(ref activationReleased) == 0)
                 throw new InvalidOperationException("Owned activation did not receive its pointer release.");
             if (NativeMethods.GetForegroundWindow() != window)

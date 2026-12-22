@@ -93,7 +93,7 @@ internal static partial class DevToolsChecks
                 observed = await view.Dispatcher.InvokeAsync(inspector.Read);
                 if (reported == expected && observed.HasView == expected && observed.Mapped == expected && (!expected || observed.CorrectSource)) return;
                 await Task.Delay(20);
-            } while (deadline.Elapsed < TimeSpan.FromSeconds(15));
+            } while (deadline.Elapsed < Observation.Limit);
             throw new TimeoutException("The inspector snapshot did not match its actual native view/window state"
                 + $" (expected={expected}, reported={reported}, nativeView={observed.HasView}, mapped={observed.Mapped}, source={observed.CorrectSource}, attached={observed.Attached}).");
         }
@@ -117,7 +117,7 @@ internal static partial class DevToolsChecks
             }
             catch (OperationCanceledException) when (!view.IsClosed) { }
             await Task.Delay(20);
-        } while (deadline.Elapsed < TimeSpan.FromSeconds(15));
+        } while (deadline.Elapsed < Observation.Limit);
         throw new TimeoutException("The owned inspected document did not finish loading.");
     }
 

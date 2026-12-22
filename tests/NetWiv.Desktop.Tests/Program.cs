@@ -168,7 +168,7 @@ static void DispatcherConcurrency()
     WaitHandle[] events = [signal, ((IAsyncResult)all).AsyncWaitHandle];
     while (!all.IsCompleted)
     {
-        if (WaitHandle.WaitAny(events, TimeSpan.FromSeconds(30)) == WaitHandle.WaitTimeout)
+        if (WaitHandle.WaitAny(events, Observation.Limit) == WaitHandle.WaitTimeout)
             throw new TimeoutException("Work was stranded without a wake.");
         if (!all.IsCompleted) dispatcher.Drain();
     }
@@ -604,7 +604,7 @@ sealed class PumpBackend : IDesktopBackend, IDisposable
         context.Start(dispatcher, Fixture.Local);
         while (!stop)
         {
-            if (!signal.WaitOne(TimeSpan.FromSeconds(30))) throw new TimeoutException("No UI wake or stop request.");
+            if (!signal.WaitOne(Observation.Limit)) throw new TimeoutException("No UI wake or stop request.");
             dispatcher.Drain();
         }
         context.Stopping();

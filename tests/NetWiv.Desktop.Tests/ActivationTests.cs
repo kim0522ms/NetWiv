@@ -32,7 +32,8 @@ internal static class ActivationTests
             };
             var activation = session.DispatchActivationAsync(Array.Empty<Uri>()).AsTask();
             ExpandedTests.Check(!activation.IsCompleted && !delivered, "Activation cannot race application handler registration during startup.");
-            observer = FinishAsync(session, activation);
+            // Both waiters observe readiness through separate continuations. Stopping cancels one that has not run yet.
+            observer = FinishAsync(session, Task.WhenAll(activation, lifecycle.Wait!));
             return ValueTask.CompletedTask;
         });
         observer!.GetAwaiter().GetResult();

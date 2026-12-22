@@ -61,7 +61,7 @@ internal static class Program
         var session = new RendererSession(services, origin, NewOptions(), "1", _ => Task.CompletedTask, error => failure = error);
         await session.InitializeAsync();
         await session.ReceiveAsync("__bwv:[\"AttachPage\",\"" + origin + "\",\"" + origin + "\"]", CancellationToken.None);
-        var root = await probe.Root.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var root = await probe.Root.Task.Observed();
         var batch = await Message(session, "RenderBatch");
         await session.ReceiveAsync("__bwv:[\"OnRenderCompleted\"," + batch[1].GetInt64() + ",null]", CancellationToken.None);
         var js = root.JS.InvokeAsync<string>("test.echo", ["hello"]).AsTask();
@@ -69,13 +69,13 @@ internal static class Program
         var id = call[1].GetInt64();
         var nested = "[" + id + ",true,\"roundtrip\"]";
         await session.ReceiveAsync("__bwv:[\"EndInvokeJS\"," + id + ",true," + JsonSerializer.Serialize(nested) + "]", CancellationToken.None);
-        Check(await js.WaitAsync(TimeSpan.FromSeconds(3)) == "roundtrip", "Microsoft JSRuntime lost its result.");
+        Check(await js.Observed() == "roundtrip", "Microsoft JSRuntime lost its result.");
         var pending = root.JS.InvokeVoidAsync("test.pending").AsTask();
         await Message(session, "BeginInvokeJS");
         session.Retire();
-        await session.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        await session.DisposeAsync().AsTask().Observed();
         await ThrowsAsync<JSException>(() => pending);
-        await root.Lifetime.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await root.Lifetime.Disposed.Task.Observed();
         await ThrowsAsync<JSException>(() => root.JS.InvokeVoidAsync("test.afterRetirement").AsTask());
         Check(failure is null, "Expected retirement was reported as renderer failure.");
         await session.DisposeAsync();
@@ -111,7 +111,7 @@ internal static class Program
 
     private static async Task<JsonElement> Message(RendererSession session, string type)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var timeout = new CancellationTokenSource(Observation.Limit);
         while (true)
         {
             string payload = await session.Messages.ReadAsync(timeout.Token);
@@ -128,7 +128,7 @@ internal static class Program
     }
     private static async Task ThrowsAsync<T>(Func<Task> action) where T : Exception
     {
-        try { await action().WaitAsync(TimeSpan.FromSeconds(3)); } catch (T) { return; }
+        try { await action().Observed(); } catch (T) { return; }
         throw new InvalidOperationException("Expected " + typeof(T).Name);
     }
 }

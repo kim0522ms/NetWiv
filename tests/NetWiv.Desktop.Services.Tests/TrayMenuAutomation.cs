@@ -24,7 +24,7 @@ internal sealed unsafe partial class TrayMenuAutomation : IDisposable
                 }
                 else if (first && onObserved is null) PostMessageW(owner, 0x1F, 0, 0); // Cancel only this broker's native menu.
             }
-            if (deadline.Elapsed >= TimeSpan.FromSeconds(20) && Interlocked.Exchange(ref forced, 1) == 0)
+            if (deadline.Elapsed >= Observation.Limit && Interlocked.Exchange(ref forced, 1) == 0)
                 PostMessageW(owner, 0x1F, 0, 0);
         }, null, 100, 100);
     }

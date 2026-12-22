@@ -154,14 +154,10 @@ internal static class ExpandedTests
         var transient = fixture.Create("transient");
         var released = CloseOwner(fixture, transient, dispose: true);
         var detached = CloseOwner(fixture, transient, dispose: false);
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
-        Check(!released.Window.IsAlive && !detached.Window.IsAlive,
+        Check(Released(released.Window) && Released(detached.Window),
             "Neither a disposed nor an automatically detached token may retain a closed window.");
         var listener = CloseWithEvents(transient);
-        GC.Collect();
-        Check(!listener.IsAlive, "A closed window must release close-event listeners.");
+        Check(Released(listener), "A closed window must release close-event listeners.");
         GC.KeepAlive(transient);
         GC.KeepAlive(released.Token);
         GC.KeepAlive(detached.Token);
@@ -413,14 +409,29 @@ internal static class ExpandedTests
         var (context, startup) = CreateContext(session);
         context.Start(ui, Fixture.Local);
         ui.Drain();
-        session.WaitForStartupAsync().WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
-        GC.Collect();
-        Check(!startup.IsAlive, "A running backend retained a completed startup callback.");
+        session.WaitForStartupAsync().Observed().GetAwaiter().GetResult();
+        // The thread that completed startup can still be returning from the callback.
+        Check(Released(startup), "A running backend retained a completed startup callback.");
         var activation = SubscribeActivation(session);
         context.Stopped();
-        GC.Collect();
-        Check(!activation.IsAlive, "A stopped session retained activation handlers.");
+        Check(Released(activation), "A stopped session retained activation handlers.");
         GC.KeepAlive(context);
+    }
+
+    /// <summary>Collects until the object is gone. Another thread can hold it on its stack for a
+    /// moment after the observed completion; a retained object still fails at the deadline.</summary>
+    internal static bool Released(WeakReference reference)
+    {
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            if (!reference.IsAlive) return true;
+            if (elapsed.Elapsed > Observation.Limit) return false;
+            Thread.Sleep(1);
+        }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -748,7 +759,19 @@ internal sealed class FeatureChild(IWindowHost parent, QueuedUiDispatcher ui, We
             Parent = destination; Bounds = nextBounds; DuringNativeReparent?.Invoke(); return true;
         });
     }
-    public ValueTask RefreshDocumentAsync() { Refreshes++; Activate(); return ValueTask.CompletedTask; }
+    internal TaskCompletionSource? NextRefresh { get; set; }
+    public ValueTask RefreshDocumentAsync() => RefreshDocumentAsync(default);
+    public async ValueTask RefreshDocumentAsync(CancellationToken closing)
+    {
+        Refreshes++;
+        if (NextRefresh is { } gate)
+        {
+            NextRefresh = null;
+            await gate.Task.WaitAsync(closing);
+            await ui.InvokeAsync(() => { Activate(); return true; });
+        }
+        else Activate();
+    }
     public async ValueTask CloseAsync()
     {
         await ui.InvokeAsync(() => { if (CloseCount == 0) { CloseCount++; callbacks.Closed(); } return true; });
@@ -787,7 +810,7 @@ internal sealed class LifecycleBackend(List<string> trace) : IDesktopBackend, ID
         context.Start(dispatcher, Fixture.Local);
         while (!stopped)
         {
-            if (!signal.WaitOne(TimeSpan.FromSeconds(30))) throw new TimeoutException("No UI wake or stop request.");
+            if (!signal.WaitOne(Observation.Limit)) throw new TimeoutException("No UI wake or stop request.");
             dispatcher.Drain();
         }
         context.Stopped();

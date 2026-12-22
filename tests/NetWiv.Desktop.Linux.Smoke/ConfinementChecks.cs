@@ -28,7 +28,7 @@ internal static class ConfinementChecks
 
     private static async Task Check(DesktopSession session, LinuxDesktopBackend backend, bool input)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        using var timeout = new CancellationTokenSource(Observation.Limit * 3);
         var token = timeout.Token;
         var ordinary = await session.CreateWindowAsync(new() { Id = "ordinary", State = input ? WindowState.Fullscreen : WindowState.Normal }, Page);
         await Ready(ordinary.WebView, token);

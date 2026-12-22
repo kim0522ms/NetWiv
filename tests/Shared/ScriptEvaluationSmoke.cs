@@ -7,7 +7,7 @@ internal static class ScriptEvaluationSmoke
     internal static int RunPolicies(IDesktopBackend backend)
     {
         using var app = DesktopApplication.CreateBuilder(backend).Build();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        using var timeout = new CancellationTokenSource(Observation.Limit * 3);
         Task? work = null;
         app.Run(session => new ValueTask(work = CheckAsync(session)));
         (work ?? throw new InvalidOperationException("Policy fixture did not start.")).GetAwaiter().GetResult();
@@ -74,7 +74,7 @@ internal static class ScriptEvaluationSmoke
     internal static int Run(IDesktopBackend backend)
     {
         using var app = DesktopApplication.CreateBuilder(backend).Build();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var timeout = new CancellationTokenSource(Observation.Limit * 3);
         Task<JsonElement>? shutdown = null;
         app.Run(async session =>
         {
@@ -169,7 +169,7 @@ internal static class ScriptEvaluationSmoke
 
     private static async Task Canceled(Task<JsonElement> task)
     {
-        try { await task.WaitAsync(TimeSpan.FromSeconds(3)); }
+        try { await task.Observed(); }
         catch (OperationCanceledException) when (task.IsCanceled) { return; }
         throw new InvalidOperationException("A retired evaluation returned a value.");
     }

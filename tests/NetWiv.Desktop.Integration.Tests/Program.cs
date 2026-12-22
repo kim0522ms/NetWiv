@@ -237,7 +237,7 @@ internal static class Program
                 var prefix = new byte[4]; BinaryPrimitives.WriteInt32LittleEndian(prefix, int.MaxValue);
                 await invalid.WriteAsync(prefix);
             }
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            using var timeout = new CancellationTokenSource(Observation.Limit);
             await using var reader = primary.Activations(timeout.Token).GetAsyncEnumerator();
             var next = reader.MoveNextAsync().AsTask();
             Assert(await RunChild(identifier, state, root) == 0);
@@ -286,7 +286,7 @@ internal static class Program
         var start = ChildStartInfo(["--hold-primary", identifier, state, root]);
         start.RedirectStandardOutput = true;
         using var child = Process.Start(start)!;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var timeout = new CancellationTokenSource(Observation.Limit);
         try
         {
             Assert(await child.StandardOutput.ReadLineAsync(timeout.Token) == "primary-ready");
@@ -323,7 +323,7 @@ internal static class Program
 
     private static async Task<int> RunProcess(string[] arguments)
     {
-        using var process = Process.Start(ChildStartInfo(arguments))!; using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var process = Process.Start(ChildStartInfo(arguments))!; using var timeout = new CancellationTokenSource(Observation.Limit);
         await process.WaitForExitAsync(timeout.Token); return process.ExitCode;
     }
 
@@ -361,7 +361,7 @@ internal static class Program
         Throws<ArgumentException>(() => handler.Restart(new DesktopRestartPlan(Path.Combine(root, "another-application"), [])));
         Throws<ArgumentException>(() => handler.CreatePlan(["invalid\0argument"]));
         Assert(!reply.IsConnected);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(Observation.Limit);
         var connected = reply.WaitForConnectionAsync(timeout.Token);
         handler.Restart(plan);
         await connected;

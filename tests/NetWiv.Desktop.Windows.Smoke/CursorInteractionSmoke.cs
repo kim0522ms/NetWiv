@@ -119,7 +119,7 @@ internal static partial class Program
                     // the listener is installed in this document before injecting real input.
                     // Require the correct native state on two independently acknowledged
                     // pointer moves. Repeated samples of one move cannot prove persistence.
-                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                    using var deadline = new CancellationTokenSource(Observation.Limit);
                     foreach (string probe in new[] { stage, stage + "-again" })
                     {
                         await view.EvaluateAsync("document.addEventListener('pointermove',e=>{if(!e.isTrusted)throw Error('Untrusted cursor ingress');void window.cursorReport('hover:" + probe + "');},{once:true});void window.cursorReport('armed:" + probe + "');");

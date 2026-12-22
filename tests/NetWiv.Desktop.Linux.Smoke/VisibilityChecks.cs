@@ -89,7 +89,7 @@ internal static partial class VisibilityChecks
             {
                 if (await session.Dispatcher.InvokeAsync(() => (FeatureNative.gtk_widget_get_visible(widget) != 0, gtk_widget_get_mapped(widget) != 0)) == (visible, mapped)) return;
                 await Task.Delay(20);
-            } while (elapsed.Elapsed < TimeSpan.FromSeconds(5));
+            } while (elapsed.Elapsed < Observation.Limit);
             throw new TimeoutException("Application visibility did not reach the expected native visible/mapped state.");
         }
         async Task<nint> FindChild(DesktopWindow parent, string source)
@@ -113,7 +113,7 @@ internal static partial class VisibilityChecks
                 });
                 if (widget != 0) return widget;
                 await Task.Delay(20);
-            } while (elapsed.Elapsed < TimeSpan.FromSeconds(5));
+            } while (elapsed.Elapsed < Observation.Limit);
             throw new TimeoutException("The exact fixture-owned child widget did not load.");
         }
     }

@@ -49,7 +49,7 @@ internal static partial class Program
         peer.StandardInput.AutoFlush = true;
         try
         {
-            if (peer.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult() != "profile-peer-ready")
+            if (peer.StandardOutput.ReadLineAsync().Observed().GetAwaiter().GetResult() != "profile-peer-ready")
                 throw new InvalidOperationException("The owned shared-profile peer did not become ready.");
             var builder = DesktopApplication.CreateBuilder(new WindowsDesktopBackend());
             builder.ExitOnLastWindowClose = false;
@@ -70,7 +70,7 @@ internal static partial class Program
                     await second.WebView.SetZoomAsync(1.1);
                     await second.CloseAsync();
                     await peer.StandardInput.WriteLineAsync("ping");
-                    if (await peer.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)) != "profile-peer-alive")
+                    if (await peer.StandardOutput.ReadLineAsync().Observed() != "profile-peer-alive")
                         throw new InvalidOperationException("Closing owned controllers disrupted an external profile owner.");
                 }
                 finally { await session.StopAsync(); }
@@ -80,10 +80,10 @@ internal static partial class Program
             if (peer.HasExited || !Directory.Exists(directory))
                 throw new InvalidOperationException("Shutdown terminated the external profile owner or removed explicit data.");
             peer.StandardInput.WriteLine("ping");
-            if (peer.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult() != "profile-peer-alive")
+            if (peer.StandardOutput.ReadLineAsync().Observed().GetAwaiter().GetResult() != "profile-peer-alive")
                 throw new InvalidOperationException("The external profile owner stopped responding after our session exited.");
             peer.StandardInput.WriteLine("stop");
-            peer.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15)).GetAwaiter().GetResult();
+            peer.WaitForExitAsync().Observed().GetAwaiter().GetResult();
             if (peer.ExitCode != 0 || !Directory.Exists(directory))
                 throw new InvalidOperationException("Orderly final profile-owner shutdown failed or removed explicit data.");
         }
@@ -91,7 +91,7 @@ internal static partial class Program
         {
             if (!peer.HasExited)
             {
-                try { peer.StandardInput.WriteLine("stop"); peer.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult(); }
+                try { peer.StandardInput.WriteLine("stop"); peer.WaitForExitAsync().Observed().GetAwaiter().GetResult(); }
                 catch { if (!peer.HasExited) { peer.Kill(); peer.WaitForExit(); } }
             }
             // Persistent-profile deletion is fixture-owned work after both hosts exit;

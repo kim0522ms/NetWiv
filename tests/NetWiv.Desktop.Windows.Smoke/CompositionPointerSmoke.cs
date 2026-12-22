@@ -50,7 +50,7 @@ internal static partial class NativeDragFixture
         return control;
     }
     internal static Task WaitForPointerControl(nint control) =>
-        PointerControls[control].Task.WaitAsync(TimeSpan.FromSeconds(15));
+        PointerControls[control].Task.Observed();
     internal static void DestroyPointerControl(nint control) { PointerControls.TryRemove(control, out _); DestroyWindow(control); }
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static nint PointerControlProcedure(nint window, uint message, nuint wParam, nint lParam)
@@ -89,7 +89,7 @@ internal static partial class NativeDragFixture
             };
             Check(InjectSyntheticPointerInput(device, &input, 1));
             // Keep the device and contact alive until the application handles the down packet.
-            received.WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
+            received.Observed().GetAwaiter().GetResult();
             if (pen) input.Pen.Pointer.Flags = 0x00020006;
             else input.Touch.Pointer.Flags = 0x00020006;
             Check(InjectSyntheticPointerInput(device, &input, 1));

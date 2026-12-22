@@ -63,7 +63,7 @@ internal static partial class CreationChecks
 
         async Task Verify(DesktopWindow window, string title, int width, int height, bool visible)
         {
-            for (var attempt = 0; attempt < 200; attempt++)
+            for (var waited = System.Diagnostics.Stopwatch.StartNew(); waited.Elapsed < Observation.Limit;)
             {
                 var snapshot = await window.GetSnapshotAsync();
                 var native = await session.Dispatcher.InvokeAsync(() =>

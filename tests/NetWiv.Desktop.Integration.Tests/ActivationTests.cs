@@ -48,7 +48,7 @@ internal static class ActivationTests
             starting.TrySetResult();
             await releaseStartup.Task;
         }));
-        await starting.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await starting.Task.Observed();
         var file = Path.Combine(root, "ordered file.nvtest");
         Check((await SingleInstanceSession.StartOrForwardAsync(identity,
             new(["netwiv-activation://first", "ordered file.nvtest", "netwiv-activation://third"], root), state)).Forwarded,
@@ -58,8 +58,8 @@ internal static class ActivationTests
         Check((await SingleInstanceSession.StartOrForwardAsync(identity, new([], root), state)).Forwarded, "Reopen did not forward.");
         Check(observed.Count == 0 && rejected == 0, "Activation ran before application startup completed.");
         releaseStartup.TrySetResult();
-        await complete.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        await run.WaitAsync(TimeSpan.FromSeconds(10));
+        await complete.Task.Observed();
+        await run.Observed();
         Check(rejected == 1 && observed.SequenceEqual(new[]
         {
             new Uri("netwiv-activation://initial").AbsoluteUri,
@@ -90,7 +90,7 @@ internal static class ActivationTests
                 if (++delivered == 1)
                 {
                     entered.TrySetResult();
-                    if (!releaseDelivery.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException("Activation delivery was not released.");
+                    if (!releaseDelivery.Wait(Observation.Limit)) throw new TimeoutException("Activation delivery was not released.");
                 }
                 if (delivered == 33) session.RequestStop();
             };
@@ -98,7 +98,7 @@ internal static class ActivationTests
         }));
         try
         {
-            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await entered.Task.Observed();
             for (var index = 0; index < 32; index++)
                 Check((await SingleInstanceSession.StartOrForwardAsync(identity,
                     new(["netwiv-activation://queued/" + index], root), state)).Forwarded, "Bounded launch did not forward.");
@@ -110,7 +110,7 @@ internal static class ActivationTests
             catch (IOException) { }
         }
         finally { releaseDelivery.Set(); }
-        await run.WaitAsync(TimeSpan.FromSeconds(10));
+        await run.Observed();
         Check(delivered == 33, "Queued activation delivery lost or duplicated a batch.");
     }
 
@@ -129,7 +129,7 @@ internal static class ActivationTests
             session.OpenedUrls += _ => throw new Exception("Activation ran after startup requested shutdown.");
             // Keep startup pending through shutdown, as in a native restart.
             return session.StopAsync();
-        })).WaitAsync(TimeSpan.FromSeconds(10));
+        })).Observed();
         var replacement = await SingleInstanceSession.StartOrForwardAsync(identity, new([], root), state);
         Check(replacement.Primary is not null, "Canceled startup retained the presence lock.");
         await replacement.Primary!.DisposeAsync();
@@ -151,7 +151,7 @@ internal static class ActivationTests
             {
                 session.OpenedUrls += _ => throw new InvalidDataException("Synthetic activation subscriber failure.");
                 return ValueTask.CompletedTask;
-            })).WaitAsync(TimeSpan.FromSeconds(10));
+            })).Observed();
             throw new Exception("A failed subscriber was not reported by the application.");
         }
         catch (InvalidOperationException error) when (error.InnerException is InvalidDataException) { }
@@ -184,7 +184,7 @@ internal sealed class ActivationBackend : IDesktopBackend, IDisposable
         context.Start(dispatcher, new Uri("netwiv://app/"));
         while (!stopped)
         {
-            if (!signal.WaitOne(TimeSpan.FromSeconds(30))) throw new TimeoutException("No UI wake or stop request.");
+            if (!signal.WaitOne(Observation.Limit)) throw new TimeoutException("No UI wake or stop request.");
             dispatcher.Drain();
         }
         context.Stopped();

@@ -101,7 +101,7 @@ app.Run(async session =>
     });
     var window = await session.CreateWindowAsync(new WindowOptions { Title = "Synthetic GTK smoke", Width = 480, Height = 320 },
         new WebViewOptions { ResourceHandler = HandleResource });
-    await ready.Task.WaitAsync(TimeSpan.FromSeconds(30));
+    await ready.Task.Observed();
     var localOrigin = await await session.Dispatcher.InvokeAsync(() => ((LinuxWindow)window.Host).EvaluateOnUi("globalThis.__NETWIV_DOCUMENT_ORIGIN__"));
     var previousNonce = await await session.Dispatcher.InvokeAsync(() => ((LinuxWindow)window.Host).EvaluateOnUi("this.__NETWIV_DOCUMENT_NONCE__"));
     if (localOrigin != "netwiv://app") throw new InvalidOperationException("Unexpected normal local document security origin: " + localOrigin);
@@ -114,17 +114,17 @@ app.Run(async session =>
     });
     var title = await session.Dispatcher.InvokeAsync(() => SmokeNative.Title(((INativeWindowHandle)window.Host).Handle));
     if (title != "Applied from worker") throw new InvalidOperationException("The worker mutation completed before native application.");
-    await endpointStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
-    await resourceStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
-    await transfers.NavigationStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    await endpointStarted.Task.Observed();
+    await resourceStarted.Task.Observed();
+    await transfers.NavigationStarted.Task.Observed();
     await window.NavigateAsync(new Uri(session.LocalAssetBase, "after.html"));
-    await after.Task.WaitAsync(TimeSpan.FromSeconds(20));
+    await after.Task.Observed();
     await transfers.VerifyNavigationAsync();
     await window.Host.WebView.EvaluateDocumentAsync(previousNonce, "globalThis.__NETWIV_DESKTOP__.receive({synthetic:'stale-secret'});");
     if (!resourceToken.IsCancellationRequested) throw new InvalidOperationException("Navigation did not cancel a pending resource.");
     releaseEndpoint.TrySetResult();
     releaseResource.TrySetResult();
-    await resourceFinished.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    await resourceFinished.Task.Observed();
     await window.Host.WebView.EvaluateAsync("if(this.staleReply)throw new Error('stale response entered replacement document');");
     using var cancelled = new CancellationTokenSource();
     cancelled.Cancel();
@@ -152,25 +152,26 @@ app.Run(async session =>
         else { deferral = args.GetDeferral(); deferralSeen.TrySetResult(); }
     };
     await session.Dispatcher.InvokeAsync(() => { SmokeNative.RequestClose(((INativeWindowHandle)auxiliary.Host).Handle); return true; });
-    await vetoSeen.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    await vetoSeen.Task.Observed();
     if (await vetoDecision!) throw new InvalidOperationException("Native close ignored a veto.");
     await auxiliary.SetTitleAsync("Veto kept the native window alive");
     await session.Dispatcher.InvokeAsync(() => { SmokeNative.RequestClose(((INativeWindowHandle)auxiliary.Host).Handle); return true; });
-    await deferralSeen.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    await deferralSeen.Task.Observed();
     var closeDecision = auxiliary.RequestCloseAsync().AsTask();
     if (closeDecision.IsCompleted) throw new InvalidOperationException("Native close bypassed its deferral.");
     deferral!.Complete();
-    if (!await closeDecision.WaitAsync(TimeSpan.FromSeconds(10))) throw new InvalidOperationException("The deferred native close was rejected.");
+    if (!await closeDecision.Observed()) throw new InvalidOperationException("The deferred native close was rejected.");
     await FeatureChecks.RunAsync(session);
+    await SlowReparentChecks.RunAsync(session);
     await FocusChecks.RunAsync(session, backend);
     foreach (var extension in new[] { "html", "svg" })
     {
         var untrusted = await session.CreateWindowAsync(new WindowOptions { Id = "untrusted-" + extension }, new WebViewOptions { LocalPath = "untrusted." + extension, ResourceHandler = HandleResource });
-        for (var attempt = 0; attempt < 200; attempt++)
+        for (var waited = System.Diagnostics.Stopwatch.StartNew(); ;)
         {
             var state = await await session.Dispatcher.InvokeAsync(() => ((LinuxWindow)untrusted.Host).EvaluateOnUi("String(this.untrustedDone===true)"));
             if (state == "true") break;
-            if (attempt == 199) throw new TimeoutException("The sandbox asset fixture did not finish.");
+            if (waited.Elapsed >= Observation.Limit) throw new TimeoutException("The sandbox asset fixture did not finish.");
             await Task.Delay(10);
         }
         await session.Dispatcher.InvokeAsync(() => true);

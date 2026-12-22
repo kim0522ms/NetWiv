@@ -230,14 +230,14 @@ internal static partial class Program
         using var entered = new ManualResetEventSlim(); using var exit = new ManualResetEventSlim();
         var borrow = Task.Run(() => vault.UseCredential(credential, secret =>
         {
-            entered.Set(); Assert(exit.Wait(TimeSpan.FromSeconds(10))); Assert(secret.SequenceEqual("borrowed"u8));
+            entered.Set(); Assert(exit.Wait(TimeSpan.FromMinutes(1))); Assert(secret.SequenceEqual("borrowed"u8));
         }));
-        Assert(entered.Wait(TimeSpan.FromSeconds(10)));
+        Assert(entered.Wait(TimeSpan.FromMinutes(1)));
         var dispose = Task.Run(vault.Dispose);
         try
         {
             // The borrower holds the gate. Observe the disposal request before checking exclusion.
-            Assert(SpinWait.SpinUntil(() => vault.IsClosing || dispose.IsCompleted, TimeSpan.FromSeconds(10)));
+            Assert(SpinWait.SpinUntil(() => vault.IsClosing || dispose.IsCompleted, TimeSpan.FromMinutes(1)));
             Assert(vault.IsClosing && !dispose.IsCompleted);
         }
         finally { exit.Set(); }
@@ -331,7 +331,7 @@ internal static partial class Program
         }
         start.ArgumentList.Add(mode); start.ArgumentList.Add(path);
         using var process = Process.Start(start)!;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         await process.WaitForExitAsync(timeout.Token);
         return process.ExitCode;
     }

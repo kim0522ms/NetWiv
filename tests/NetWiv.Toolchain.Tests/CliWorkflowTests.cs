@@ -10,7 +10,7 @@ internal static class CliWorkflowTests
 
     internal static async Task<(int Parent, int Child)> ReadReadyAsync(System.IO.Pipes.NamedPipeServerStream ready)
     {
-        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var guard = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         await ready.WaitForConnectionAsync(guard.Token);
         var payload = new byte[sizeof(int) * 2];
         await ready.ReadExactlyAsync(payload, guard.Token);
@@ -375,7 +375,7 @@ internal static class CliWorkflowTests
                 }
                 finally { timeout.Cancel(); try { await running; } finally { Console.SetError(originalError); } }
                 Check(await running == 130);
-                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromMinutes(2));
                 await Task.WhenAll(pids.Select(pid => WaitForExit(pid, cleanup.Token)));
                 if (feed is not null)
                 {

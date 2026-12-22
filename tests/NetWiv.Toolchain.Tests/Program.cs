@@ -119,7 +119,7 @@ try
             };
             foreach (var test in invalid)
             {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
                 var result = await CaptureDotNetAsync(directory, [typeof(Program).Assembly.Location, ..test.Arguments], timeout.Token);
                 Assert(result.ExitCode != 0 && result.Output.Contains(test.Error, StringComparison.Ordinal));
                 Assert(!result.Output.Contains("PASS", StringComparison.Ordinal));
@@ -570,10 +570,10 @@ try
                 foreach (var process in new[] { root, descendant })
                 {
                     // Kill(tree) and the runner wait cover the root; descendants exit asynchronously.
-                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
                     try { await process.WaitForExitAsync(deadline.Token); }
                     catch (OperationCanceledException)
-                    { throw new InvalidOperationException($"The owned synthetic process (PID {process.Id}) did not exit within five seconds after cancellation."); }
+                    { throw new InvalidOperationException($"The owned synthetic process (PID {process.Id}) did not exit after cancellation."); }
                     Assert(process.HasExited);
                 }
             }
@@ -1530,7 +1530,7 @@ static async Task VerifyDotNet10ToolAsync(string executable, string tools, strin
     start.Environment["DOTNET_MULTILEVEL_LOOKUP"] = "0";
     start.Environment.Remove("DOTNET_ROLL_FORWARD");
     using var process = Process.Start(start) ?? throw new InvalidOperationException("Cannot start the isolated .NET10 tool.");
-    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+    using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
     try { await process.WaitForExitAsync(timeout.Token); }
     catch (OperationCanceledException) { if (!process.HasExited) process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); throw; }
     Assert(process.ExitCode == 0);

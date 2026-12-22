@@ -55,7 +55,7 @@ internal static partial class Program
                     });
                 await extensionView.WebView.AddBrowserExtensionAsync(extension);
                 await extensionView.WebView.NavigateAsync(new Uri(session.LocalAssetBase, "probe.html"));
-                using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+                using (var timeout = new CancellationTokenSource(Observation.Limit))
                 {
                     await ScriptEvaluationSmoke.Ready(extensionView.WebView, "extension", timeout.Token);
                     while (true)
@@ -180,7 +180,7 @@ internal static partial class Program
                     // creation. No revoked waiter may depend on a future release to finish.
                     await WaitForPolicyWait();
                     revoked.Cancel();
-                    await PolicyReject<OperationCanceledException>(async () => await pending.WaitAsync(TimeSpan.FromSeconds(20)));
+                    await PolicyReject<OperationCanceledException>(async () => await pending.Observed());
                 }
                 finally { commit.Release(); backend.ReleaseProfile(directory); }
                 var clean = await current.CreateWindowAsync(Window("policy-after-revocation"), Options(waiting with { GeneralAutofillEnabled = null }));
@@ -216,7 +216,7 @@ internal static partial class Program
                 var elapsed = System.Diagnostics.Stopwatch.StartNew();
                 while (await session.Dispatcher.InvokeAsync(() => backend.PendingBrowserPolicyCount) != 1)
                 {
-                    PolicyAssert(elapsed.Elapsed < TimeSpan.FromSeconds(15), "The native controller did not reach the blocked policy commit.");
+                    PolicyAssert(elapsed.Elapsed < Observation.Limit, "The native controller did not reach the blocked policy commit.");
                     await Task.Delay(20);
                 }
             }

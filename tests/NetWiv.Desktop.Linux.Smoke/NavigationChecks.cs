@@ -64,7 +64,7 @@ internal static partial class NavigationChecks
                     await session.Dispatcher.InvokeAsync(() => { observer.Watch(main, name + ".html", failed); return true; });
                     CancellationToken previous = view.DocumentLifetime;
                     await view.NavigateAsync(failed);
-                    await peer.Started(name).WaitAsync(TimeSpan.FromSeconds(10));
+                    await peer.Started(name).Observed();
                     peer.Release(name);
                     Failure failure = await observer.ReadAsync(failed);
                     RequireTransportFailure(failure);
@@ -78,7 +78,7 @@ internal static partial class NavigationChecks
 
                 Uri initial = peer.Url("initial");
                 var rejected = await session.CreateWindowAsync(new WindowOptions { Id = "initial-failure", Visible = false }, new WebViewOptions { Source = initial });
-                await peer.Started("initial").WaitAsync(TimeSpan.FromSeconds(10));
+                await peer.Started("initial").Observed();
                 await session.Dispatcher.InvokeAsync(() => { observer.Watch(rejected, initial.AbsoluteUri, initial); return true; });
                 peer.Release("initial");
                 RequireTransportFailure(await observer.ReadAsync(initial));
@@ -88,12 +88,12 @@ internal static partial class NavigationChecks
                 Uri held = new(session.LocalAssetBase, "held.html");
                 await session.Dispatcher.InvokeAsync(() => { observer.Watch(main, "child.html", held); return true; });
                 await child.NavigateAsync(held);
-                await pages.HeldStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await pages.HeldStarted.Task.Observed();
                 await child.CloseAsync();
-                await pages.HeldCancelled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await pages.HeldCancelled.Task.Observed();
                 int callbacks = observer.Count;
                 pages.ReleaseHeld.TrySetResult();
-                await pages.HeldReturned.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await pages.HeldReturned.Task.Observed();
                 await session.Dispatcher.InvokeAsync(() => true);
                 if (!child.IsClosed || observer.Count != callbacks)
                     throw new InvalidOperationException("A late response reached the closed view's failure callback.");
@@ -146,14 +146,14 @@ internal static partial class NavigationChecks
             await Task.Delay(30);
             while (pages.Reports.Reader.TryRead(out Report? report))
                 if (report.Tag == tag && report.Name == name && report.Epoch != previousEpoch) return report;
-        } while (deadline.Elapsed < TimeSpan.FromSeconds(15));
+        } while (deadline.Elapsed < Observation.Limit);
         throw new TimeoutException("The surviving owned document bridge did not recover.");
     }
 
     private static async Task Until(Func<ValueTask<bool>> condition, string failure)
     {
         var elapsed = Stopwatch.StartNew();
-        while (elapsed.Elapsed < TimeSpan.FromSeconds(10)) { if (await condition()) return; await Task.Delay(20); }
+        while (elapsed.Elapsed < Observation.Limit) { if (await condition()) return; await Task.Delay(20); }
         throw new TimeoutException(failure);
     }
 
@@ -230,7 +230,7 @@ internal static partial class NavigationChecks
         internal async Task<Failure> ReadAsync(Uri expected)
         {
             if (callbackError is not null) throw new InvalidOperationException("Native failure observation failed.", callbackError);
-            Failure failure = await failures.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15));
+            Failure failure = await failures.Reader.ReadAsync().AsTask().Observed();
             if (failure.Uri != expected) throw new InvalidOperationException("A native error was delivered for a different owned URI.");
             return failure;
         }
@@ -280,7 +280,7 @@ internal static partial class NavigationChecks
                 {
                     using TcpClient client = await listener.AcceptTcpClientAsync(stop.Token);
                     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-                    deadline.CancelAfter(TimeSpan.FromSeconds(20));
+                    deadline.CancelAfter(Observation.Limit);
                     var stream = client.GetStream(); byte[] bytes = new byte[8192]; int used = 0;
                     while (used < bytes.Length)
                     {

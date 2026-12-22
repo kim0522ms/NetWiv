@@ -28,7 +28,7 @@ internal static unsafe partial class WindowsClipboardNativeTests
         options.ArgumentList.Add("--clipboard-private-child");
         using var process = Process.Start(options) ?? throw new InvalidOperationException("The private clipboard child did not start.");
         var output = process.StandardOutput.ReadToEndAsync(); var errors = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(20_000))
+        if (!process.WaitForExit(Observation.Limit * 3))
         {
             process.Kill(entireProcessTree: true); process.WaitForExit();
             throw new TimeoutException("The owned private clipboard child timed out.");
@@ -154,7 +154,7 @@ internal static unsafe partial class WindowsClipboardNativeTests
         var elapsed = Stopwatch.StartNew();
         while (!operation.IsCompleted)
         {
-            if (elapsed.Elapsed > TimeSpan.FromSeconds(5)) throw new TimeoutException("The owned clipboard operation did not complete.");
+            if (elapsed.Elapsed > Observation.Limit) throw new TimeoutException("The owned clipboard operation did not complete.");
             dispatcher.Drain();
             while (PeekMessageW(out var message, 0, 0, 0, 1)) { TranslateMessage(ref message); DispatchMessageW(ref message); }
             if (!operation.IsCompleted)
@@ -208,7 +208,7 @@ internal static unsafe partial class WindowsClipboardNativeTests
                     isolation.EnterWorker(); window = CreateWindow();
                     if (!OpenClipboard(window)) throw Failure("OpenClipboard contender");
                     opened = true; ready.Set();
-                    if (!release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("The owned clipboard lock was not released.");
+                    if (!release.Wait(Observation.Limit)) throw new TimeoutException("The owned clipboard lock was not released.");
                 }
                 catch (Exception error) { failure = error; ready.Set(); }
                 finally { if (opened) CloseClipboard(); if (window != 0) DestroyWindow(window); }
@@ -216,7 +216,7 @@ internal static unsafe partial class WindowsClipboardNativeTests
             thread.Start();
             try
             {
-                if (!ready.Wait(TimeSpan.FromSeconds(3))) throw new TimeoutException("The owned clipboard contender did not start.");
+                if (!ready.Wait(Observation.Limit)) throw new TimeoutException("The owned clipboard contender did not start.");
                 if (failure is not null) throw failure;
             }
             catch { Dispose(); throw; }
@@ -224,7 +224,7 @@ internal static unsafe partial class WindowsClipboardNativeTests
         internal void Release()
         {
             release.Set();
-            if (!thread.Join(TimeSpan.FromSeconds(10)))
+            if (!thread.Join(Observation.Limit))
             {
                 // Do not restore a process-wide station while an owned worker
                 // could still call a clipboard API. Exit this isolated child.

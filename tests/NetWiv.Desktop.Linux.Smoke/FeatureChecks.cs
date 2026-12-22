@@ -17,7 +17,7 @@ internal static partial class FeatureChecks
         }
         async Task Ready(DesktopWebView view)
         {
-            for (var index = 0; index < 200; index++)
+            for (var waited = System.Diagnostics.Stopwatch.StartNew(); waited.Elapsed < Observation.Limit;)
             {
                 try { if (await Eval(view, "location.pathname==='/synthetic'&&document.readyState==='complete'") == "true") return; }
                 catch (OperationCanceledException) { }
@@ -39,7 +39,7 @@ internal static partial class FeatureChecks
             var condition = present
                 ? "document.cookie.includes('shared=yes')&&localStorage.getItem('shared')==='yes'"
                 : "!document.cookie.includes('shared=yes')&&localStorage.getItem('shared')===null";
-            for (var attempt = 0; attempt < 200; attempt++)
+            for (var waited = System.Diagnostics.Stopwatch.StartNew(); waited.Elapsed < Observation.Limit;)
             {
                 if (await Eval(peer, condition) == "true") { Console.WriteLine("PASS: " + name); return; }
                 await Task.Delay(25);
@@ -88,7 +88,7 @@ internal static partial class FeatureChecks
                 revoked.Cancel();
                 return ValueTask.CompletedTask;
             });
-            await changed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await changed.Task.Observed();
             Require(!session.IsDocumentCurrent(context), "native notification remains runnable after originating lease revocation");
             await Ready(c.WebView);
         }
@@ -97,7 +97,7 @@ internal static partial class FeatureChecks
             await b.SetPositionAsync(new PhysicalPoint(120, 100));
             if (Environment.GetEnvironmentVariable("NETWIV_TEST_OWNED_X11") == "1")
             {
-                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                using var deadline = new CancellationTokenSource(Observation.Limit);
                 while ((await b.GetSnapshotAsync()).Position != new PhysicalPoint(120, 100))
                     await Task.Delay(20, deadline.Token);
             }
@@ -129,26 +129,26 @@ internal static partial class FeatureChecks
         await child.SetBackgroundColorAsync(new RgbaColor(10, 20, 30, 255));
         var printing = child.ShowPrintDialogAsync().AsTask();
         nint dialog = 0;
-        for (var i = 0; i < 200 && dialog == 0; i++) { dialog = await session.Dispatcher.InvokeAsync(FindPrintDialog); if (dialog == 0) await Task.Delay(25); }
+        for (var waited = System.Diagnostics.Stopwatch.StartNew(); waited.Elapsed < Observation.Limit && dialog == 0;) { dialog = await session.Dispatcher.InvokeAsync(FindPrintDialog); if (dialog == 0) await Task.Delay(25); }
         if (dialog == 0) throw new TimeoutException("GTK print dialog did not open.");
         await session.Dispatcher.InvokeAsync(() => { gtk_dialog_response(dialog, -6); return true; });
-        await printing.WaitAsync(TimeSpan.FromSeconds(5)); Require(true, "async native system print dialog cancellation");
+        await printing.Observed(); Require(true, "async native system print dialog cancellation");
         await b.CloseAsync(); Require(child.IsClosed, "current parent close destroys child");
         var blocked = await c.CreateWebViewAsync("synthetic-blocked-child", new WebViewOptions { Source = server.Url }, new LogicalRect(0, 0, 120, 80));
         await Ready(blocked);
         var blockedNative = ((LinuxWindow.LinuxChildWebView)blocked.Host).State;
         var busy = await session.Dispatcher.InvokeAsync(() => blockedNative.EvaluateOnUi("const hold=new XMLHttpRequest();hold.open('GET','/hold',false);hold.send();true"));
-        await server.Held.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        await server.Held.Task.Observed();
         var moving = blocked.ReparentAsync(d, new LogicalRect(0, 0, 120, 80)).AsTask();
-        using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+        using (var deadline = new CancellationTokenSource(Observation.Limit))
             while (!ReferenceEquals(blocked.Parent, d) && !moving.IsCompleted) await Task.Delay(10, deadline.Token);
         var closingBlocked = blocked.CloseAsync().AsTask();
         try { await moving; throw new InvalidOperationException("A blocked renderer refresh was reported as successful."); }
-        catch (TimeoutException) { }
-        await closingBlocked.WaitAsync(TimeSpan.FromSeconds(3));
-        Require(moving.IsCompleted && blocked.IsClosed, "busy child refresh is bounded and concurrent close releases ownership");
+        catch (ObjectDisposedException) { }
+        await closingBlocked.Observed();
+        Require(moving.IsCompleted && blocked.IsClosed, "concurrent close ends a busy child refresh and releases ownership");
         server.Release.TrySetResult();
-        try { await busy.WaitAsync(TimeSpan.FromSeconds(3)); } catch (OperationCanceledException) { }
+        try { await busy.Observed(); } catch (OperationCanceledException) { }
         await c.CloseAsync(); await d.CloseAsync();
         var directory = Path.Combine(Path.GetTempPath(), "netwiv-profile-" + Guid.NewGuid().ToString("N"));
         try
@@ -159,7 +159,7 @@ internal static partial class FeatureChecks
             await p.CloseAsync();
             // WebKit releases the persistent profile on final context destruction.
             var lockPath = Path.Combine(directory, "synthetic", ".netwiv.lock");
-            using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+            using (var deadline = new CancellationTokenSource(Observation.Limit))
             {
                 while (true)
                 {
@@ -174,17 +174,17 @@ internal static partial class FeatureChecks
         finally
         {
             // WebKit's storage process can still create the origin file after the last view closes.
-            for (var attempt = 0; Directory.Exists(directory); attempt++)
+            for (var waited = System.Diagnostics.Stopwatch.StartNew(); Directory.Exists(directory);)
             {
                 try { Directory.Delete(directory, recursive: true); break; }
-                catch (IOException) when (attempt < 40) { await Task.Delay(50); }
+                catch (IOException) when (waited.Elapsed < Observation.Limit) { await Task.Delay(50); }
             }
         }
     }
     private static void Require(bool value, string name) { if (!value) throw new InvalidOperationException(name); Console.WriteLine("PASS: " + name); }
     private static async Task GrabAfterRemap(DesktopWindow window)
     {
-        for (var attempt = 0; attempt < 200; attempt++)
+        for (var waited = System.Diagnostics.Stopwatch.StartNew(); waited.Elapsed < Observation.Limit;)
         {
             try { await window.SetCursorGrabAsync(CursorGrabMode.Confined); return; }
             catch (InvalidOperationException error) when (error.Message == "The pointer could not be confined.") { }

@@ -58,7 +58,10 @@ internal static partial class Program
             Console.Error.WriteLine("FAIL: " + error.GetType().Name + ": " + error.Message);
             Console.Error.WriteLine(new System.Diagnostics.StackTrace(error, false));
             for (Exception? inner = error.InnerException; inner is not null; inner = inner.InnerException)
+            {
                 Console.Error.WriteLine(inner.GetType().Name + ": " + inner.Message);
+                Console.Error.WriteLine(new System.Diagnostics.StackTrace(inner, false));
+            }
             return 1;
         }
     }
@@ -203,22 +206,22 @@ internal static partial class Program
                         return new ResourceResponse(200, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(html));
                     }
                 });
-                await firstReady.Task.WaitAsync(TimeSpan.FromSeconds(30));
-                await slowStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                await uploadCancelled.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                await streamCancelled.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                await binaryCancelled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await firstReady.Task.Observed();
+                await slowStarted.Task.Observed();
+                await uploadCancelled.Task.Observed();
+                await streamCancelled.Task.Observed();
+                await binaryCancelled.Task.Observed();
                 await VerifyWindowFeaturesAsync(window);
                 // This continuation and Task.Run exercise dispatch from worker threads.
                 await Task.Run(async () => { await window.SetTitleAsync("NetWiv worker dispatch"); await window.SetBoundsAsync(680, 500); });
                 await window.WebView.EvaluateAsync("void fetch('/stalled').then(r=>r.arrayBuffer()).catch(()=>{});");
-                await stalled.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await stalled.Started.Task.Observed();
                 await window.NavigateAsync(new Uri(session.LocalAssetBase, "second.html"));
-                await Task.WhenAll(stalled.Cancelled.Task, stalled.Closed.Task).WaitAsync(TimeSpan.FromSeconds(10));
-                await secondReady.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await Task.WhenAll(stalled.Cancelled.Task, stalled.Closed.Task).Observed();
+                await secondReady.Task.Observed();
                 releaseSlow.TrySetResult();
-                await slowFinished.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                await secondDone.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await slowFinished.Task.Observed();
+                await secondDone.Task.Observed();
                 if (guestFailure is not null) throw guestFailure;
                 if (echoCount != 1 || deniedCount != 0 || frameCount != 0) throw new InvalidOperationException("IPC authority assertion failed.");
                 DesktopWindow pending = await session.CreateWindowAsync(new WindowOptions { Id = "pending", Visible = false }, new WebViewOptions
@@ -231,14 +234,14 @@ internal static partial class Program
                         return new ResourceResponse(200, "text/html", ReadOnlyMemory<byte>.Empty);
                     }
                 });
-                await resourceStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await resourceStarted.Task.Observed();
                 await pending.CloseAsync();
-                await resourceCancelled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await resourceCancelled.Task.Observed();
                 var closeRequested = Signal();
                 EventHandler<WindowClosingEventArgs> veto = (_, args) => { args.Cancel = true; closeRequested.TrySetResult(); };
                 window.Closing += veto;
                 if (!SmokeNative.PostMessage(((INativeWindowHandle)window.Host).Handle, 0x0010, 0, 0)) throw new InvalidOperationException("Could not request native close.");
-                await closeRequested.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await closeRequested.Task.Observed();
                 await window.SetTitleAsync("Native close veto passed");
                 window.Closing -= veto;
                 await window.CloseAsync();

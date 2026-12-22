@@ -105,16 +105,16 @@ internal static class HistoryChecks
         // navigation and reactivate the surviving document before it is released.
         CancellationToken beforeStop = view.DocumentLifetime;
         await view.NavigateAsync(new Uri(localBase, pages.Path("held.html")));
-        await pages.HeldStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await pages.HeldStarted.Task.Observed();
         if (!(await view.GetSnapshotAsync()).Loading) throw new InvalidOperationException("The held navigation was never loading.");
         await view.StopAsync();
         HistoryProbe stopped = await ProbeHistory(view, pages, "b.html");
         AssertHistoryAvailability(await SettledHistory(view, pages, "b.html"), back: true, forward: false);
         if (stopped.Document != afterReload.Document || !beforeStop.IsCancellationRequested || view.DocumentLifetime.IsCancellationRequested)
             throw new InvalidOperationException("Stopping failed to recover the surviving document with fresh authority.");
-        await pages.HeldCancelled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await pages.HeldCancelled.Task.Observed();
         pages.ReleaseHeld.TrySetResult();
-        await pages.HeldReturned.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await pages.HeldReturned.Task.Observed();
         if ((await ProbeHistory(view, pages, "b.html")).Document != stopped.Document)
             throw new InvalidOperationException("A late stopped response replaced the recovered document.");
 
@@ -163,7 +163,7 @@ internal static class HistoryChecks
             WebViewSnapshot snapshot = await view.GetSnapshotAsync();
             if (!snapshot.Loading && snapshot.Source?.AbsolutePath == pages.Path(page)) return snapshot;
             await Task.Delay(20);
-        } while (deadline.Elapsed < TimeSpan.FromSeconds(10));
+        } while (deadline.Elapsed < Observation.Limit);
         throw new InvalidOperationException("Native navigation state did not settle on " + pages.Path(page) + ".");
     }
 
@@ -185,7 +185,7 @@ internal static class HistoryChecks
             while (pages.Reports.Reader.TryRead(out HistoryProbe? report))
                 if (report.Tag == tag && report.Path == pages.Path(page) && Guid.TryParse(report.Document, out _)
                     && report.Document != previousDocument) return report;
-        } while (deadline.Elapsed < TimeSpan.FromSeconds(10));
+        } while (deadline.Elapsed < Observation.Limit);
         throw new InvalidOperationException("The active document bridge did not answer on " + pages.Path(page) + ".");
     }
 

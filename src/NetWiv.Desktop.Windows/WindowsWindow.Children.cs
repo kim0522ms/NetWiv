@@ -134,7 +134,7 @@ internal sealed partial class WindowsWindow : IChildWebViewFactory
         parent._children.Add(this);
     }
 
-    private async ValueTask RefreshDocumentAsync()
+    private async ValueTask RefreshDocumentAsync(CancellationToken closing)
     {
         Task refreshed = await _backend.Dispatcher.InvokeAsync(() =>
         {
@@ -160,7 +160,7 @@ internal sealed partial class WindowsWindow : IChildWebViewFactory
                 }
                 catch (Exception error) { completion.TrySetException(error); }
             }, error => completion.TrySetException(error));
-            return AwaitReactivationAsync(completion.Task, () =>
+            return AwaitReactivationAsync(completion.Task, closing, () =>
             {
                 abandoned = true;
                 if (!_closed && sequence == _sequence) Invalidate();
@@ -169,11 +169,11 @@ internal sealed partial class WindowsWindow : IChildWebViewFactory
         await refreshed.ConfigureAwait(false);
     }
 
-    private async Task AwaitReactivationAsync(Task completion, Action abandon)
+    private async Task AwaitReactivationAsync(Task completion, CancellationToken closing, Action abandon)
     {
         try
         {
-            if (await Task.WhenAny(completion, NativeClosed).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false) != completion) throw new ObjectDisposedException(nameof(WindowsWindow));
+            if (await Task.WhenAny(completion, NativeClosed).WaitAsync(closing).ConfigureAwait(false) != completion) throw new ObjectDisposedException(nameof(WindowsWindow));
             await completion.ConfigureAwait(false);
         }
         catch
@@ -211,7 +211,8 @@ internal sealed partial class WindowsWindow : IChildWebViewFactory
         public ValueTask SetBoundsAsync(LogicalRect bounds) => host.OnUi(() => host.LayoutChild(bounds));
         public ValueTask SetVisibleAsync(bool visible) => host.SetVisibleAsync(visible);
         public ValueTask ReparentAsync(IWindowHost parent, LogicalRect bounds) => host.OnUi(() => host.ReparentNative(parent, bounds));
-        public ValueTask RefreshDocumentAsync() => host.RefreshDocumentAsync();
+        public ValueTask RefreshDocumentAsync() => host.RefreshDocumentAsync(CancellationToken.None);
+        public ValueTask RefreshDocumentAsync(CancellationToken closing) => host.RefreshDocumentAsync(closing);
         public BrowsingDataKinds SupportedDataKinds => host.SupportedDataKinds;
         public ValueTask ClearBrowsingDataAsync(BrowsingDataKinds kinds) => host.ClearBrowsingDataAsync(kinds);
         WebViewAppearanceCapabilities IWebViewAppearanceHost.Capabilities => ((IWebViewAppearanceHost)host).Capabilities;

@@ -6,7 +6,8 @@ internal static class OwnershipTests
     [
         ("ownership controls work before native attachment and initial document readiness", InitialControls),
         ("ownership captures reject reparent transitions and ABA while ignoring page navigation", OwnershipGenerations),
-        ("initial native commits during reparent defer authority until the new owner is published", DeferredCommits)
+        ("initial native commits during reparent defer authority until the new owner is published", DeferredCommits),
+        ("a slow document keeps its reparented view and closing ends the refresh", SlowRefresh)
     ];
 
     private static void InitialControls()
@@ -41,6 +42,40 @@ internal static class OwnershipTests
         close.GetAwaiter().GetResult();
         ExpandedTests.Check(!current.IsCurrent && host.CloseCount == 1 && fixture.Session.Failure is null,
             "Initial close must commit once without a ready document or a usable document cancellation token.");
+    }
+
+    private static void SlowRefresh()
+    {
+        foreach (var closeWindow in new[] { false, true })
+        {
+            using var fixture = new FeatureFixture();
+            var source = fixture.Create("source");
+            var destination = fixture.Create("destination");
+            var creation = source.CreateWebViewAsync("slow", new(), new(0, 0, 100, 100)).AsTask();
+            fixture.Pump.Until(creation);
+            var child = creation.GetAwaiter().GetResult();
+            var host = fixture.Backend.Windows.First().Children.Single();
+            host.Activate();
+            var answered = host.NextRefresh = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var move = child.ReparentAsync(destination, new(1, 1, 100, 100)).AsTask();
+            fixture.Pump.Until(() => host.Refreshes == 1);
+            ExpandedTests.Check(!move.IsCompleted && !child.IsClosed && ReferenceEquals(child.Parent, destination),
+                "A move must stay pending while its document is busy.");
+            answered.SetResult();
+            fixture.Pump.Until(move);
+            move.GetAwaiter().GetResult();
+            ExpandedTests.Check(!child.IsClosed && host.CloseCount == 0 && child.CaptureOwnership().IsCurrent && !child.DocumentLifetime.IsCancellationRequested,
+                "A late document must complete the move and keep its view.");
+
+            host.NextRefresh = new(TaskCreationOptions.RunContinuationsAsynchronously); // Never answers.
+            var stuck = child.ReparentAsync(source, new(2, 2, 100, 100)).AsTask();
+            fixture.Pump.Until(() => host.Refreshes == 2);
+            var close = (closeWindow ? source.CloseAsync() : child.CloseAsync()).AsTask();
+            fixture.Pump.Until(Task.WhenAll(close, stuck.ContinueWith(_ => { }, TaskScheduler.Default)));
+            close.GetAwaiter().GetResult();
+            ExpandedTests.Check(stuck.Exception?.InnerException is ObjectDisposedException && child.IsClosed && host.CloseCount == 1
+                && fixture.Session.Failure is null, "Closing must end a refresh whose document never answers and close the view once.");
+        }
     }
 
     private static void OwnershipGenerations()

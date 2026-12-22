@@ -77,10 +77,10 @@ internal static class MacNavigationChecks
                     }
                     Require(!pages.Failure.Started.Task.IsCompleted, "Pre-cancelled navigation started its custom resource.");
                     await view.NavigateAsync(new Uri(session.LocalAssetBase, pages.Path("fail.html")));
-                    await pages.Failure.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    await pages.Failure.Started.Task.Observed();
                     Require((await view.GetSnapshotAsync()).Loading, "The owned failed navigation did not enter native loading.");
                     pages.Failure.Release.TrySetResult();
-                    await pages.Failure.Returned.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    await pages.Failure.Returned.Task.Observed();
                     await Until(() => ValueTask.FromResult(pages.Failure.Cancellation.IsCancellationRequested),
                         "The failed scheme task did not reach native cancellation/retirement.");
                     await Settled(view, pages.Path("first.html"));
@@ -90,14 +90,14 @@ internal static class MacNavigationChecks
                     Require(!previous.IsCancellationRequested, "A failed provisional load retired the surviving document lifetime.");
                     RequireSameDocument(before, recovered);
                     await view.NavigateAsync(new Uri(session.LocalAssetBase, pages.Path("stop.html")));
-                    await pages.Stopped.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    await pages.Stopped.Started.Task.Observed();
                     await view.StopAsync();
                     await Until(() => ValueTask.FromResult(pages.Stopped.Cancellation.IsCancellationRequested),
                         "Explicit Stop did not retire its held native resource.");
                     RequireSameDocument(recovered, await Probe(view, pages, "first.html"));
                     Require(!previous.IsCancellationRequested, "Explicit Stop retired the surviving document lifetime.");
                     pages.Stopped.Release.TrySetResult();
-                    await pages.Stopped.Returned.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    await pages.Stopped.Returned.Task.Observed();
                     RequireSameDocument(recovered, await Probe(view, pages, "first.html"));
                     RequireSameDocument(isolatedBefore, await Probe(other, otherPages, isolatedBefore.Path.Split('/')[^1]));
 
@@ -115,14 +115,14 @@ internal static class MacNavigationChecks
                 var rejected = await session.CreateWindowAsync(new() { Id = "initial-failure", Visible = false, InitiallyFocused = false },
                     initialMainPages.Options("fail.html"));
                 nativeHosts.Add((MacOSWindowHost)rejected.Host);
-                await initialMainPages.Failure.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await initialMainPages.Failure.Started.Task.Observed();
                 initialMainPages.Failure.Release.TrySetResult();
                 await Until(() => ValueTask.FromResult(rejected.IsClosed), "Initial unauthenticated WK navigation failure did not close its window.");
                 Require(rejected.Lifetime.IsCancellationRequested && session.Windows.All(window => window.Id != rejected.Id),
                     "Initial failure retained its window lifetime or registry entry.");
 
                 var rejectedChild = await main.CreateWebViewAsync("navigation-initial-child", initialChildPages.Options("fail.html"), new(0, 0, 120, 90));
-                await initialChildPages.Failure.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                await initialChildPages.Failure.Started.Task.Observed();
                 initialChildPages.Failure.Release.TrySetResult();
                 await Until(() => ValueTask.FromResult(rejectedChild.IsClosed), "Initial unauthenticated WK child failure did not close its view.");
                 Require(rejectedChild.Lifetime.IsCancellationRequested, "Initial child failure retained its lifetime.");
@@ -148,14 +148,14 @@ internal static class MacNavigationChecks
     {
         CancellationToken document = view.DocumentLifetime;
         await view.NavigateAsync(new Uri(localBase, pages.Path("late.html")));
-        await pages.Late.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await pages.Late.Started.Task.Observed();
         if (view.IsPrimary) await view.Parent.CloseAsync();
         else await view.CloseAsync();
         await Until(() => ValueTask.FromResult(pages.Late.Cancellation.IsCancellationRequested), "Closing the view did not cancel its held scheme task.");
         Require(view.IsClosed && view.Lifetime.IsCancellationRequested && document.IsCancellationRequested,
             "Closed WK view retained document or native ownership authority.");
         pages.Late.Release.TrySetResult();
-        await pages.Late.Returned.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await pages.Late.Returned.Task.Observed();
         Require(view.IsClosed, "A late handler return reopened its closed WK owner.");
         // Returned marks handler completion, not consumption of its rejected response.
         // Primary PendingResourceCount/HasCallbackRoot are checked after native stop.
@@ -176,7 +176,7 @@ internal static class MacNavigationChecks
             await Task.Delay(30);
             while (pages.Reports.Reader.TryRead(out Report? report))
                 if (report.Tag == tag && report.Path == pages.Path(file)) return report;
-        } while (elapsed.Elapsed < TimeSpan.FromSeconds(15));
+        } while (elapsed.Elapsed < Observation.Limit);
         throw new TimeoutException("The owned WK document did not answer an authenticated navigation probe.");
     }
 
@@ -189,7 +189,7 @@ internal static class MacNavigationChecks
     private static async Task Until(Func<ValueTask<bool>> condition, string failure)
     {
         var elapsed = Stopwatch.StartNew();
-        while (elapsed.Elapsed < TimeSpan.FromSeconds(10)) { if (await condition()) return; await Task.Delay(20); }
+        while (elapsed.Elapsed < Observation.Limit) { if (await condition()) return; await Task.Delay(20); }
         throw new TimeoutException(failure);
     }
 

@@ -108,7 +108,7 @@ internal static class MacFocusRequestTests
             waiting = MacFocusTransition.WaitForCallerAsync(coalesced, UiExecutionContext.Capture());
         }
         lifetime.Cancel();
-        try { waiting.WaitAsync(TimeSpan.FromSeconds(1)).GetAwaiter().GetResult(); throw new InvalidOperationException("Revoked joining caller remained pending."); }
+        try { waiting.Observed().GetAwaiter().GetResult(); throw new InvalidOperationException("Revoked joining caller remained pending."); }
         catch (OperationCanceledException) { }
         Require(!shared.IsCompleted && ReferenceEquals(transition.Current, shared));
         transition.Observe(true, true, 1, () => 1);

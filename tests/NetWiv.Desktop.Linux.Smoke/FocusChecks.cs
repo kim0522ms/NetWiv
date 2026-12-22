@@ -103,10 +103,10 @@ internal static partial class FocusChecks
                     }
                     if (!options.Focusable)
                     {
-                        for (var attempt = 0; attempt < 200; attempt++)
+                        for (var waited = System.Diagnostics.Stopwatch.StartNew(); ;)
                         {
                             if (await EvalAsync(b, "document.readyState==='complete'&&!!document.body") == "true") break;
-                            if (attempt == 199) throw new TimeoutException("The DOM focus fixture did not load.");
+                            if (waited.Elapsed >= Observation.Limit) throw new TimeoutException("The DOM focus fixture did not load.");
                             await Task.Delay(10);
                         }
                         Require((await b.GetSnapshotAsync()).Enabled, "DOM request uses an enabled nonfocusable window");
@@ -187,7 +187,7 @@ internal static partial class FocusChecks
     }
     private static async Task WaitAsync(Func<Task<bool>> condition, string label)
     {
-        for (var attempt = 0; attempt < 200; attempt++) { if (await condition()) return; await Task.Delay(10); }
+        for (var waited = System.Diagnostics.Stopwatch.StartNew(); waited.Elapsed < Observation.Limit;) { if (await condition()) return; await Task.Delay(10); }
         throw new TimeoutException("GTK focus condition: " + label);
     }
     private static async Task Unsupported(Func<Task> action)

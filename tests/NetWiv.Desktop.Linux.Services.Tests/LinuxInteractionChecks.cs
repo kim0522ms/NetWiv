@@ -54,7 +54,7 @@ internal static class LinuxInteractionChecks
                 InteractionInput.Click(initialPoint.X, initialPoint.Y);
                 await InteractionInput.WaitForPopup();
                 InteractionInput.Keys(0xff50); InteractionInput.Keys(0xff0d);
-                await selected.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                await selected.Task.Observed();
                 await InteractionInput.WaitForPopup(false);
                 Check(true, "XTest owned-panel context menu selects its current enabled tray row");
                 selected = NewSignal();
@@ -88,7 +88,7 @@ internal static class LinuxInteractionChecks
                     InteractionInput.Click(point.X, point.Y);
                     await InteractionInput.WaitForPopup();
                     InteractionInput.Keys(0xff50); InteractionInput.Keys(0xff0d); // Home, Return; skip disabled row.
-                    await selected.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                    await selected.Task.Observed();
                     await InteractionInput.WaitForPopup(false);
                     Check(true, "XTest panel context selection reaches the current owned tray menu while the app has no window");
                 }
@@ -150,7 +150,7 @@ internal static class LinuxInteractionChecks
                         InteractionInput.Click(initialPoint.X, initialPoint.Y);
                         await InteractionInput.WaitForPopup();
                         InteractionInput.Keys(0xff50); InteractionInput.Keys(0xff0d);
-                        await selected.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                        await selected.Task.Observed();
                         await InteractionInput.WaitForPopup(false);
                         Check(true, "actual XTest selection reaches the latest owned tray projection");
                     }
@@ -206,7 +206,7 @@ internal static class LinuxInteractionChecks
         {
             await SendChord();
             InteractionInput.Keys(0xffc5); // F8, a real native accelerator barrier after the tested chord.
-            if (!await sentinel.WaitAsync(TimeSpan.FromSeconds(5))) throw new TimeoutException("The native input barrier did not activate.");
+            if (!await sentinel.WaitAsync(Observation.Limit)) throw new TimeoutException("The native input barrier did not activate.");
         }
         await Input();
         await Eventually(() => Task.FromResult(Volatile.Read(ref calls) >= 1), "initial accelerator callback");
@@ -248,7 +248,7 @@ internal static class LinuxInteractionChecks
         });
         await InteractionInput.WaitForPopup();
         InteractionInput.Keys(0xff50); InteractionInput.Keys(0xff0d);
-        await selected.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        await selected.Task.Observed();
         await InteractionInput.WaitForPopup(false);
         check(true, "XTest keyboard selects an enabled item in the current native GTK popup");
         var pressed = NewSignal(); var released = NewSignal();
@@ -258,7 +258,7 @@ internal static class LinuxInteractionChecks
             result.Activated += () => pressed.TrySetResult(); result.Released += () => released.TrySetResult(); return result;
         });
         InteractionInput.Keys(0xffe3, 0xffe9, 0xffe1, 0xffc9);
-        await Task.WhenAll(pressed.Task, released.Task).WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.WhenAll(pressed.Task, released.Task).Observed();
         check(true, "XTest global chord delivers actual XCB shortcut press and release");
         await session.Dispatcher.InvokeAsync(() => { lease.Dispose(); return true; });
     }
@@ -266,7 +266,7 @@ internal static class LinuxInteractionChecks
     internal static async Task Eventually(Func<Task<bool>> predicate, string operation)
     {
         var deadline = System.Diagnostics.Stopwatch.StartNew();
-        while (deadline.Elapsed < TimeSpan.FromSeconds(10)) { if (await predicate()) return; await Task.Delay(50); }
+        while (deadline.Elapsed < Observation.Limit) { if (await predicate()) return; await Task.Delay(50); }
         throw new TimeoutException(operation + " did not reach its owned native condition.");
     }
 }

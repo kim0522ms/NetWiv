@@ -24,7 +24,7 @@ internal static partial class MacRestartSmoke
         var nonce = Guid.NewGuid().ToString("N");
         var state = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "netwiv-owned-restart-" + nonce));
         Directory.CreateDirectory(state, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var deadline = new CancellationTokenSource(Observation.Limit * 4);
         using var oldPipe = Server(nonce, false);
         using var nextPipe = Server(nonce, true);
         var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
@@ -78,7 +78,7 @@ internal static partial class MacRestartSmoke
         Require(Guid.TryParseExact(nonce, "N", out _));
         var oldPid = restarting ? Environment.ProcessId : int.Parse(args[3], CultureInfo.InvariantCulture);
         if (!restarting) Require(args[4..].SequenceEqual(Arguments()));
-        using var watchdog = new Timer(_ => Environment.Exit(124), null, TimeSpan.FromSeconds(45), Timeout.InfiniteTimeSpan);
+        using var watchdog = new Timer(_ => Environment.Exit(124), null, Observation.Limit * 3, Timeout.InfiniteTimeSpan);
         using var pipe = new NamedPipeClientStream(".", Pipe(nonce, !restarting), PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         pipe.Connect(15000);
         using var reader = new BinaryReader(pipe, Encoding.UTF8, true);
@@ -127,7 +127,7 @@ internal static partial class MacRestartSmoke
                     Require(session.CanRestart == restarting);
                     var window = await session.CreateWindowAsync(new WindowOptions { Id = "restart", Visible = false, InitiallyFocused = false }, Page(nonce));
                     native = (MacOSWindowHost)window.Host;
-                    await ready.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                    await ready.Task.Observed();
                     await window.SetTitleAsync("Owned AppKit restart ready");
                     if (restarting) await session.RequestRestartAsync(plan); else await session.StopAsync();
                 }
@@ -190,7 +190,7 @@ internal static partial class MacRestartSmoke
         if (process is null || process.HasExited) return;
         try { AssertExecutable(process); process.Kill(); }
         catch (InvalidOperationException) when (process.HasExited) { }
-        process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+        process.WaitForExitAsync().Observed().GetAwaiter().GetResult();
     }
     [LibraryImport("libproc", EntryPoint = "proc_pidpath", SetLastError = true)]
     private static unsafe partial int ProcessPath(int pid, byte* buffer, uint size);

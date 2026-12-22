@@ -68,11 +68,11 @@ internal sealed partial class DBusFixture : IAsyncDisposable
         DBusFixture? fixture = null;
         try
         {
-            var address = await daemon.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            var address = await daemon.StandardOutput.ReadLineAsync().Observed();
             if (string.IsNullOrEmpty(address) || !address.StartsWith("unix:", StringComparison.Ordinal))
                 throw new InvalidOperationException("The private test bus returned no Unix address.");
             fixture = new(daemon, address);
-            await fixture.ready.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await fixture.ready.Task.Observed();
             return fixture;
         }
         catch
@@ -81,7 +81,7 @@ internal sealed partial class DBusFixture : IAsyncDisposable
             else
             {
                 if (!daemon.HasExited) daemon.Kill();
-                await daemon.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                await daemon.WaitForExitAsync().Observed();
                 daemon.Dispose();
             }
             throw;
@@ -90,7 +90,7 @@ internal sealed partial class DBusFixture : IAsyncDisposable
 
     internal async Task VerifyAsync(DesktopSession desktop, LinuxDesktopServices services, Action? callbackProbe = null)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var timeout = new CancellationTokenSource(Observation.Limit);
         var token = timeout.Token;
         using (var productionBus = new LinuxBus(token))
         {
@@ -201,7 +201,7 @@ internal sealed partial class DBusFixture : IAsyncDisposable
             try
             {
                 await desktop.Dispatcher.InvokeAsync(() => { foreach (var lease in deniedLeases) lease.Dispose(); return true; }, token);
-                await ExpectAsync<InvalidOperationException>(() => deniedPortal.Completion.WaitAsync(TimeSpan.FromSeconds(5), token));
+                await ExpectAsync<InvalidOperationException>(() => deniedPortal.Completion.WaitAsync(Observation.Limit, token));
                 Check(deniedPortal.NativeOwnersReleased && deniedPortal.Completion.IsFaulted && ClosedSessions == closed && sessions.ContainsKey(deniedSession.Path),
                     "Session.Close denial releases native owners and faults cleanup instead of claiming unregister");
             }
@@ -218,7 +218,7 @@ internal sealed partial class DBusFixture : IAsyncDisposable
             if (portal is not null)
             {
                 await desktop.Dispatcher.InvokeAsync(() => { portal.Dispose(); return true; });
-                await portal.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+                await portal.Completion.Observed();
             }
         }
     }
@@ -480,7 +480,7 @@ internal sealed partial class DBusFixture : IAsyncDisposable
         var joined = false;
         try
         {
-            joined = await Task.Run(() => server.Join(TimeSpan.FromSeconds(10)));
+            joined = await Task.Run(() => server.Join(Observation.Limit));
             if (!joined) throw new TimeoutException("Synthetic D-Bus context did not stop.");
         }
         finally
@@ -490,7 +490,7 @@ internal sealed partial class DBusFixture : IAsyncDisposable
             if (previousNativeAddress is null) Native.g_unsetenv("DBUS_SESSION_BUS_ADDRESS");
             else nativeRestored = Native.g_setenv("DBUS_SESSION_BUS_ADDRESS", previousNativeAddress, 1) != 0;
             if (!daemon.HasExited) daemon.Kill();
-            await daemon.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await daemon.WaitForExitAsync().Observed();
             daemon.Dispose();
             if (joined) stopped.Dispose();
             if (!nativeRestored) throw new InvalidOperationException("Could not restore the child native bus environment.");

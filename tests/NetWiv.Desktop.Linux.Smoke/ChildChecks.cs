@@ -108,7 +108,7 @@ internal static partial class ChildChecks
         {
             while (true)
             {
-                Report report = await reports.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15));
+                Report report = await reports.Reader.ReadAsync().AsTask().Observed();
                 if (report.Tag != tag || report.Name != name) continue;
                 if (report.Status != "ok") throw new InvalidOperationException("Child SDK assertion failed: " + report.Status);
                 return report;
@@ -130,7 +130,7 @@ internal static partial class ChildChecks
                         if (report.Status != "ok") throw new InvalidOperationException("Child SDK readiness failed: " + report.Status);
                         return report;
                     }
-            } while (deadline.Elapsed < TimeSpan.FromSeconds(15));
+            } while (deadline.Elapsed < Observation.Limit);
             throw new TimeoutException("The exact child document SDK did not become ready.");
         }
         async Task<NativeState> State(DesktopWebView view, string name) => await view.Dispatcher.InvokeAsync(() => ReadNative(view, name));
@@ -143,7 +143,7 @@ internal static partial class ChildChecks
                 NativeState native = await State(view, name);
                 if (native.Visible && native.Bounds == expected && document.Width == expected.Width && document.Height == expected.Height) return;
                 await Task.Delay(20);
-            } while (deadline.Elapsed < TimeSpan.FromSeconds(15));
+            } while (deadline.Elapsed < Observation.Limit);
             throw new TimeoutException("The allocated child bounds and actual DOM viewport did not match.");
         }
     }

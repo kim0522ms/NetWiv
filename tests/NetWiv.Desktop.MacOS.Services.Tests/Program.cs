@@ -69,25 +69,25 @@ try { MacTrayEvents.Copy(nativePointer with { X = double.NaN }); throw new Excep
 catch (InvalidDataException) { }
 
 var nativeRefresh = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-var refreshDeadline = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+using var refreshClosing = new CancellationTokenSource();
 var abandonmentStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 var finishAbandonment = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 var identityLive = true;
-var boundedRefresh = MacOSWindowHost.AwaitRefreshAsync(nativeRefresh.Task, refreshDeadline.Task, async () =>
+var boundedRefresh = MacOSWindowHost.AwaitRefreshAsync(nativeRefresh.Task, refreshClosing.Token, async () =>
 {
     identityLive = false;
     abandonmentStarted.SetResult();
     await finishAbandonment.Task;
 }).AsTask();
-refreshDeadline.SetResult();
-await abandonmentStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+refreshClosing.Cancel();
+await abandonmentStarted.Task.Observed();
 if (boundedRefresh.IsCompleted) throw new Exception("Refresh released ownership before UI abandonment completed.");
 finishAbandonment.SetResult();
-try { await boundedRefresh.WaitAsync(TimeSpan.FromSeconds(2)); throw new Exception("An unresponsive renderer left refresh pending."); }
-catch (TimeoutException error) when (boundedRefresh.IsFaulted && error.Message.Contains("five seconds", StringComparison.Ordinal)) { }
+try { await boundedRefresh.Observed(); throw new Exception("An unresponsive renderer left refresh pending."); }
+catch (OperationCanceledException) when (boundedRefresh.IsCanceled) { }
 nativeRefresh.SetResult();
-if (identityLive || !boundedRefresh.IsFaulted) throw new Exception("A late native acknowledgement altered the abandoned refresh result.");
-var acceptedRefresh = MacOSWindowHost.AwaitRefreshAsync(Task.CompletedTask, new TaskCompletionSource().Task,
+if (identityLive || !boundedRefresh.IsCanceled) throw new Exception("A late native acknowledgement altered the abandoned refresh result.");
+var acceptedRefresh = MacOSWindowHost.AwaitRefreshAsync(Task.CompletedTask, CancellationToken.None,
     () => throw new Exception("A completed native refresh was abandoned.")).AsTask();
 await acceptedRefresh;
 
@@ -265,7 +265,7 @@ static int RunNative(string[] args)
             await session.Dispatcher.InvokeAsync(() => true);
             if (admitted.IsCompleted) throw new Exception("Sheet completed before cancellation.");
             cancel.Cancel();
-            await admitted.WaitAsync(TimeSpan.FromSeconds(30));
+            await admitted.Observed();
             throw new Exception("The synthetic sheet was not cancelled.");
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
@@ -278,7 +278,7 @@ static int RunNative(string[] args)
         // validate actual presentation and cancellation callbacks.
         await session.Dispatcher.InvokeAsync(() => true);
         await messageParent.CloseAsync();
-        if (await message.WaitAsync(TimeSpan.FromSeconds(10)) != MessageDialogResult.Cancel)
+        if (await message.Observed() != MessageDialogResult.Cancel)
             throw new Exception("Closing an admitted message-sheet parent did not cancel its dialog.");
         var fileParent = await session.CreateWindowAsync(new WindowOptions { Id = "file-parent", Title = "Synthetic file sheet parent" });
         Console.WriteLine("AppKit fixture: closing an admitted file-sheet parent.");
@@ -286,7 +286,7 @@ static int RunNative(string[] args)
             (INativeWindowHandle)fileParent.Host).AsTask();
         await session.Dispatcher.InvokeAsync(() => true);
         await fileParent.CloseAsync();
-        if ((await file.WaitAsync(TimeSpan.FromSeconds(10))).Outcome != DialogOutcome.CancelledByUser)
+        if ((await file.Observed()).Outcome != DialogOutcome.CancelledByUser)
             throw new Exception("Closing an admitted file-sheet parent did not cancel its dialog.");
         }
         if (args.Contains("--tray-interaction", StringComparer.Ordinal)) await MacTrayInteractionSmoke.RunAsync(session.Dispatcher, services, icon);

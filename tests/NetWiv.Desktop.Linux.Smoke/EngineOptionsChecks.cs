@@ -38,7 +38,7 @@ internal static partial class EngineOptionsChecks
         {
             var executable = File.ResolveLinkTarget("/proc/" + child.Id + "/exe", returnFinalTarget: true)?.FullName;
             Require(executable == Path.GetFullPath(Environment.ProcessPath!), "The child is not the exact published application executable.");
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            using var deadline = new CancellationTokenSource(Observation.Limit * 3);
             child.WaitForExitAsync(deadline.Token).GetAwaiter().GetResult();
             Require(child.ExitCode == 0, "The owned engine options process failed.");
         }
@@ -47,7 +47,7 @@ internal static partial class EngineOptionsChecks
             if (!child.HasExited)
             {
                 child.Kill(entireProcessTree: true);
-                Require(child.WaitForExit(5000), "The owned engine options process did not exit after termination.");
+                Require(child.WaitForExit(Observation.Limit), "The owned engine options process did not exit after termination.");
             }
         }
     }
@@ -123,7 +123,7 @@ internal static partial class EngineOptionsChecks
             var originalLanguage = await Evaluate(first, "this.navigator.language");
             await Evaluate(first, "this.__engineOptionsHeader='';fetch('/echo?slot=existing-first',{cache:'no-store'}).then(r=>r.json()).then(e=>{this.__engineOptionsHeader=JSON.stringify(e);});void 0;");
             string existingHeader = "";
-            for (var attempt = 0; attempt < 300 && existingHeader.Length == 0; attempt++)
+            for (var waited = System.Diagnostics.Stopwatch.StartNew(); waited.Elapsed < Observation.Limit && existingHeader.Length == 0;)
             {
                 existingHeader = await Evaluate(first, "this.__engineOptionsHeader||''");
                 if (existingHeader.Length == 0) await Task.Delay(25);
@@ -155,9 +155,9 @@ internal static partial class EngineOptionsChecks
                 && !network.WasRequested("proxy") && !network.WasRequested("language"), "Rejected options created a window or made a request.");
 
             var held = await Create("held", french, hold: true);
-            await network.HoldStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
-            await held.CloseAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
-            await network.HoldClosed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await network.HoldStarted.Task.Observed();
+            await held.CloseAsync().AsTask().Observed();
+            await network.HoldClosed.Task.Observed();
             Require(held.IsClosed && !session.TryGetWindow(held.Id, out _), "Closing a pending network load retained the window.");
             Require(await Evaluate(reused, "this.navigator.language+'|'+this.localStorage.getItem('engine-options')") == "fr-FR|reused",
                 "Closing a sibling load destroyed a shared live context.");
@@ -194,7 +194,7 @@ internal static partial class EngineOptionsChecks
 
         async Task<EngineOptionsReport> Report(DesktopWindow window)
         {
-            for (var attempt = 0; attempt < 300; attempt++)
+            for (var waited = System.Diagnostics.Stopwatch.StartNew(); waited.Elapsed < Observation.Limit;)
             {
                 network.ThrowIfFailed();
                 var text = await Evaluate(window, "this.__engineOptionsFailure?'failure':(this.__engineOptionsReport||'')");
@@ -209,7 +209,7 @@ internal static partial class EngineOptionsChecks
         async Task<string> Evaluate(DesktopWindow window, string script)
         {
             var pending = await session.Dispatcher.InvokeAsync(() => ((LinuxWindow)window.Host).EvaluateOnUi(script));
-            return await pending.WaitAsync(TimeSpan.FromSeconds(10));
+            return await pending.Observed();
         }
     }
 
@@ -419,7 +419,7 @@ internal static partial class EngineOptionsChecks
             await accepting;
             Task[] pending;
             lock (clients) { foreach (var client in clients) client.Dispose(); pending = operations.ToArray(); }
-            await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.WhenAll(pending).Observed();
             lifetime.Dispose();
         }
     }

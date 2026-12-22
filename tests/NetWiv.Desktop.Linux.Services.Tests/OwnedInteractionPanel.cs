@@ -57,8 +57,8 @@ internal sealed class OwnedInteractionPanel : IAsyncDisposable
         {
             using var quit = Process.Start(new ProcessStartInfo("xfce4-panel") { ArgumentList = { "--quit" }, UseShellExecute = false })
                 ?? throw new InvalidOperationException("The owned panel quit request could not start.");
-            await quit.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
-            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            await quit.WaitForExitAsync().Observed();
+            await process.WaitForExitAsync().Observed();
         }
         process.Dispose(); process = null;
         await LinuxInteractionChecks.Eventually(async () => !await InteractionBus.HasWatcher(), "owned watcher release");

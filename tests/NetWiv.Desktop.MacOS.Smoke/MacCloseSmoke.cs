@@ -80,18 +80,18 @@ internal static partial class MacCloseSmoke
             var deferred = Signal();
             window.Closing += (_, args) => { stopRequests++; stoppedDeferral = args.GetDeferral(); deferred.TrySetResult(); };
             window.CloseRequestFailed += (_, _) => stopFailures++;
-            await Task.WhenAll(endpointEntered.Task, resourceEntered.Task).WaitAsync(TimeSpan.FromSeconds(10));
+            await Task.WhenAll(endpointEntered.Task, resourceEntered.Task).Observed();
             await session.Dispatcher.InvokeAsync(() => { SendArgument(handle, Selector("performClose:"), 0); return true; });
-            await deferred.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await deferred.Task.Observed();
             var pending = window.RequestCloseAsync().AsTask();
             await session.Dispatcher.InvokeAsync(() =>
             {
                 Require(!pending.IsCompleted && !window.IsClosed && stoppedObserver.Count == 0 && stoppedHost.PendingResourceCount > 0);
                 return true;
             });
-            await session.StopAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
-            Require(await pending.WaitAsync(TimeSpan.FromSeconds(10)));
-            await Task.WhenAll(endpointCancelled.Task, resourceCancelled.Task).WaitAsync(TimeSpan.FromSeconds(10));
+            await session.StopAsync().AsTask().Observed();
+            Require(await pending.Observed());
+            await Task.WhenAll(endpointCancelled.Task, resourceCancelled.Task).Observed();
         }
 
         async ValueTask<ResourceResponse> StopResource(ResourceRequest request, CancellationToken token)
@@ -146,13 +146,13 @@ internal static partial class MacCloseSmoke
             await NativeRequest();
             if (!force)
             {
-                await vetoSeen.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                Require(!await veto!.WaitAsync(TimeSpan.FromSeconds(10)));
+                await vetoSeen.Task.Observed();
+                Require(!await veto!.Observed());
                 Require(!window.IsClosed && observer.Count == 0 && native.HasCallbackRoot);
                 await window.SetTitleAsync("Veto preserved the owned native window");
                 await NativeRequest();
             }
-            await deferredSeen.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await deferredSeen.Task.Observed();
             var pending = window.RequestCloseAsync().AsTask();
             Require(ReferenceEquals(pending, window.RequestCloseAsync().AsTask()) && !pending.IsCompleted);
             await NativeRequest(); // Another native click must join the same outstanding decision.
@@ -162,14 +162,14 @@ internal static partial class MacCloseSmoke
             {
                 var first = window.CloseAsync().AsTask();
                 var second = window.CloseAsync().AsTask();
-                await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(10));
-                Require(await pending.WaitAsync(TimeSpan.FromSeconds(10)));
+                await Task.WhenAll(first, second).Observed();
+                Require(await pending.Observed());
                 deferral!.Complete(); // Late completion cannot resurrect or close the owner again.
             }
             else
             {
                 deferral!.Complete(); deferral.Dispose();
-                Require(await pending.WaitAsync(TimeSpan.FromSeconds(10)));
+                Require(await pending.Observed());
             }
             await window.CloseAsync();
             Require(await window.RequestCloseAsync());

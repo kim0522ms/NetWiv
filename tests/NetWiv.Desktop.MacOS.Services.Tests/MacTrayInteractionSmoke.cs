@@ -90,7 +90,7 @@ internal static partial class MacTrayInteractionSmoke
                 if (pointer.Kind != TrayPointerEventKind.ContextMenu || disposing.Task.IsCompleted) return;
                 disposing.TrySetResult(Task.Run(async () =>
                 {
-                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                    using var timeout = new CancellationTokenSource(Observation.Limit);
                     while (!IsTracking()) await Task.Delay(10, timeout.Token);
                     await owner.DisposeAsync();
                 }));
@@ -101,9 +101,9 @@ internal static partial class MacTrayInteractionSmoke
         {
             Console.WriteLine("Right-click the synthetic menu-disposal icon and leave its menu open; worker disposal must dismiss it automatically.");
             var disposal = await disposing.Task.WaitAsync(TimeSpan.FromSeconds(60));
-            await disposal.WaitAsync(TimeSpan.FromSeconds(10));
+            await disposal.Observed();
         }
-        finally { await services.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)); }
+        finally { await services.DisposeAsync().AsTask().Observed(); }
         Console.WriteLine("PASS: native status-menu worker disposal completed without manual dismissal.");
     }
 }

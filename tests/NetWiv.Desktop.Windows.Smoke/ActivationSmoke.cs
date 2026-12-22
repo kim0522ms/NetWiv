@@ -64,16 +64,16 @@ internal static partial class Program
                 {
                     try
                     {
-                        await session.WaitForStartupAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                        await session.WaitForStartupAsync().Observed();
                         DesktopWindow initial = await session.CreateWindowAsync(new WindowOptions { Id = "initial-resident", Visible = false }, ActivationPage());
                         await initial.CloseAsync();
                         if (session.Windows.Count != 0 || session.State != DesktopSessionState.Running)
                             throw new InvalidOperationException("Closing the last native window stopped the resident session.");
                         await LaunchActivationChild(identity, directory, []);
-                        DesktopWindow recreated = await reopened.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                        DesktopWindow recreated = await reopened.Task.Observed();
                         string first = "netwiv-activation://open/first", last = "netwiv-activation://open/last";
                         await LaunchActivationChild(identity, directory, [first, "synthetic.nvtest", last]);
-                        IReadOnlyList<Uri> urls = await opened.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        IReadOnlyList<Uri> urls = await opened.Task.Observed();
                         if (urls.Count != 3 || urls[0].AbsoluteUri != new Uri(first).AbsoluteUri
                             || urls[1].AbsoluteUri != new Uri(file).AbsoluteUri || urls[2].AbsoluteUri != new Uri(last).AbsoluteUri)
                             throw new InvalidOperationException("The native activation batch did not preserve declared URL/file order.");
@@ -108,7 +108,7 @@ internal static partial class Program
         start.WorkingDirectory = directory;
         start.CreateNoWindow = true;
         using Process child = Process.Start(start) ?? throw new InvalidOperationException("The owned activation child did not start.");
-        try { await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)); }
+        try { await child.WaitForExitAsync().Observed(); }
         catch (TimeoutException) { child.Kill(); await child.WaitForExitAsync(); throw; }
         if (child.ExitCode != 0) throw new InvalidOperationException("The owned activation child failed with exit code " + child.ExitCode + ".");
     }

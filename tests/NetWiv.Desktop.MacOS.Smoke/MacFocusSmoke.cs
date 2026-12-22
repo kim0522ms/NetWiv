@@ -100,7 +100,7 @@ internal static class MacFocusSmoke
         }
         async Task Report(string stage, DesktopWebView view)
         {
-            var value = await reports.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+            var value = await reports.Reader.ReadAsync().AsTask().Observed();
             Assert(value.Stage == stage && value.View == view.Id && value.Window == view.Parent.Id);
         }
         async Task Inspect(DesktopWebView view, bool focused)

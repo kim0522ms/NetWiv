@@ -46,7 +46,7 @@ internal static class PathChecks
                 start.Environment["XDG_DATA_HOME"] = mode == "absolute" ? Path.Combine(home, "relocated-data") : "relative-data";
                 start.Environment.Remove("NETWIV_TEST_PRIVATE_DBUS_CHILD");
                 using var child = Process.Start(start) ?? throw new InvalidOperationException("The isolated path child did not start.");
-                try { await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)); }
+                try { await child.WaitForExitAsync().Observed(); }
                 catch { if (!child.HasExited) child.Kill(); throw; }
                 if (child.ExitCode != 0) throw new InvalidOperationException("The isolated XDG path child failed.");
             }

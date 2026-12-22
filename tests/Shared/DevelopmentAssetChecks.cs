@@ -65,7 +65,7 @@ internal static class DevelopmentAssetChecks
             using var app = DesktopApplication.CreateBuilder(backend).Build();
             app.Run(async session =>
             {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+                using var timeout = new CancellationTokenSource(Observation.Limit * 3);
                 try
                 {
                     var window = await session.CreateWindowAsync(new(), options);

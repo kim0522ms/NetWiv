@@ -4,4 +4,8 @@
     <!-- Exercise newer consumer runtimes without changing the shipped net8.0 libraries. -->
     <TargetFramework Condition="'$(NetWivTestFramework)' != ''">$(NetWivTestFramework)</TargetFramework>
   </PropertyGroup>
+  <!-- The compatibility checks of the retired runtime keep their own helpers. -->
+  <ItemGroup Condition="$(MSBuildProjectName.StartsWith('NetWiv.Desktop.')) And '$(MSBuildProjectName)' != 'NetWiv.Desktop.Smoke'">
+    <Compile Include="$(MSBuildThisFileDirectory)Shared/Observation.cs" Link="Observation.cs" />
+  </ItemGroup>
 </Project>

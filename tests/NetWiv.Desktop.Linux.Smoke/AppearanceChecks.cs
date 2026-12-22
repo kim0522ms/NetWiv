@@ -16,7 +16,7 @@ internal static partial class AppearanceChecks
             {
                 var window = await session.CreateWindowAsync(new() { Id = "overlay", Title = "Initial" },
                     new() { Source = new Uri("about:blank"), BackgroundColor = new(20, 20, 20, 128) });
-                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                using var deadline = new CancellationTokenSource(Observation.Limit);
                 while ((await window.WebView.GetSnapshotAsync()).Loading) await Task.Delay(20, deadline.Token);
                 await window.SetTitleBarStyleAsync(WindowTitleBarStyle.Overlay);
                 await window.SetTitleAsync("Native overlay");

@@ -28,6 +28,7 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
   }
   const hints = {
     'function also used outside this IPC flow': 'Use a separate function for data that does not come from this IPC flow.',
+    'event handler also used outside this IPC flow': 'Call the handler only with data that the transport delivered.',
     'conflicting wire keys': 'This access also receives data without these wire keys. Use separate functions or event helpers.',
     'request shared with non-IPC code': 'Build the request in its own literal.',
     'mixed DTO returns': 'Return the payload in one place, or return values that were read from it.',
@@ -143,6 +144,13 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
   // value through every use of the same variable.
   function assigned(access, node, name) {
     const p = access.parent
+    // ({old: view.old} = source) and [view.old] = source
+    let pattern = access
+    while (ts.isPropertyAssignment(pattern.parent) && pattern.parent.initializer === pattern || ts.isObjectLiteralExpression(pattern.parent) ||
+           ts.isArrayLiteralExpression(pattern.parent) || ts.isSpreadElement(pattern.parent) || ts.isSpreadAssignment(pattern.parent)) pattern = pattern.parent
+    if (!quiet && pattern !== access && (ts.isBinaryExpression(pattern.parent) && pattern.parent.left === pattern &&
+        pattern.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken || ts.isForOfStatement(pattern.parent) && pattern.parent.initializer === pattern))
+      fail(access, 'assignment into a payload object')
     if (quiet || !ts.isBinaryExpression(p) || p.left !== access || p.operatorToken.kind < ts.SyntaxKind.FirstAssignment ||
         p.operatorToken.kind > ts.SyntaxKind.LastAssignment) return
     const value = p.right
@@ -482,8 +490,11 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
       callback(target, payload)
     } finally { for (const link of links) forwarded.delete(link.handler) }
     if (quiet) return
-    for (const link of links)
-      if (!link.callback || [...delivered].some(c => symbol(c.expression) === link.handler)) handlerUses(link)
+    // A helper that hands its handler straight to the transport is checked once.
+    for (const link of links) if (!link.callback && !link.passed) {
+      if (!checked.has(link.handler)) handlerUses(link)
+      checked.add(link.handler)
+    } else if (!link.callback || [...delivered].some(c => symbol(c.expression) === link.handler)) handlerUses(link)
   }
   const tested = (p, node) => ts.isIfStatement(p) && p.expression === node || ts.isConditionalExpression(p) && p.condition === node ||
     ts.isBinaryExpression(p) && p.left === node && p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
@@ -492,85 +503,228 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
       ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(p.operatorToken.kind)
   // The subscriber is rewritten for the payload. Other calls or escapes of the
   // same handler inside the shared helper would hand it untransformed data.
-  // The helper that calls the transport is the trust boundary: it may store the
-  // handler, but it may not call it with data that this project builds.
-  function handlerUses({ fn, handler, passed }, known = new Map(), seen = new Set()) {
-    if (seen.has(handler)) return
-    seen.add(handler)
+  // The helper that calls the transport is the trust boundary. It may store the
+  // handler and pass on what it received, but an object of this project that
+  // spells the original member names can never be a delivered payload.
+  const names = new Set(Object.values(keys)), checked = new Set()
+  function handlerUses({ fn, handler, passed }, known = new Map(), seen = new Set(), visits = new Map()) {
     if (hasArguments(fn)) fail(fn, 'untracked arguments object')
     for (let ref of uses.get(handler) ?? []) {
+      if (ts.isPropertyAccessExpression(ref.parent) && ref.parent.name === ref) ref = ref.parent
       while (unwrap(ref.parent)) ref = ref.parent
       const p = ref.parent, call = ts.isCallExpression(p) && p.expression === ref ? p : undefined
       if (tested(p, ref) || ts.isTypeOfExpression(p)) continue
       if (call && (!call.arguments.length || absent(call.arguments[0]) || delivered.has(call))) continue
+      const reject = () => fail(ref, 'event handler also used outside this IPC flow')
       if (passed) {
         if (passed.has(ref)) continue
-        fail(ref, 'event handler also used outside this IPC flow')
+        reject()
       }
-      const indirect = ts.isPropertyAccessExpression(p) && ['call', 'apply'].includes(p.name.text) && ts.isCallExpression(p.parent)
-      const value = call ? call.arguments[0] : indirect ? p.parent.arguments[1] : undefined
-      if (value && local(value, fn, known)) fail(ref, 'event handler also used outside this IPC flow')
-      if (ts.isVariableDeclaration(p) && p.initializer === ref && ts.isIdentifier(p.name)) handlerUses({ fn, handler: symbol(p.name) }, known, seen)
-      // Another function of this project may call the handler with its own arguments.
-      const target = ts.isCallExpression(p) && p.arguments.includes(ref) ? functionOf(p.expression) : undefined
-      const params = target ? parametersOf(target) : []
-      const own = params[target ? p.arguments.indexOf(ref) : 0]
-      if (own && ts.isIdentifier(own.name)) {
-        const values = new Map(known)
-        params.forEach((param, n) => { if (ts.isIdentifier(param.name) && p.arguments[n]) values.set(symbol(param.name), { node: p.arguments[n], fn, known }) })
-        handlerUses({ fn: target, handler: symbol(own.name) }, values, seen)
+      const built = node => spelled(node, known)
+      if (call && built(call.arguments[0])) reject()
+      if (ts.isPropertyAccessExpression(p) && ts.isCallExpression(p.parent) && p.parent.expression === p && p.parent.arguments.some(built)) reject()
+      if (ts.isVariableDeclaration(p) && p.initializer === ref && ts.isIdentifier(p.name) && !seen.has(p)) {
+        seen.add(p)
+        handlerUses({ fn, handler: symbol(p.name) }, known, seen, visits)
+      }
+      // {event, handle}: follow the member, and a function that destructures it.
+      if ((ts.isShorthandPropertyAssignment(p) || ts.isPropertyAssignment(p) && p.initializer === ref) && !ts.isComputedPropertyName(p.name) && !seen.has(p)) {
+        seen.add(p)
+        for (const member of uses.keys()) if (member !== handler && member?.declarations?.includes(p)) handlerUses({ fn, handler: member }, known, seen, visits)
+        const object = p.parent, call = object.parent
+        const target = ts.isCallExpression(call) && call.arguments.includes(object) ? projectFunction(call.expression) : undefined
+        const pattern = target && parametersOf(target)[call.arguments.indexOf(object)]?.name
+        const element = pattern && ts.isObjectBindingPattern(pattern) && pattern.elements.find(e => (e.propertyName ?? e.name).text === p.name.text)
+        if (element && ts.isIdentifier(element.name)) handlerUses({ fn: target, handler: symbol(element.name) }, known, seen, visits)
+      }
+      if (!ts.isCallExpression(p) || !p.arguments.includes(ref)) continue
+      // Another function of this project may call the handler with its own
+      // arguments. Any other function gets the handler and the values beside it.
+      const target = projectFunction(p.expression), own = target && parametersOf(target)[p.arguments.indexOf(ref)]
+      if (!target) {
+        // Timers, promises and collections call the handler with what they hold.
+        const to = p.expression, method = ts.isPropertyAccessExpression(to) ? to.name : to, from = ts.isPropertyAccessExpression(to) ? to.expression : undefined
+        if (ts.isIdentifier(method) && ['setTimeout', 'setInterval'].includes(method.text) && p.arguments.slice(2).some(built)) reject()
+        if (from && (builtin?.(from, 'Promise') ? built(from) : collection(from) && spelled(from, known, [null]))) reject()
+      } else if (own && ts.isIdentifier(own.name)) {
+        // The same call can run with other values when its caller runs again.
+        const { values, given } = argumentsOf(target, p, known)
+        const before = visits.get(p) ?? []
+        if (before.some(b => b.every((node, n) => node === given[n]))) continue
+        visits.set(p, [...before, given])
+        handlerUses({ fn: target, handler: symbol(own.name) }, values, seen, visits)
       }
     }
   }
-  // A destructured name belongs to its parameter or variable.
-  function binding(d) {
-    while (d && (ts.isBindingElement(d) || ts.isObjectBindingPattern(d) || ts.isArrayBindingPattern(d))) d = d.parent
-    return d
+  // The arguments of one call. Each keeps the arguments that were known around it.
+  function argumentsOf(fn, call, known) {
+    const values = new Map(known), given = [], spread = call.arguments.findIndex(ts.isSpreadElement)
+    parametersOf(fn).forEach((param, n) => {
+      values.delete(param)
+      if (param.dotDotDotToken || spread >= 0 && n >= spread || !call.arguments[n]) return given.push(undefined)
+      let value = { node: call.arguments[n], known }
+      for (;;) {
+        const d = ts.isIdentifier(value.node) ? symbol(value.node)?.valueDeclaration : undefined
+        if (!d || !value.known.has(d) || uses.get(symbol(value.node))?.some(ref => ts.isPropertyAccessExpression(ref.parent) || ts.isBinaryExpression(ref.parent))) break
+        value = value.known.get(d)
+      }
+      given.push(value.node)
+      values.set(param, value)
+    })
+    return { values, given }
   }
-  // Whether this project may have built the value without data that the
-  // transport delivered to a callback, a loop or an awaited call.
-  function local(node, fn, known, seen = new Set()) {
-    while (unwrap(node)) node = node.expression
-    if (seen.has(node)) return false
-    seen.add(node)
-    const follow = n => local(n, fn, known, seen)
+  // Methods and overloads are project functions here. Their bodies are only searched.
+  function projectFunction(node) {
+    const fn = functionOf(node)
+    if (fn) return fn
+    const sym = symbol(ts.isPropertyAccessExpression(node) ? node.name : node)
+    for (const d of sym?.declarations ?? []) {
+      const value = ts.isPropertyAssignment(d) || ts.isPropertyDeclaration(d) || ts.isVariableDeclaration(d) ? d.initializer : d
+      if (value && ts.isFunctionLike(value) && value.body && (!sources || sources.has(value.getSourceFile()))) return value
+    }
+  }
+  // The calls that run a function, also when another function returns it first.
+  function callsOf(fn, seen = new Set()) {
+    if (seen.has(fn)) return []
+    seen.add(fn)
+    const named = sym => (uses.get(sym) ?? []).map(ref => ts.isPropertyAccessExpression(ref.parent) && ref.parent.name === ref ? ref.parent : ref)
+      .map(ref => ref.parent).filter(p => ts.isCallExpression(p) && !p.arguments.some(a => a === undefined))
+    const own = ts.isVariableDeclaration(fn.parent) ? fn.parent.name : fn.name
+    const direct = own && symbol(own) ? named(symbol(own)).filter(p => projectFunction(p.expression) === fn) : []
+    const maker = ts.findAncestor(fn.parent, ts.isFunctionLike)
+    if (!maker?.body || !returnValues(maker).includes(fn)) return direct
+    return [...direct, ...callsOf(maker, seen).flatMap(made => ts.isCallExpression(made.parent) && made.parent.expression === made ? [made.parent]
+      : ts.isVariableDeclaration(made.parent) && ts.isIdentifier(made.parent.name) ? named(symbol(made.parent.name)).filter(p => ts.isIdentifier(p.expression) && symbol(p.expression) === symbol(made.parent.name)) : [])]
+  }
+  const global = (node, ...names) => ts.isIdentifier(node) && names.includes(node.text) &&
+    !symbol(node)?.declarations?.some(d => !sources || sources.has(d.getSourceFile()))
+  const collection = node => ['Array', 'ReadonlyArray', 'Map', 'Set'].find(type => builtin?.(node, type))
+  // Whether the value at a property path can be, or contain, an object of this
+  // project with original names. null stands for an element or an unknown name.
+  // Functions outside the project count only when they return what they got.
+  // A node is visited once per path and set of arguments, and for few paths.
+  function spelled(node, known, path = [], search = { seen: new Map(), contexts: new Map() }) {
+    while (unwrap(node) || ts.isAwaitExpression(node)) node = node.expression
+    if (!search.seen.has(known)) search.seen.set(known, new Map())
+    const seen = search.seen.get(known)
+    if (!seen.has(node)) seen.set(node, new Set())
+    if (path.length > 4) path = path.slice(0, 4)
+    if (seen.get(node).size > 12) path = [null]
+    const key = JSON.stringify(path)
+    if (seen.get(node).has(key)) return false
+    seen.get(node).add(key)
+    const follow = (n, at = path) => Boolean(n) && spelled(n, known, at, search)
+    const [first, ...rest] = path
+    if (ts.isSpreadElement(node)) return follow(node.expression, [null, ...path])
+    if (ts.isObjectLiteralExpression(node)) return node.properties.some(p => {
+      if (ts.isSpreadAssignment(p)) return follow(p.expression)
+      const name = p.name && !ts.isComputedPropertyName(p.name) ? p.name.text : null
+      if (path.length && first !== null && name !== null && name !== first) return false
+      if (ts.isGetAccessorDeclaration(p)) return !path.length && names.has(name) || returnValues(p).some(r => follow(r, rest))
+      return !path.length && names.has(name) || follow(p.initializer ?? (ts.isShorthandPropertyAssignment(p) ? p.name : undefined), rest)
+    })
+    if (ts.isArrayLiteralExpression(node)) return node.elements.some(e => follow(e, rest))
     if (ts.isConditionalExpression(node)) return follow(node.whenTrue) || follow(node.whenFalse)
-    if (ts.isBinaryExpression(node)) return follow(node.right) || node.operatorToken.kind !== ts.SyntaxKind.CommaToken && follow(node.left)
-    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) return follow(node.expression)
+    if (ts.isBinaryExpression(node)) {
+      const kind = node.operatorToken.kind, either = [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(kind)
+      return (either || kind === ts.SyntaxKind.CommaToken || replaces(kind)) && follow(node.right) || either && follow(node.left)
+    }
+    if (ts.isPropertyAccessExpression(node)) {
+      const field = symbol(node.name)
+      if (field?.valueDeclaration && ts.isPropertyDeclaration(field.valueDeclaration) && (follow(field.valueDeclaration.initializer) || stored(field, path, follow))) return true
+      return follow(node.expression, [node.name.text, ...path])
+    }
+    if (ts.isElementAccessExpression(node)) return follow(node.expression, [ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : null, ...path])
+    if (ts.isNewExpression(node)) {
+      const [arg] = node.arguments ?? []
+      if (collection(node) === 'Map') return follow(arg, path.length ? [null, null, ...rest] : path)
+      return Boolean(collection(node)) && (node.arguments ?? []).some(a => follow(a))
+    }
     if (ts.isCallExpression(node)) {
-      const target = functionOf(node.expression)
-      return Boolean(target) && returnValues(target).some(r => !absent(r) && follow(r))
-    }
-    if (ts.isIdentifier(node)) {
-      const sym = symbol(node), d = sym?.valueDeclaration
-      if (known.has(sym)) {
-        const given = known.get(sym)
-        return local(given.node, given.fn, given.known, seen)
+      const target = projectFunction(node.expression), callee = node.expression
+      if (target) {
+        const { values, given } = argumentsOf(target, node, known), before = search.contexts.get(target) ?? []
+        let context = before.find(b => b.given.every((n, i) => n === given[i]))
+        if (!context) search.contexts.set(target, [...before, context = { values, given }])
+        return returnValues(target).some(r => spelled(r, context.values, path, search))
       }
-      if (d && ts.isBindingElement(d) && d.initializer && follow(d.initializer)) return true
-      const variable = binding(d)
-      if (!variable || !ts.isVariableDeclaration(variable)) return false
-      const loop = variable.parent.parent
-      if (ts.isForOfStatement(loop)) return follow(loop.expression)
-      return Boolean(variable.initializer && follow(variable.initializer)) || (uses.get(sym) ?? []).some(ref =>
-        ts.isBinaryExpression(ref.parent) && ref.parent.left === ref && ref.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && follow(ref.parent.right))
-    }
-    if (!ts.isObjectLiteralExpression(node) && !ts.isArrayLiteralExpression(node)) return false
-    const visited = new Set()
-    const received = n => {
-      if (ts.isAwaitExpression(n)) return true
-      if (ts.isIdentifier(n) && !visited.has(symbol(n))) {
-        const sym = symbol(n), d = sym?.valueDeclaration
-        visited.add(sym)
-        if (known.has(sym)) return !local(known.get(sym).node, known.get(sym).fn, known.get(sym).known, seen)
-        const owner = binding(d)
-        if (owner && ts.isParameter(owner) && owner.parent !== fn) return true
-        if (owner && ts.isVariableDeclaration(owner) && (owner.initializer && received(owner.initializer) ||
-            ts.isForOfStatement(owner.parent.parent) && (owner.parent.parent.awaitModifier || received(owner.parent.parent.expression)))) return true
+      if (global(callee, 'structuredClone')) return follow(node.arguments[0])
+      if (!ts.isPropertyAccessExpression(callee)) return false
+      const name = callee.name.text, owner = callee.expression
+      if (global(owner, 'Object') && ['assign', 'freeze', 'seal', 'preventExtensions', 'values'].includes(name) ||
+          global(owner, 'Promise') && ['resolve', 'all', 'race', 'any'].includes(name)) return node.arguments.some(a => follow(a))
+      if (global(owner, 'Array') && ['from', 'of'].includes(name)) return node.arguments.some(a => follow(a, name === 'of' ? rest : path))
+      if (global(owner, 'JSON') && name === 'parse') {
+        const text = node.arguments[0]
+        return Boolean(text) && ts.isCallExpression(text) && ts.isPropertyAccessExpression(text.expression) &&
+          global(text.expression.expression, 'JSON') && text.expression.name.text === 'stringify' && follow(text.arguments[0])
       }
-      return Boolean(ts.forEachChild(n, received))
+      const promise = builtin?.(owner, 'Promise'), values = collection(owner)
+      if (!promise && !values) return false
+      const callback = ['map', 'flatMap', 'then', 'catch'].includes(name) ? functionOf(node.arguments[0]) : undefined
+      if (callback && returnValues(callback).some(r => follow(r, name === 'map' ? rest : path))) return true
+      return follow(owner, ['at', 'shift', 'pop', 'find', 'findLast', 'get'].includes(name) ? [null, ...path] : path)
     }
-    return !received(node)
+    if (!ts.isIdentifier(node)) return false
+    const sym = symbol(node), d = sym?.valueDeclaration
+    const given = (value, at) => spelled(value.node, value.known, at, search)
+    // A destructured name reads a path of its parameter or variable.
+    let owner = d, at = path
+    for (; owner && !ts.isParameter(owner) && !ts.isVariableDeclaration(owner); owner = owner.parent.parent) {
+      if (!ts.isBindingElement(owner)) return false
+      if (follow(owner.initializer, at)) return true
+      const name = owner.propertyName ?? owner.name
+      if (!owner.dotDotDotToken) at = [ts.isObjectBindingPattern(owner.parent) && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) ? name.text : null, ...at]
+    }
+    if (!owner) return false
+    if (follow(owner.initializer, at)) return true
+    // The value itself can get another value or an original name later.
+    if (stored(sym, path, follow)) return true
+    if (ts.isParameter(owner)) {
+      if (known.has(owner)) return given(known.get(owner), at)
+      const fn = owner.parent, index = parametersOf(fn).indexOf(owner), p = fn.parent
+      // Built-in collections and promises call an inline function with their values.
+      if (index === 0 && ts.isCallExpression(p) && p.arguments[0] === fn && ts.isPropertyAccessExpression(p.expression)) {
+        const from = p.expression.expression
+        if (builtin?.(from, 'Promise') ? follow(from, at) : collection(from) && follow(from, [null, ...at])) return true
+      }
+      return callsOf(fn).some(call => follow(call.arguments[index], at))
+    }
+    if (ts.isForOfStatement(owner.parent.parent)) {
+      const from = owner.parent.parent.expression
+      return follow(from, [null, ...(collection(from) === 'Map' ? at.slice(1) : at)])
+    }
+    return false
+  }
+  const replaces = kind => [ts.SyntaxKind.EqualsToken, ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.AmpersandAmpersandEqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken].includes(kind)
+  // Values that are assigned later, or put into an object or a collection.
+  function stored(sym, path, follow) {
+    return (uses.get(sym) ?? []).some(ref => {
+      let target = ts.isPropertyAccessExpression(ref.parent) && ref.parent.name === ref ? ref.parent : ref
+      const to = []
+      const put = (value, into) => {
+        if (into.slice(0, path.length).some((name, n) => name !== null && path[n] !== null && name !== path[n])) return false
+        return into.slice(path.length).some(name => names.has(name)) || Boolean(value) && follow(value, path.slice(into.length))
+      }
+      for (;;) {
+        while (unwrap(target.parent)) target = target.parent
+        const p = target.parent
+        if (ts.isForOfStatement(p) && p.initializer === target && !to.length) return follow(p.expression, [null, ...path])
+        if (ts.isBinaryExpression(p) && p.left === target && replaces(p.operatorToken.kind)) return put(p.right, to)
+        if (ts.isCallExpression(p) && p.arguments[0] === target && ts.isPropertyAccessExpression(p.expression) && p.expression.name.text === 'assign' &&
+            global(p.expression.expression, 'Object')) return p.arguments.slice(1).some(a => put(a, to))
+        if (ts.isPropertyAccessExpression(p) && p.expression === target) {
+          if (ts.isCallExpression(p.parent) && p.parent.expression === p) {
+            const args = p.parent.arguments, type = collection(target)
+            if (!type || !['push', 'unshift', 'splice', 'fill', 'add', 'set'].includes(p.name.text)) return false
+            return (type === 'Map' ? args.slice(1) : [...args]).some(a => put(a, [...to, null]))
+          }
+          to.push(p.name.text)
+        } else if (ts.isElementAccessExpression(p) && p.expression === target) to.push(ts.isStringLiteralLike(p.argumentExpression) ? p.argumentExpression.text : null)
+        else return false
+        target = p
+      }
+    })
   }
   function output(node, shape, mode) { guard(() => outputTo(node, shape, mode)) }
   function outputTo(node, shape, mode) {

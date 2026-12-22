@@ -332,7 +332,20 @@ test('v2 project follows module aliases, helper functions, shared requests and n
     '(event,handle)=>client.listen(event,message=>{const {data}=message;const value={...data};if(handle)handle(value)})',
     '(event,handle)=>client.listen(event,raw=>emit(handle,JSON.parse(raw)));function emit(h,value){h(value)}',
     'async (event,handle)=>{for await(const item of client.stream(event))handle(item);const next=await client.next(event);handle(next)}',
-    '(event,handle)=>{const h=handle;handlers.add(h);return client.listen(event,h)}']) {
+    '(event,handle)=>{const h=handle;handlers.add(h);return client.listen(event,h)}',
+    '(event,handle)=>{if(last[event])handle(last[event]);return client.listen(event,data=>{last[event]=data;handle(data)})};const last={}',
+    '(event,handle)=>{for(const item of queue)handle(item);return client.listen(event,data=>{queue.push(data);handle(data??{})})};const queue=[]',
+    '(event,handle)=>client.listen(event,raw=>{const message=parse(raw);if(message.ok)handle(message.data)});const parse=raw=>{try{return {ok:true,data:JSON.parse(raw)}}catch{return {ok:false,data:null}}}',
+    '(event,handle)=>{const state={last:null};client.listen(event,data=>{state.last=data;handle({...data,receivedAt:1})});if(state.last)handle(state.last)}',
+    '(event,handle)=>start({event,handle});const start=({event,handle})=>client.listen(event,data=>handle(data))',
+    // Requests, options and envelopes may use the same names as the payload.
+    '(event,handle)=>{client.send(JSON.stringify({event,requestId:1}));client.addEventListener("message",message=>{const value=JSON.parse(message.data);if(value.event===event)handle(value.payload)});return client.listen(event,handle)}',
+    '(event,handle)=>{client.request({requestId:1}).then(value=>handle(value));return client.listen(event,handle,{payload:true})}',
+    '(event,handle)=>client.listen(event,raw=>{const {name,payload}=decode(raw);if(name===event)handle(payload)});const decode=raw=>{const value=JSON.parse(raw);return {name:value.name,payload:value.payload}}',
+    '(event,handle)=>{const state={title:"feed",last:undefined};if(state.last)handle(state.last);return client.listen(event,data=>{state.last=data;handle(data)})}',
+    '(event,handle)=>client.listen(event,data=>handle(same(data)));const same=value=>({...value});const page=same({title:"Settings",payload:1})',
+    '(event,handle)=>client.listen(event,data=>{let node=data;while(node?.child||node?.next||node?.parent)node=node.child??node.next??node.parent;handle(node??data)})',
+    'function(event,handle){let closed=false;const deliver=data=>{if(!closed)handle(data)};client.listen(event,deliver);return ()=>{closed=true}}']) {
     sources.backend = helper(on, listen)
     start(base)
     assert.match((await run('entry')).code, /on\("e", data=>sink\(data\["wire-frame"\]\["wire-name"\]\)\)/, on)
@@ -350,6 +363,29 @@ test('v2 project follows module aliases, helper functions, shared requests and n
     "(event,handle)=>{emit(handle,{payload:{title:'local'}});return client.listen(event,handle)};function emit(h,value){h(value)}",
     "(event,handle)=>{for(const item of [{payload:{title:'local'}}])handle(item);return client.listen(event,handle)}",
     "(event,handle)=>client.listen(event,message=>handle(message.data??{payload:{title:'local'}}))",
+    "(event,handle)=>{const deliver=data=>{if(open)handle(data)};deliver({payload:{title:'local'}});return client.listen(event,deliver)}",
+    "(event,handle)=>{const send=make(handle);send({payload:{title:'local'}});return client.listen(event,send)};function make(h){return value=>h(value)}",
+    "(event,handle)=>{client.listen(event,message=>safe(handle,message));safe(handle,{payload:{title:'local'}})};const safe=(h,value)=>{try{h(value)}catch{}}",
+    "(event,handle)=>{handle(empty(1));return client.listen(event,handle)};const empty=id=>({payload:{title:'local'},requestId:id})",
+    "(event,handle)=>client.listen(event,message=>handle({payload:message.body,requestId:message.id}))",
+    "(event,handle)=>{Promise.resolve({payload:{title:'local'}}).then(handle);return client.listen(event,handle)}",
+    "(event,handle)=>{seeds.forEach(seed=>handle(seed));return client.listen(event,handle)};const seeds=[{payload:{title:'local'}}]",
+    "(event,handle)=>{cache.set('first',{payload:{title:'local'}});handle(cache.get(event));return client.listen(event,handle)};const cache=new Map()",
+    "(event,handle)=>{const last={};last.value={payload:{title:'local'}};handle(last.value);return client.listen(event,handle)}",
+    "(event,handle)=>{bus.on(event,handle);return client.listen(event,handle)};const bus={on(name,h){h({payload:{title:'local'}})}}",
+    "(event,handle)=>{const item={event,handle};item.handle({payload:{title:'local'}});return client.listen(event,handle)}",
+    "(event,handle)=>start({event,handle});const start=({event,handle:h})=>{h({payload:{title:'local'}});return client.listen(event,h)}",
+    "(event,handle)=>{client.listen(event,message=>safe(handle,message));safe(handle,{payload:{title:'local'}})};const inner=(h,value)=>h(value);const safe=(h,value)=>{try{inner(h,value)}catch{}}",
+    "(event,handle)=>hub.on(event,handle);class Hub{last={payload:{title:'local'}};on(event,h){h(this.last);return client.listen(event,h)}};const hub=new Hub()",
+    "(event,handle)=>client.listen(event,message=>{const frame={};frame.payload=message.body;handle(frame)})",
+    "(event,handle)=>{const state={count:0,first:{payload:{title:'local'}}};handle(state.first);return client.listen(event,handle)}",
+    "(event,handle)=>{handle(JSON.parse(JSON.stringify({payload:{title:'local'}})));return client.listen(event,handle)}",
+    "(event,handle)=>client.listen(event,message=>{message.payload=message.body;handle(message)})",
+    "(event,handle)=>client.listen(event,message=>handle(named(message)));function named(value){value.payload=value.body;return value}",
+    "(event,handle)=>{handle(same({payload:{title:'local'}}));return client.listen(event,data=>handle(same(data)))};const same=value=>value",
+    "(event,handle)=>{Object.values(seeds).forEach(seed=>handle(seed));return client.listen(event,handle)};const seeds={first:{payload:{title:'local'}}}",
+    "(event,handle)=>{let {last}=state;last={payload:{title:'local'}};handle(last);return client.listen(event,handle)};const state={}",
+    "(event,handle)=>{setTimeout(handle,0,Object.freeze({payload:{title:'local'}}));return client.listen(event,handle)}",
     "function(event,handle){arguments[1]({payload:{title:'local'}});return client.listen(event,handle)}"]) {
     sources.backend = helper(on, listen)
     start(base)
@@ -373,6 +409,15 @@ test('v2 project follows module aliases, helper functions, shared requests and n
     start(direct)
     await assert.rejects(run('entry'), /ambiguous event forwarding/, request)
   }
+  // The checks apply to the implementation of an overloaded helper.
+  sources.backend = `import {createCommands} from './endpoints'
+      export const api=createCommands(client)
+      export function on(event:'updated',handle:any):any
+      export function on(event:string,handle:any):any
+      export function on(event:string,handle:any){handle({payload:{title:'local'}});return client.listen(event,handle)}
+      export const request=${listen}`
+  start(base)
+  await assert.rejects(run('entry'), /event handler also used outside[^]*data that the transport delivered/)
   sources.backend = backendSource
   // Application data must not reach an access that was rewritten for a payload.
   for (const [leak, reason] of [
@@ -653,6 +698,7 @@ test('v2 checks raw members, recursive DTOs and requests that several commands s
   const cell = 'const cell=({item,old,open})=>sink(item.title,old?.title,open);cell({item:row,old:row.child});'
   for (const bad of ['const v={item:row};if(flag)v.old={title:"draft"};cell(v)', 'const v={item:row,old:null};v["old"]=draft;cell(v)', 'const v={item:row};v.old=loose.child;cell(v)'])
     await assert.rejects(run(cell + bad), /conflicting wire keys/, bad)
+  await assert.rejects(run(cell + 'const v={item:row,old:null};({old:v.old}={old:draft});cell(v)'), /assignment into a payload object/)
   await assert.rejects(run(cell + 'const fill=v=>{v.old=draft;cell(v)};fill({item:row})'), /assignment into a payload object/)
   assert.match(await run(cell + 'const v={item:row};v.open=true;v.old=null;cell(v)'), /old\?\.\["w-title"\],open/)
   // Shared functions that call each other repeatedly must not multiply the work.

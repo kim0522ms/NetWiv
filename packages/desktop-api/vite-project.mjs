@@ -244,7 +244,7 @@ export function projectSymbols(shared, client, contract, schema) {
       ambiguous: !target || !ts.isIdentifier(target.name) || !pass && !(arg && (ts.isArrowFunction(arg) || ts.isFunctionExpression(arg))) ? call : undefined })
   }
   for (const helper of events.keys()) {
-    const d = helper.valueDeclaration, fn = d && ts.isVariableDeclaration(d) ? d.initializer : d
+    const d = helper.declarations?.find(x => x.body) ?? helper.valueDeclaration, fn = d && ts.isVariableDeclaration(d) ? d.initializer : d
     if (wrappers.has(helper) || !fn || !ts.isFunctionLike(fn) || !fn.body) continue
     const target = parametersOf(fn)[1]
     if (target && ts.isIdentifier(target.name)) wrappers.set(helper, { fn, handler: symbol(target.name) })

@@ -113,7 +113,7 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
       const sym = symbol(node), d = sym?.valueDeclaration
       if (d && ts.isParameter(d) && ts.isIdentifier(d.name) && !d.initializer && !d.dotDotDotToken) {
         if (active.has(d)) fail(node, 'recursive request')
-        if (!ts.isArrowFunction(d.parent) && hasArguments(d.parent)) fail(d, 'untracked arguments object')
+        if (hasArguments(d.parent)) fail(d, 'untracked arguments object')
         active.add(d)
         requestUses.add(node)
         note(node)
@@ -282,13 +282,13 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
       if (ts.isIdentifier(n) && n.text === 'arguments' && (n.parent.name !== n || ts.isShorthandPropertyAssignment(n.parent))) return true
       return ts.forEachChild(n, visit)
     }
-    return fn.parameters.some(visit) || visit(fn.body)
+    return !ts.isArrowFunction(fn) && (fn.parameters.some(visit) || visit(fn.body))
   }
   function parameter(fn, index, shape, mode, caller) {
     const param = fn.parameters[index]
     if (!param || param.dotDotDotToken || param.initializer) fail(fn, 'callback parameters')
     if (active.has(param)) fail(param, 'recursive DTO flow')
-    if (!ts.isArrowFunction(fn) && hasArguments(fn)) fail(fn, 'untracked arguments object')
+    if (hasArguments(fn)) fail(fn, 'untracked arguments object')
     active.add(param)
     origins.set(fn, caller)
     try { bind(param.name, shape, mode) } finally {
@@ -301,6 +301,8 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
     if (!fn) fail(node ?? origin, 'indirect callback')
     if (fn.parameters.length > 2 || fn.parameters[0]?.dotDotDotToken || fn.parameters[0]?.initializer)
       fail(fn, 'callback parameters')
+    // A callback without parameters still receives the payload.
+    if (hasArguments(fn)) fail(fn, 'untracked arguments object')
     if (fn.parameters[0]) {
       const before = decisions.size
       parameter(fn, 0, shape, undefined, node.parent)
@@ -389,6 +391,7 @@ export function keyTransform({ contract, schema, symbol, change, error, uses = n
         const outer = functionOf(fn.parent.expression)
         const runner = outer?.parameters[fn.parent.arguments.indexOf(fn)]
         if (runner && ts.isIdentifier(runner.name) && !runner.dotDotDotToken && !runner.initializer) {
+          if (hasArguments(outer)) fail(outer, 'untracked arguments object')
           const calls = uses.get(symbol(runner.name)) ?? []
           const values = returnValues(outer)
           // Only transparent invocation wrappers. Every successful return

@@ -258,6 +258,14 @@ test('v2 project follows module aliases, helper functions, shared requests and n
     start(entry + '\n' + leak + '\nleak(first)')
     await assert.rejects(run('entry'), /untracked arguments/, leak)
   }
+  // A callback without parameters still receives the payload.
+  for (const leak of ['list.filter(function(){save(arguments);return true})', 'list.find(function(){return arguments[0].title})',
+    'list.map(function(){return arguments[0]})', 'const each=function(){save({arguments})}\nlist.forEach(each)',
+    'api.SEARCH(search).then(function(){save(arguments)})', "request('updated', function(){save(arguments)})",
+    'const run=function(get){save(arguments);return get()}\nconst got=await run(()=>api.SEARCH(search))\nsink(got.title)']) {
+    start(entry + '\n' + leak)
+    await assert.rejects(run('entry'), /untracked arguments/, leak)
+  }
   // Property names and the arguments object of a nested function are unrelated.
   start(entry + '\nfunction keep(x){save({arguments:1}, local.arguments, function(){return arguments});return x.title} keep(first)')
   assert.match((await run('entry')).code, /return x\["wire-name"\]/)

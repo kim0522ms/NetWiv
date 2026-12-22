@@ -31,18 +31,25 @@ internal static partial class CreationChecks
             try { session.GetWindow("missing-window"); throw new InvalidOperationException("Missing window lookup succeeded."); }
             catch (KeyNotFoundException) { }
             var before = await session.Dispatcher.InvokeAsync(Toplevels);
-            var roots = LinuxWindow.CallbackRootCount;
-            try { await session.CreateWindowAsync(new() { Id = a.Id }, Blank); throw new InvalidOperationException("Duplicate creation succeeded."); }
-            catch (ArgumentException) { }
-            Require(before.SetEquals(await session.Dispatcher.InvokeAsync(Toplevels)) && roots == LinuxWindow.CallbackRootCount
+            await RootChecks.RejectWithoutLeakAsync(async () =>
+            {
+                try { await session.CreateWindowAsync(new() { Id = a.Id }, Blank); }
+                catch (ArgumentException) { return; }
+                throw new InvalidOperationException("Duplicate creation succeeded.");
+            }, "A duplicate window ID");
+            Require(before.SetEquals(await session.Dispatcher.InvokeAsync(Toplevels))
                 && ReferenceEquals(session.GetWindow(a.Id), a), "duplicate ID leaves the original native owner unchanged");
 
             // Unsupported backdrop is rejected after GTK window/view/bootstrap allocation.
             // Compare only this isolated process's owned before/after identities; do not retain them.
-            try { await session.CreateWindowAsync(new() { Id = "create-retry", Effect = WindowEffect.Blur }, Blank); throw new InvalidOperationException("Unsupported backdrop creation succeeded."); }
-            catch (NotSupportedException) { }
+            await RootChecks.RejectWithoutLeakAsync(async () =>
+            {
+                try { await session.CreateWindowAsync(new() { Id = "create-retry", Effect = WindowEffect.Blur }, Blank); }
+                catch (NotSupportedException) { return; }
+                throw new InvalidOperationException("Unsupported backdrop creation succeeded.");
+            }, "An unsupported backdrop");
             Require(!session.TryGetWindow("create-retry", out _) && session.Windows.Count == 2
-                && before.SetEquals(await session.Dispatcher.InvokeAsync(Toplevels)) && roots == LinuxWindow.CallbackRootCount,
+                && before.SetEquals(await session.Dispatcher.InvokeAsync(Toplevels)),
                 "partial native creation rolls back registry, GTK toplevel and callback owners");
             try { session.GetWebView("create-retry:main"); throw new InvalidOperationException("Failed primary WebView remained registered."); }
             catch (KeyNotFoundException) { }

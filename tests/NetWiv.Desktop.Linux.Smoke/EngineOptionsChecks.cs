@@ -108,12 +108,11 @@ internal static partial class EngineOptionsChecks
             var second = await Create("second", secondContext);
             Verify(await Report(second), "second", "fr-FR", "second", "");
             var beforeConflict = session.Windows.Count;
-            var rootsBeforeConflict = LinuxWindow.CallbackRootCount;
-            await Rejected<NotSupportedException>("conflicting-language", secondContext with { Language = "de-DE" });
-            await Rejected<NotSupportedException>("conflicting-default", secondContext with { Language = null });
-            Require(session.Windows.Count == beforeConflict && LinuxWindow.CallbackRootCount == rootsBeforeConflict
+            await RootChecks.RejectWithoutLeakAsync(() => Rejected<NotSupportedException>("conflicting-language", secondContext with { Language = "de-DE" }), "A conflicting language");
+            await RootChecks.RejectWithoutLeakAsync(() => Rejected<NotSupportedException>("conflicting-default", secondContext with { Language = null }), "A conflicting default language");
+            Require(session.Windows.Count == beforeConflict
                 && !network.WasRequested("conflicting-language") && !network.WasRequested("conflicting-default"),
-                "A conflicting process language allocated a live context or made a request.");
+                "A conflicting process language registered a window or made a request.");
             var reused = await Create("reused", french);
             var identities = await session.Dispatcher.InvokeAsync(() =>
                 (First: NativeContext(first), Second: NativeContext(second), Reused: NativeContext(reused)));

@@ -11,6 +11,7 @@ public sealed record UpdateRelease(string ApplicationId, string Rid, Version Ver
     {
         Architecture.X64 when OperatingSystem.IsWindows() => "win-x64",
         Architecture.X64 when OperatingSystem.IsLinux() => "linux-x64",
+        Architecture.Arm64 when OperatingSystem.IsLinux() => "linux-arm64",
         Architecture.Arm64 when OperatingSystem.IsMacOS() => "osx-arm64",
         _ => throw new PlatformNotSupportedException()
     };
@@ -23,7 +24,7 @@ public sealed record UpdateRelease(string ApplicationId, string Rid, Version Ver
         if (!Url.IsAbsoluteUri || Url.Scheme != Uri.UriSchemeHttps || Url.UserInfo.Length != 0 ||
             Url.Fragment.Length != 0 || Size <= 0 || Sha256.Length != 64 || !Sha256.All(Uri.IsHexDigit))
             throw new InvalidDataException("Invalid HTTPS installer URL, length or SHA-256.");
-        if ((Rid, Extension) is not (("win-x64", ".exe" or ".msi") or ("linux-x64", ".deb" or ".rpm" or ".appimage")
+        if ((Rid, Extension) is not (("win-x64", ".exe" or ".msi") or ("linux-x64" or "linux-arm64", ".deb" or ".rpm" or ".appimage")
             or ("osx-arm64", ".dmg")))
             throw new InvalidDataException("Unsupported update installer for this platform.");
     }

@@ -37,7 +37,7 @@ public static partial class Starter
         foreach (var project in projects)
         {
             var rid = project switch { "NetWiv.Desktop.Windows" => "win-x64", "NetWiv.Desktop.Linux" => "linux-x64", "NetWiv.Desktop.MacOS" => "osx-arm64", _ => null };
-            var condition = rid is null ? "" : $" Condition=\"'$(RuntimeIdentifier)' == '{rid}'\"";
+            var condition = rid is null ? "" : rid == "linux-x64" ? " Condition=\"'$(RuntimeIdentifier)' == 'linux-x64' or '$(RuntimeIdentifier)' == 'linux-arm64'\"" : $" Condition=\"'$(RuntimeIdentifier)' == '{rid}'\"";
             references.Add(frameworkSource is null
                 ? $"    <PackageReference Include=\"{project}\" Version=\"{packageVersion}\"{condition}{(project.EndsWith(".Sdk", StringComparison.Ordinal) || project.EndsWith(".Generators", StringComparison.Ordinal) ? " PrivateAssets=\"all\"" : "")} />"
                 : $"    <ProjectReference Include=\"{SourcePath(project, project + ".csproj")}\"{condition}{(project.EndsWith(".Generators", StringComparison.Ordinal) ? " OutputItemType=\"Analyzer\" ReferenceOutputAssembly=\"false\" GlobalPropertiesToRemove=\"RuntimeIdentifier;SelfContained;PublishAot;PublishTrimmed\"" : project.EndsWith(".Sdk", StringComparison.Ordinal) ? " ReferenceOutputAssembly=\"false\" GlobalPropertiesToRemove=\"RuntimeIdentifier;SelfContained;PublishAot;PublishTrimmed\"" : "")} />");
@@ -55,7 +55,7 @@ public static partial class Starter
                 <ImplicitUsings>enable</ImplicitUsings>
                 <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
                 <DefineConstants Condition="'$(RuntimeIdentifier)' == 'win-x64'">$(DefineConstants);NETWIV_WINDOWS</DefineConstants>
-                <DefineConstants Condition="'$(RuntimeIdentifier)' == 'linux-x64'">$(DefineConstants);NETWIV_LINUX</DefineConstants>
+                <DefineConstants Condition="'$(RuntimeIdentifier)' == 'linux-x64' or '$(RuntimeIdentifier)' == 'linux-arm64'">$(DefineConstants);NETWIV_LINUX</DefineConstants>
                 <DefineConstants Condition="'$(RuntimeIdentifier)' == 'osx-arm64'">$(DefineConstants);NETWIV_MACOS</DefineConstants>
                 <PublishAot>false</PublishAot>
               </PropertyGroup>
@@ -68,7 +68,7 @@ public static partial class Starter
             {{string.Join("\n", references)}}
               </ItemGroup>
             {{import}}  <Target Name="ValidateDesktopRid" BeforeTargets="PrepareForBuild">
-                <Error Condition="'$(RuntimeIdentifier)' != 'win-x64' and '$(RuntimeIdentifier)' != 'linux-x64' and '$(RuntimeIdentifier)' != 'osx-arm64'" Text="NetWiv supports win-x64, linux-x64 and osx-arm64." />
+                <Error Condition="'$(RuntimeIdentifier)' != 'win-x64' and '$(RuntimeIdentifier)' != 'linux-x64' and '$(RuntimeIdentifier)' != 'linux-arm64' and '$(RuntimeIdentifier)' != 'osx-arm64'" Text="NetWiv supports win-x64, linux-x64, linux-arm64 and osx-arm64." />
               </Target>
             </Project>
             """;

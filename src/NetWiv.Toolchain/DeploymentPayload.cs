@@ -96,9 +96,9 @@ public static class DeploymentPayload
 
     private static void ValidateIdentity(DeploymentPayloadManifest manifest, string runtimeIdentifier)
     {
-        if (manifest.SchemaVersion != 1 || runtimeIdentifier is not ("win-x64" or "linux-x64" or "osx-arm64") || manifest.RuntimeIdentifier != runtimeIdentifier)
+        if (manifest.SchemaVersion != 1 || runtimeIdentifier is not ("win-x64" or "linux-x64" or "linux-arm64" or "osx-arm64") || manifest.RuntimeIdentifier != runtimeIdentifier)
             throw new InvalidDataException("The published deployment manifest must use schemaVersion 1 and match the selected desktop RID.");
-        var expected = runtimeIdentifier switch { "win-x64" => "windows", "linux-x64" => "linux", _ => "macos" };
+        var expected = runtimeIdentifier switch { "win-x64" => "windows", "linux-x64" or "linux-arm64" => "linux", _ => "macos" };
         if (manifest.Backend != "none" && manifest.Backend != expected)
             throw new InvalidDataException("The published deployment backend does not match the selected desktop RID.");
     }

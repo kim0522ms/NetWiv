@@ -13,7 +13,7 @@ public static partial class DesktopBundler
     {
         ToolchainCli.ValidateRid(rid);
         if (rid != ToolchainCli.HostRid()) throw new PlatformNotSupportedException("Native bundles must be built on their matching desktop OS and architecture.");
-        var allowed = rid switch { "win-x64" => new[] { "msi", "nsis" }, "linux-x64" => ["deb", "rpm", "appimage"], _ => ["app", "dmg"] };
+        var allowed = rid switch { "win-x64" => new[] { "msi", "nsis" }, "linux-x64" => ["deb", "rpm", "appimage"], "linux-arm64" => throw new PlatformNotSupportedException("Native bundles are not available for linux-arm64 yet. Distribute the published directory."), _ => ["app", "dmg"] };
         var formats = (requested?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             ?? (configuration.Deployment.Formats.Length == 0 ? allowed : configuration.Deployment.Formats)).Distinct(StringComparer.Ordinal).ToArray();
         if (formats.Length == 0 || formats.Any(format => !allowed.Contains(format, StringComparer.Ordinal)))

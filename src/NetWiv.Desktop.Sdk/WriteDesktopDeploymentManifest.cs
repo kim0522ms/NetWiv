@@ -21,7 +21,7 @@ public sealed class WriteDesktopDeploymentManifest : Microsoft.Build.Utilities.T
         try
         {
             var rid = string.IsNullOrEmpty(RuntimeIdentifier) ? HostRuntimeIdentifier : RuntimeIdentifier;
-            var expected = rid switch { "win-x64" => ("Windows", "windows"), "linux-x64" => ("Linux", "linux"), "osx-arm64" => ("MacOS", "macos"), _ => throw new InvalidDataException("Deployment publishing requires win-x64, linux-x64 or osx-arm64.") };
+            var expected = rid switch { "win-x64" => ("Windows", "windows"), "linux-x64" or "linux-arm64" => ("Linux", "linux"), "osx-arm64" => ("MacOS", "macos"), _ => throw new InvalidDataException("Deployment publishing requires win-x64, linux-x64, linux-arm64 or osx-arm64.") };
             var backends = new[] { "NetWiv.Desktop.Windows", "NetWiv.Desktop.Linux", "NetWiv.Desktop.MacOS" };
             var references = RuntimeReferences.Select(reference => Path.GetFileNameWithoutExtension(reference.ItemSpec)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var backend = references.Contains("NetWiv.Desktop." + expected.Item1) ? expected.Item2 : "none";

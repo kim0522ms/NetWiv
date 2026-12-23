@@ -12,7 +12,7 @@ public static class ToolchainCli
             {
                 Console.WriteLine($"netwiv init <directory> [--blazor | --integrate --assets <directory>] [--framework net8.0|net9.0|net10.0] (default {Starter.DefaultFramework}) [--yes] [--version <package-version>] [--source <NuGet-feed>] [--framework-source <directory>]\n" +
                     "netwiv audit --published <directory> --contract <ipc.contract.json> [--strict] [--details]\n" +
-                    "netwiv build [--directory <app>] [--config <file>] [--rid win-x64|linux-x64|osx-arm64] [--aot | --framework-dependent] [--output <directory>]\n" +
+                    "netwiv build [--directory <app>] [--config <file>] [--rid win-x64|linux-x64|linux-arm64|osx-arm64] [--aot | --framework-dependent] [--output <directory>]\n" +
                     "netwiv bundle [--directory <app>] [--config <file>] [--formats <comma-separated-formats>] [--aot | --framework-dependent] [--publish-directory <directory>] [--output <directory>] [--no-sign]\n" +
                     "netwiv plugin init <directory> [--name <identifier>] [--id <reverse-DNS>] [--version <package-version>] [--framework-source <directory>]\n" +
                     "netwiv plugin install <name> --entry <RegistrationType> [--directory <app>] [--package <id> [--version <version>] | --project <csproj>]\n" +
@@ -265,8 +265,9 @@ public static class ToolchainCli
     {
         if (OperatingSystem.IsWindows() && RuntimeInformation.OSArchitecture == Architecture.X64) return "win-x64";
         if (OperatingSystem.IsLinux() && RuntimeInformation.OSArchitecture == Architecture.X64) return "linux-x64";
+        if (OperatingSystem.IsLinux() && RuntimeInformation.OSArchitecture == Architecture.Arm64) return "linux-arm64";
         if (OperatingSystem.IsMacOS() && RuntimeInformation.OSArchitecture == Architecture.Arm64) return "osx-arm64";
-        throw new PlatformNotSupportedException("The desktop toolchain supports win-x64, linux-x64 and osx-arm64.");
+        throw new PlatformNotSupportedException("The desktop toolchain supports win-x64, linux-x64, linux-arm64 and osx-arm64.");
     }
 
     private static string PublishDirectory(string directory, string rid, bool aot, bool frameworkDependent, bool whiteLabel) =>
@@ -304,8 +305,8 @@ public static class ToolchainCli
 
     public static void ValidateRid(string rid)
     {
-        if (rid is not ("win-x64" or "linux-x64" or "osx-arm64"))
-            throw new ArgumentException("Supported desktop RIDs are win-x64, linux-x64 and osx-arm64.");
+        if (rid is not ("win-x64" or "linux-x64" or "linux-arm64" or "osx-arm64"))
+            throw new ArgumentException("Supported desktop RIDs are win-x64, linux-x64, linux-arm64 and osx-arm64.");
     }
 
     public static void ValidateOutput(string directory, DesktopConfiguration configuration, string destination)
